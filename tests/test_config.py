@@ -9,7 +9,7 @@ def test_defaults():
     cfg = Config()
     assert cfg.model == "small.en"
     assert cfg.streaming.enabled is True
-    assert cfg.vad.min_silence_ms == 500
+    assert cfg.vad.min_silence_ms == 800
 
 
 def test_input_device_name_roundtrip(tmp_path, monkeypatch):

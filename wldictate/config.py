@@ -92,7 +92,11 @@ class VadConfig:
     onset: float = 0.5
     offset: float = 0.35
     onset_frames: int = 2
-    min_silence_ms: int = 500
+    # Pause that ends an utterance. 500 ms split normal mid-sentence pauses
+    # into fragments that Whisper decoded as separate sentences; 800 ms keeps
+    # a breath inside one utterance. The speculative decode below still starts
+    # at 200 ms, so final-text latency barely moves.
+    min_silence_ms: int = 800
     # Speculative finalize: start the final decode after this much silence
     # (while still counting toward min_silence_ms). If the pause holds, the
     # final text lands the instant the utterance ends; if you resume speaking,

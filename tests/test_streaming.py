@@ -233,6 +233,27 @@ def test_prompt_carries_committed_context():
     assert any(p and "alpha" in p for p in prompts[1:])
 
 
+def test_prompt_carries_context_across_utterances():
+    # A pause splits one sentence into two utterances. The second must be
+    # decoded with the first as context, else Whisper starts a new sentence.
+    script = [
+        [W(" the thing is", 0, 0.5)],
+        [W(" the thing is", 0, 0.5)],
+        [W(" the thing is", 0, 0.5)],
+        [W(" it works", 0, 0.5)],
+    ]
+    h = Harness(script)
+    h.session.start_utterance()
+    h.speak(1.0)
+    h.session.finalize()
+    first_calls = len(h.fake.calls)
+    h.session.start_utterance()
+    h.speak(1.0)
+    h.session.finalize()
+    later = [c["prompt"] for c in h.fake.calls[first_calls:]]
+    assert later and all(p and "the thing is" in p for p in later)
+
+
 # ── correcting mode (live rewrite) ───────────────────────────────────────────
 
 
