@@ -109,6 +109,11 @@ class StreamingSession:
 
         self._utterance_id = 0
         self._in_utterance = False
+        # Raw text of this session's finalized utterances. Fed to the decoder
+        # prompt so a fragment after a pause continues the running sentence;
+        # without it Whisper decodes each pause-split fragment as a fresh
+        # sentence — capitalized first word, spurious trailing full stop.
+        self._session_context = ""
         self._reset_utterance_state()
 
     # ── Utterance lifecycle ──────────────────────────────────────────────
@@ -283,6 +288,7 @@ class StreamingSession:
             tail = words[len(self._committed) :]
             if tail:
                 self._commit_words(tail)
+            self._remember(self._committed_text)
             trailer = self._formatter.end_utterance()
             if trailer and not self._emitter.emit(trailer):
                 self._error("emitter failed to type utterance trailer")
@@ -296,6 +302,7 @@ class StreamingSession:
         couldn't be) updated — callers must not build on unknown screen state.
         """
         raw = self._trimmed_raw + "".join(w.text for w in words)
+        self._remember(raw)
         # The one state-mutating format of this utterance (peek never mutates).
         text = self._formatter.format_delta(raw) if raw.strip() else ""
         synced = False
@@ -429,8 +436,13 @@ class StreamingSession:
         self._committed = kept_committed
         self._prev_norm = self._prev_norm[dropped:]
 
+    def _remember(self, raw: str) -> None:
+        """Append a finalized utterance's raw text to the session context."""
+        if raw.strip():
+            self._session_context = (self._session_context + raw)[-_PROMPT_TAIL_CHARS:]
+
     def _prompt_tail(self) -> str | None:
-        tail = self._committed_text.strip()
+        tail = (self._session_context + self._committed_text).strip()
         return tail[-_PROMPT_TAIL_CHARS:] if tail else None
 
     def _error(self, msg: str) -> None:
