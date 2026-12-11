@@ -32,7 +32,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from . import ipc
+from . import ipc, osd
 from .config import Config, socket_path, state_dir
 from .notify import notify
 
@@ -44,6 +44,9 @@ _RESTART_STABLE_RESET_S = 60.0
 
 
 OSD_TITLE = "wl-dictate-osd"
+#: The pill maps asynchronously after show(): poll Hyprland for it.
+_OSD_PLACE_DELAY_MS = 60
+_OSD_PLACE_RETRIES = 8
 
 
 class _StatusOsd(QWidget):
@@ -75,8 +78,8 @@ class _StatusOsd(QWidget):
         self._label.setText(text)
         self._label.adjustSize()
         self.resize(self._label.size())
-        # Wayland ignores client-side positioning (the Hyprland rule places
-        # us); still move() for X11 sessions.
+        # Wayland ignores client-side positioning (the tray places us via
+        # Hyprland IPC); still move() for X11 sessions.
         screen = QApplication.primaryScreen()
         if screen is not None:
             geo = screen.geometry()
@@ -85,6 +88,15 @@ class _StatusOsd(QWidget):
                 geo.y() + geo.height() - self.height() - 48,
             )
         self.show()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        # Drag the pill anywhere: the compositor runs the move. The tray
+        # reads the final position back when the pill hides.
+        handle = self.windowHandle()
+        if event.button() == Qt.LeftButton and handle is not None:
+            handle.startSystemMove()
+            return
+        super().mousePressEvent(event)
 
 
 _CUE_SOUNDS = {
@@ -180,6 +192,7 @@ class DictationTrayApp:
         self._active_mode: str | None = None  # None | "standard" | "contextual"
         self._hold_session = False  # current session was started by push-to-talk
         self._osd = _StatusOsd() if self.config.ui.osd else None
+        self._osd_placed_at: tuple[int, int] | None = None
         self._last_activity = time.monotonic()  # for ui.idle_stop_s
         self._listening_notified = False
         self._cleaned = False
@@ -775,9 +788,45 @@ class DictationTrayApp:
                 label = "🎤 Dictating"
                 if self._active_mode == "contextual":
                     label += " · contextual"
+                was_visible = self._osd.isVisible()
                 self._osd.show_state(label)
+                if not was_visible:
+                    QTimer.singleShot(_OSD_PLACE_DELAY_MS, lambda: self._place_osd(0))
             else:
+                self._remember_osd_position()
                 self._osd.hide()
+
+    def _place_osd(self, attempt: int) -> None:
+        """Move the freshly mapped pill to the saved position (if any) and
+        note where it ended up, so a later drag can be detected."""
+        if self._osd is None or not self._osd.isVisible():
+            return
+        current = osd.window_position(OSD_TITLE)
+        if current is None:
+            if attempt < _OSD_PLACE_RETRIES:  # not mapped yet
+                QTimer.singleShot(
+                    _OSD_PLACE_DELAY_MS, lambda: self._place_osd(attempt + 1)
+                )
+            return
+        ui = self.config.ui
+        saved = (ui.osd_x, ui.osd_y)
+        if ui.osd_x >= 0 and ui.osd_y >= 0 and osd.on_some_monitor(*saved):
+            if current != saved and osd.move_window(OSD_TITLE, *saved):
+                current = saved
+        self._osd_placed_at = current
+
+    def _remember_osd_position(self) -> None:
+        """Persist the pill's position if the user dragged it."""
+        if self._osd is None or not self._osd.isVisible():
+            return
+        current = osd.window_position(OSD_TITLE)
+        if current is None or current == self._osd_placed_at:
+            return
+        if current[0] < 0 or current[1] < 0:
+            return  # negative layout coords collide with the "unset" value
+        self.config.ui.osd_x, self.config.ui.osd_y = current
+        self._osd_placed_at = current
+        self._save_config()
 
     # ── Logging ──────────────────────────────────────────────────────────
 
