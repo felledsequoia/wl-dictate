@@ -642,3 +642,74 @@ def test_fast_path_resets_per_utterance():
     assert h.session._inflight is not None  # fast path again for utterance 2
     h.settle()
     h.session.finalize()
+
+
+# ── pause continuity (context audio + held full stop) ────────────────────────
+
+
+class ContextTranscriber(FakeTranscriber):
+    """Returns ``first`` for a lone first utterance and ``joined`` once the
+    previous utterance's audio is prepended (input >= 1.3 s)."""
+
+    def __init__(self, first, joined):
+        super().__init__([])
+        self._first, self._joined = first, joined
+
+    def transcribe(self, audio, *, final=False, prompt=None):
+        self.calls.append({"samples": len(audio), "final": final, "prompt": prompt})
+        return list(self._joined if len(audio) >= int(1.3 * SAMPLE_RATE) else self._first)
+
+
+def _context_harness(joined):
+    h = CorrectingHarness([], audio_context_s=6.0, hold_period_s=3.0)
+    h.fake = ContextTranscriber([W(" alpha", 0, 0.4), W(" beta.", 0.4, 0.8)], joined)
+    h.session._transcriber = h.fake
+    h.session.start_utterance()
+    h.speak(1.0)
+    h.session.finalize()
+    return h
+
+
+def test_held_stop_not_typed_at_pause():
+    h = _context_harness([])
+    assert h.text() == "alpha beta"  # the pause's full stop is held back
+
+
+def test_held_stop_dropped_when_speech_continues_the_sentence():
+    # In context, Whisper hears no sentence end before "gamma".
+    h = _context_harness([W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.4, 1.7)])
+    h.session.start_utterance()
+    h.speak(0.5)
+    h.session.finalize()
+    h.session.stop()
+    assert h.text() == "alpha beta gamma"
+
+
+def test_held_stop_typed_when_context_confirms_sentence_end():
+    h = _context_harness([W(" alpha", 0, 0.4), W(" beta.", 0.4, 0.8), W(" gamma", 1.4, 1.7)])
+    h.session.start_utterance()
+    h.speak(0.5)
+    h.session.finalize()
+    assert h.text() == "alpha beta. gamma"
+
+
+def test_held_stop_typed_after_long_pause():
+    h = _context_harness([])
+    h.t += 3.5
+    h.session.tick()
+    assert h.text() == "alpha beta. "
+
+
+def test_held_stop_typed_when_dictation_stops():
+    h = _context_harness([])
+    h.session.stop()
+    assert h.text() == "alpha beta. "
+
+
+def test_context_prefix_drops_context_words_and_keeps_first_new_word():
+    # Whisper stretches the first new word's start back into the join gap.
+    h = _context_harness([W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.0, 1.7)])
+    h.session.start_utterance()
+    h.speak(0.5)
+    h.session.finalize()
+    assert h.text() == "alpha beta gamma"

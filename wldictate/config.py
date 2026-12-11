@@ -84,6 +84,14 @@ class StreamingConfig:
     # words that visibly flicker are exactly the low-confidence ones, and
     # holding them one round costs no real latency. 0 disables.
     tail_confidence_min: float = 0.3
+    # Pause continuity: seconds of the previous utterance's audio decoded as
+    # context with the next one, so speech after a pause continues the
+    # sentence instead of starting a new one. 0 disables.
+    audio_context_s: float = 6.0
+    # Correcting mode: a full stop Whisper puts at a pause is held off the
+    # screen. Speech resuming within this many seconds decides it in context;
+    # a longer pause (or stopping dictation) types it. 0 disables.
+    hold_period_s: float = 3.0
 
 
 @dataclass
@@ -371,6 +379,10 @@ class UiConfig:
     # Auto-stop dictation after this many seconds with no committed speech
     # (mic privacy / battery). 0 = never.
     idle_stop_s: float = 0.0
+    # OSD pill position in global layout pixels, saved when you drag it.
+    # -1 = default placement.
+    osd_x: int = -1
+    osd_y: int = -1
 
 
 @dataclass
@@ -531,6 +543,12 @@ class Config:
                 "streaming.tail_confidence_min out of range [0, 1]; using 0.3"
             )
             s.tail_confidence_min = 0.3
+        if not (0.0 <= s.audio_context_s <= 10.0):
+            self.warnings.append("streaming.audio_context_s out of range [0, 10]; using 6")
+            s.audio_context_s = 6.0
+        if not (0.0 <= s.hold_period_s <= 30.0):
+            self.warnings.append("streaming.hold_period_s out of range [0, 30]; using 3")
+            s.hold_period_s = 3.0
         if self.vad.speculative_silence_ms < 0:
             self.warnings.append("vad.speculative_silence_ms negative; using 200")
             self.vad.speculative_silence_ms = 200

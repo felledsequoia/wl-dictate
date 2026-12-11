@@ -82,7 +82,7 @@ An utterance that is *exactly* the phrase: **"scratch that"** (or "delete that"/
 
 ### Long speech just works
 
-There is no practical utterance length limit: internally the engine rolls into a fresh utterance at `vad.max_utterance_s` (default 120 s) with **no onset gap and no chopped words**, and in contextual mode the whole chain is transformed as **one message** at your real pause. Thinking pauses don't fragment your message either — contextual mode uses a longer pause threshold (`contextual.min_silence_ms`, default 800 ms) than standard mode's 500 ms.
+There is no practical utterance length limit: internally the engine rolls into a fresh utterance at `vad.max_utterance_s` (default 120 s) with **no onset gap and no chopped words**, and in contextual mode the whole chain is transformed as **one message** at your real pause. Thinking pauses don't fragment your message either — contextual mode uses a longer pause threshold (`contextual.min_silence_ms`, default 800 ms) than standard mode's 800 ms.
 
 ### Make it sound like you
 
@@ -162,8 +162,8 @@ or set the env var (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) via a systemd drop-i
   "device": "auto",
   "compute_type": "auto",
   "input_device": null,
-  "streaming": { "enabled": true, "infer_interval_s": 0.5, "min_infer_interval_s": 0.25, "min_new_audio_s": 0.3, "max_buffer_s": 8.0 },
-  "vad": { "backend": "auto", "onset": 0.5, "offset": 0.35, "onset_frames": 2, "min_silence_ms": 500, "speculative_silence_ms": 200, "pre_roll_ms": 320, "min_speech_s": 0.3, "max_utterance_s": 28.0 },
+  "streaming": { "enabled": true, "infer_interval_s": 0.5, "min_infer_interval_s": 0.25, "min_new_audio_s": 0.3, "max_buffer_s": 8.0, "audio_context_s": 6.0, "hold_period_s": 3.0 },
+  "vad": { "backend": "auto", "onset": 0.5, "offset": 0.35, "onset_frames": 2, "min_silence_ms": 800, "speculative_silence_ms": 200, "pre_roll_ms": 320, "min_speech_s": 0.3, "max_utterance_s": 28.0 },
   "typing": { "mode": "correcting", "wtype_timeout_s": 10.0, "wtype_delay_ms": 6, "sentence_trailing_space": true, "capitalize_sentences": true, "electron_workaround": true },
   "audio": { "persistent_capture": true }
 }
@@ -193,11 +193,13 @@ Useful knobs:
   made-up scancodes, fixed for good by typing every key at its real evdev
   scancode.)
 - `contextual.*` — contextual dictation (see the section above): `profile` selects the LLM endpoint, `timeout_s` bounds each transform, `context_max_chars` caps selection/clipboard context, `notify` controls toasts.
-- `vad.min_silence_ms` — how long a pause ends an utterance.
+- `vad.min_silence_ms` — how long a pause ends an utterance (default 800).
+- `streaming.audio_context_s` — **pause continuity**: seconds of the previous utterance's audio decoded together with the next one, so speech after a pause continues the sentence instead of starting a new one (no stray capital, no stray full stop). 0 disables.
+- `streaming.hold_period_s` — a full stop Whisper puts at a pause is held off the screen; if you keep talking within this many seconds the in-context decode decides whether it was a real sentence end, else (or when you stop dictating) it is typed. Correcting mode only; 0 disables.
 - `vad.speculative_silence_ms` — **speculative finalize**: after this much silence the final decode starts early, so when the pause reaches `min_silence_ms` the result is already computed — final text lands the instant the utterance ends. Resuming speech discards the speculation (some GPU time wasted, nothing else). 0 disables.
 - `streaming.min_infer_interval_s` — adaptive decode cadence floor: the live re-decode interval tracks 1.5× the measured decode time between this floor and `infer_interval_s`, so a fast GPU + short utterance self-corrects at up to 4 Hz.
 - Long contextual replacements (≥120 chars) in Electron apps are delivered via clipboard paste (Ctrl+V, previous clipboard restored) instead of keystrokes — a 200-char rewrite lands in one keystroke instead of ~1.2 s of typing.
-- `ui.osd` — on-screen "🎤 Dictating" status pill (default true); `ui.sound_cues` — start/stop sounds (default false); `ui.idle_stop_s` — auto-stop dictation after N seconds without speech, 0 = never (mic privacy).
+- `ui.osd` — on-screen "🎤 Dictating" status pill (default true); `ui.sound_cues` — start/stop sounds (default false); `ui.idle_stop_s` — auto-stop dictation after N seconds without speech, 0 = never (mic privacy). Drag the pill (or Super+drag on Hyprland) to move it; the position is saved to `ui.osd_x`/`ui.osd_y` (-1 = default) and restored every time it appears.
 - `audio.persistent_capture` — keep the mic stream open across toggles (default true). Opening/closing a USB mic renegotiates isochronous bandwidth on its USB controller, which can audibly glitch *other* audio devices on the same controller; persistent capture negotiates once. While dictation is off, captured audio is discarded immediately and never transcribed. Set `false` to fully release the mic on toggle-off.
 - Invalid values fall back to defaults with a warning in the log; unknown keys are reported, never fatal.
 
