@@ -53,6 +53,13 @@ def _sanitize_ld_library_path() -> None:
 
 
 def main() -> None:
+    # Frozen builds: multiprocessing helpers (the resource tracker that some
+    # dependency starts) re-run this executable with "-c ...". Without this
+    # call each helper ran a full tray app, which spawned its own worker and
+    # cascaded into dozens of orphaned processes holding the GPU.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     _sanitize_ld_library_path()
     args = sys.argv[1:]
 

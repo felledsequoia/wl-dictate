@@ -38,6 +38,13 @@ if [[ ! -d "$QT_PLUGINS/platforms" ]]; then
     echo "ERROR: Qt platform plugins not found at $QT_PLUGINS" >&2
     exit 1
 fi
+# The plugins' own deps (libQt5XcbQpa, libQt5WaylandClient, libQt5DBus, ...)
+# must resolve to PyQt5's bundled Qt, not the system qt5-base: a system copy
+# lands at the bundle root, wins over the plugin RUNPATH via the bootloader's
+# LD_LIBRARY_PATH, and fails against PyQt5's QtGui ("undefined symbol ...
+# Qt_5_PRIVATE_API") so no platform plugin loads.
+QT_LIB="$(dirname "$QT_PLUGINS")/lib"
+export LD_LIBRARY_PATH="$QT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 echo "==> Cleaning previous build..."
 rm -rf build/ dist/ wl-dictate.spec
@@ -71,6 +78,20 @@ echo "==> Building with PyInstaller..."
 echo ""
 echo "==> Build complete!"
 ls -lh dist/wl-dictate
+
+# Guard: no Qt library may come from the system (see LD_LIBRARY_PATH above).
+"$PY" - <<'EOF'
+import sys
+from PyInstaller.archive.readers import CArchiveReader
+
+toc = CArchiveReader("dist/wl-dictate").toc
+# typecode "n" = symlink into PyQt5/Qt5/lib (fine); only real files are stray.
+stray = sorted(n for n, e in toc.items() if n.startswith("libQt5") and e[-1] != "n")
+if stray:
+    sys.exit(f"ERROR: system Qt libs bundled at the root: {stray}")
+print("==> Qt libs all from PyQt5 (no system Qt at bundle root)")
+EOF
+(cd dist && sha256sum wl-dictate > wl-dictate.sha256)
 echo ""
 echo "Install with:"
 echo "  sudo cp dist/wl-dictate /usr/local/bin/"
