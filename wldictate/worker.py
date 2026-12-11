@@ -229,6 +229,10 @@ def _run_session(
         streaming_enabled=cfg.streaming.enabled,
         correcting=typing_mode == "correcting",
         tail_confidence_min=cfg.streaming.tail_confidence_min,
+        audio_context_s=cfg.streaming.audio_context_s,
+        # Contextual mode rewrites each utterance with an LLM; a held full
+        # stop typed later would land outside the rewritten region.
+        hold_period_s=0.0 if contextual else cfg.streaming.hold_period_s,
         on_commit=lambda text: _emit("commit", text=text),
         on_error=lambda msg: _emit("error", msg=msg),
     )

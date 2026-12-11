@@ -253,3 +253,36 @@ def test_peek_does_not_flip_utterance_has_output():
     f.on_utterance_start()
     f.peek(" Done.")
     assert f.end_utterance() == ""  # nothing actually emitted yet
+
+
+def test_midsentence_capital_on_common_word_lowered():
+    f = TextFormatter()
+    assert f.format_delta(" we should Probably move") == "We should probably move"
+
+
+def test_midsentence_capital_on_name_kept():
+    f = TextFormatter()
+    assert f.format_delta(" talk to Bob on Thursday") == "Talk to Bob on Thursday"
+
+
+def test_capital_after_sentence_end_kept():
+    f = TextFormatter()
+    assert f.format_delta(" done. The end") == "Done. The end"
+
+
+def test_continuation_utterance_capital_lowered():
+    f = TextFormatter()
+    f.format_delta(" it works")
+    f.end_utterance()
+    f.on_utterance_start()
+    assert f.format_delta(" Also it") == " also it"
+
+
+def test_lead_full_stop_prepended_and_capitalizes():
+    f = TextFormatter()
+    f.format_delta(" it works")
+    f.end_utterance()
+    f.on_utterance_start()
+    f.set_lead(".")
+    assert f.peek(" next") == ". Next"
+    assert f.format_delta(" next") == ". Next"

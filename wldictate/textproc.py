@@ -37,6 +37,53 @@ _RE_ENDS_SENTENCE = re.compile(r"[.!?][\"'’)\]}]*$")
 # glued directly onto sentence-final punctuation, e.g. "talk.And").
 _SPACE_AFTER = set(".,!?;:…")
 
+# Whisper capitalizes the word after a pause even mid-sentence ("we should
+# Probably move"). Only these common words are lowercased back: they are
+# never names, so a real proper noun ("Bob", "Thursday") is never touched.
+# Name-like words (will, may, mark, bill, june, ...) are left out on purpose.
+_MIDSENTENCE_LOWER = frozenset(
+    """
+    a about above actually after again against ah all almost also although
+    always am an and another any anyway are around as at basically be because
+    been before being below between both but by can could did do does doing
+    done down during each either else even ever every for from further get
+    gets getting go goes going gonna got had has have having he her here hers
+    him himself his how however if in into is it its itself just kind least
+    less let like likely maybe me might more most much must my myself never
+    no nor not now of off oh ok okay on once only or other our ours out over
+    own perhaps please pretty probably quite rather really right same she
+    should since so some something sometimes somewhat still such sure than
+    that the their theirs them then there these they thing things this those
+    though through thus to too under until up upon us very via was we well
+    were what whatever when where whether which while who whom whose why with
+    within without would yeah yes yet you your yours yourself
+    it's that's there's what's let's don't doesn't didn't isn't wasn't aren't
+    weren't can't couldn't won't wouldn't shouldn't haven't hasn't hadn't
+    you're you've you'll they're they've we're we've he's she's
+    """.split()
+)
+_RE_TITLE_WORD = re.compile(r"(?<![\w'’])([A-Z][a-z'’]*[a-z])(?![\w'’])")
+# Before a capital, these characters mean a sentence or quote really starts.
+_SENTENCE_OPENERS = set(".!?\"“(")
+
+
+def _lower_midsentence(text: str, before: str) -> str:
+    """Lowercase common words that Whisper capitalized mid-sentence.
+
+    ``before`` is the already-emitted text preceding ``text``.
+    """
+
+    def repl(m: re.Match[str]) -> str:
+        word = m.group(1)
+        if word.lower().replace("’", "'") not in _MIDSENTENCE_LOWER:
+            return word
+        prev = (before + text[: m.start()]).rstrip()
+        if not prev or prev[-1] in _SENTENCE_OPENERS:
+            return word
+        return word.lower()
+
+    return _RE_TITLE_WORD.sub(repl, text)
+
 
 def _capitalize_first_alpha(text: str) -> str:
     """Upper-case the first alphabetic character, leaving leading spaces/quotes.
@@ -109,9 +156,25 @@ class TextFormatter:
         self._capitalize = capitalize_sentences
         self._tail: str = ""  # last few emitted chars; "" = nothing emitted yet
         self._utterance_has_output = False
+        # Held punctuation typed in front of the next utterance's first
+        # output (a full stop the streaming engine held back at a pause).
+        self._lead = ""
 
     def on_utterance_start(self) -> None:
         self._utterance_has_output = False
+
+    def set_lead(self, lead: str) -> None:
+        """Set punctuation to prepend to the utterance's first output."""
+        self._lead = lead
+
+    def terminal(self, punct: str) -> str:
+        """Typeable text that appends held sentence punctuation (plus the
+        trailing space) to the emitted output; "" if nothing was emitted."""
+        if not self._tail or self._tail[-1].isspace():
+            return ""
+        text = punct + (" " if self._sentence_trailing_space else "")
+        self._tail = (self._tail + text)[-8:]
+        return text
 
     def format_delta(self, raw: str) -> str:
         """Format one commit delta; returns "" if nothing remains after cleanup."""
@@ -123,6 +186,11 @@ class TextFormatter:
         text = clean_text(raw, utterance_start=first_of_utterance)
         if not text:
             return ""
+
+        lead = ""
+        if first_of_utterance and self._lead and self._tail:
+            lead, self._lead = self._lead, ""
+            self._tail = (self._tail + lead)[-8:]
 
         if not self._tail or self._tail[-1].isspace():
             needs_separator = False  # nothing emitted yet, or already spaced
@@ -154,8 +222,11 @@ class TextFormatter:
         if needs_separator:
             text = f" {text}"
 
+        if self._capitalize:
+            text = _lower_midsentence(text, self._tail)
         if self._capitalize and self._at_sentence_start():
             text = _capitalize_first_alpha(text)
+        text = lead + text
 
         self._utterance_has_output = True
         self._tail = (self._tail + text)[-8:]
@@ -181,11 +252,11 @@ class TextFormatter:
         ``format_delta`` of the final raw returns the same string the last
         ``peek`` produced.
         """
-        saved = (self._tail, self._utterance_has_output)
+        saved = (self._tail, self._utterance_has_output, self._lead)
         try:
             return self.format_delta(raw)
         finally:
-            self._tail, self._utterance_has_output = saved
+            self._tail, self._utterance_has_output, self._lead = saved
 
     def _at_sentence_start(self) -> bool:
         """True when the next word begins a sentence.

@@ -24,6 +24,7 @@ so it is fully unit-testable without a GPU, model, or microphone.
 
 from __future__ import annotations
 
+import re
 import time
 import unicodedata
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -39,6 +40,14 @@ SAMPLE_RATE = 16000
 
 _SENTENCE_END = (".", "!", "?")
 _PROMPT_TAIL_CHARS = 200
+#: Previous-utterance audio is decoding context only if the pause before the
+#: new utterance is at most this long; a longer pause is a fresh thought.
+_CONTEXT_GAP_S = 8.0
+#: Silence placed between the context audio and the new utterance.
+_CONTEXT_JOIN_SAMPLES = int(0.3 * SAMPLE_RATE)
+#: Trailing full stop / ellipsis that a pause makes Whisper append. "?" and
+#: "!" are never held: Whisper rarely invents them.
+_RE_HELD_STOP = re.compile(r"(?:\.|…)+\s*$")
 #: Budget for one final decode. The decode window is bounded by
 #: streaming.max_buffer_s (≤ 30 s of audio); a machine that can't decode
 #: that in 10 s can't run this pipeline in real time anyway — waiting
@@ -72,11 +81,28 @@ class StreamingSession:
         streaming_enabled: bool = True,
         correcting: bool = False,
         tail_confidence_min: float = 0.3,
+        audio_context_s: float = 0.0,
+        hold_period_s: float = 0.0,
         on_commit: Callable[[str], None] | None = None,
         on_error: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._transcriber = transcriber
+        # Pause continuity. A pause ends an utterance, but Whisper decoding
+        # the next utterance alone treats it as a new sentence (capital
+        # first word, full stop on the previous one). ``audio_context_s`` of
+        # the previous utterance's audio is prepended to each decode so the
+        # new words are heard in context; the context words are dropped from
+        # the result. ``hold_period_s``: a trailing full stop is held off the
+        # screen until the next in-context decode confirms it (or the pause
+        # outlasts the hold). Correcting mode only. 0 disables either.
+        self._audio_context = int(audio_context_s * SAMPLE_RATE)
+        self._hold_period_s = hold_period_s if correcting else 0.0
+        self._ctx_audio: np.ndarray | None = None
+        self._ctx_end_t = 0.0
+        self._prev_context = ""  # session context before the last utterance
+        self._pending_period = False
+        self._pending_since = 0.0
         self._formatter = formatter
         self._emitter = emitter
         self._interval = infer_interval_s
@@ -135,6 +161,10 @@ class StreamingSession:
         self._trimmed_raw = ""  # raw text of committed words trimmed from buffer
         self._last_raw = ""  # raw of the last rendered hypothesis
         self._render_ok = True  # False after a sync failure: screen unknown
+        # Previous-utterance audio prepended to this utterance's decodes.
+        self._prefix: np.ndarray | None = None
+        # (utterance_id, context ends a sentence?) from the latest decode.
+        self._ctx_verdict: tuple[int, bool | None] | None = None
 
     def start_utterance(self, carry: bool = False) -> None:
         """Begin an utterance; ``carry`` marks a seamless long-speech rollover
@@ -142,6 +172,11 @@ class StreamingSession:
         self._utterance_id += 1
         self._in_utterance = True
         self._reset_utterance_state()
+        if (
+            self._ctx_audio is not None
+            and self._clock() - self._ctx_end_t <= _CONTEXT_GAP_S
+        ):
+            self._prefix = self._ctx_audio
         self._formatter.on_utterance_start()
         if self._correcting:
             begin = getattr(self._emitter, "begin_utterance", None)
@@ -171,6 +206,12 @@ class StreamingSession:
 
     def tick(self) -> None:
         self._drain_inflight(block=False)
+        if (
+            self._pending_period
+            and not self._in_utterance
+            and self._clock() - self._pending_since >= self._hold_period_s
+        ):
+            self._flush_pending_period()  # the pause held: a real sentence end
         if not (self._in_utterance and self._streaming_enabled):
             return
         if self._inflight is not None:
@@ -203,15 +244,57 @@ class StreamingSession:
     def _submit_timed(self, audio: np.ndarray, *, final: bool) -> Future:
         """Submit a decode, recording its wall-clock duration for adaptivity."""
         prompt = self._prompt_tail()
+        prefix = self._prefix
+        utt_id = self._utterance_id
 
         def run() -> list[Word]:
             t0 = time.monotonic()
             try:
-                return self._transcriber.transcribe(audio, final=final, prompt=prompt)
+                if prefix is None:
+                    return self._transcriber.transcribe(audio, final=final, prompt=prompt)
+                joined = np.concatenate(
+                    [prefix, np.zeros(_CONTEXT_JOIN_SAMPLES, np.float32), audio]
+                )
+                words = self._transcriber.transcribe(joined, final=final, prompt=prompt)
+                return self._split_context(words, utt_id, len(joined) - len(audio))
             finally:
                 self._last_decode_duration = time.monotonic() - t0
 
         return self._pool.submit(run)
+
+    def _split_context(self, words: list[Word], utt_id: int, offset_samples: int) -> list[Word]:
+        """Drop the prepended context words; record whether they end a
+        sentence (decides a held full stop). Runs on the decode thread;
+        the future's completion publishes the verdict to the caller."""
+        offset = offset_samples / SAMPLE_RATE
+        # Split on word END: Whisper stretches a word's start back into the
+        # preceding silence, so a midpoint/start test drops the first new
+        # word. A context word cannot end past the join silence.
+        boundary = offset - _CONTEXT_JOIN_SAMPLES / SAMPLE_RATE / 2
+        context = [w for w in words if w.end <= boundary]
+        verdict = None
+        if context:
+            verdict = context[-1].text.rstrip().endswith(_SENTENCE_END)
+        self._ctx_verdict = (utt_id, verdict)
+        return [w.rebased(offset) for w in words if w.end > boundary]
+
+    def _update_lead(self) -> None:
+        """Re-render a held full stop in front of this utterance unless the
+        in-context decode says the previous text continues."""
+        if not self._pending_period:
+            self._formatter.set_lead("")
+            return
+        verdict = None
+        if self._ctx_verdict is not None and self._ctx_verdict[0] == self._utterance_id:
+            verdict = self._ctx_verdict[1]
+        self._formatter.set_lead("" if verdict is False else ".")
+
+    def _flush_pending_period(self) -> None:
+        self._pending_period = False
+        self._formatter.set_lead("")
+        text = self._formatter.terminal(".")
+        if text and not self._emitter.emit(text):
+            self._error("emitter failed to type held full stop")
 
     # ── Speculative finalize ─────────────────────────────────────────────
 
@@ -281,6 +364,10 @@ class StreamingSession:
             self._reset_utterance_state()
             return None
 
+        self._update_lead()
+        if self._audio_context > 0:
+            self._ctx_audio = self._audio()[-self._audio_context :].copy()
+            self._ctx_end_t = self._clock()
         final_text: str | None = None
         if self._correcting:
             final_text = self._finalize_correcting(words)
@@ -302,9 +389,20 @@ class StreamingSession:
         couldn't be) updated — callers must not build on unknown screen state.
         """
         raw = self._trimmed_raw + "".join(w.text for w in words)
+        held = False
+        if self._hold_period_s > 0:
+            m = _RE_HELD_STOP.search(raw)
+            if m is not None and raw[: m.start()].strip():
+                raw, held = raw[: m.start()], True
         self._remember(raw)
         # The one state-mutating format of this utterance (peek never mutates).
         text = self._formatter.format_delta(raw) if raw.strip() else ""
+        if text:
+            # format_delta consumed any held full stop (as a lead or not);
+            # this utterance's own trailing stop is now the held one.
+            self._pending_period = held
+            self._pending_since = self._clock()
+            self._formatter.set_lead("")
         synced = False
         trailer = self._formatter.end_utterance()
         if self._render_ok:
@@ -318,6 +416,8 @@ class StreamingSession:
     def stop(self) -> None:
         """Session teardown; finalizes any in-flight utterance first."""
         self.finalize()
+        if self._pending_period:
+            self._flush_pending_period()  # dictation ended: the stop is real
         self._pool.shutdown(wait=True, cancel_futures=True)
 
     # ── Internals ────────────────────────────────────────────────────────
@@ -336,6 +436,7 @@ class StreamingSession:
             return
         if utt_id != self._utterance_id or not self._in_utterance:
             return  # stale result from a previous utterance
+        self._update_lead()
         self._apply_hypothesis(words)
 
     def _apply_hypothesis(self, words: list[Word]) -> None:
@@ -419,6 +520,8 @@ class StreamingSession:
         buffer = self._audio()  # materialize before slicing
         cut = min(cut, len(buffer))
         self._buffer = buffer[cut:]
+        # The context audio no longer adjoins the buffer start: stop using it.
+        self._prefix = None
         self._buffer_len = len(self._buffer)
         self._decoded_len = max(0, self._decoded_len - cut)
         offset = cut / SAMPLE_RATE
@@ -439,10 +542,14 @@ class StreamingSession:
     def _remember(self, raw: str) -> None:
         """Append a finalized utterance's raw text to the session context."""
         if raw.strip():
+            self._prev_context = self._session_context
             self._session_context = (self._session_context + raw)[-_PROMPT_TAIL_CHARS:]
 
     def _prompt_tail(self) -> str | None:
-        tail = (self._session_context + self._committed_text).strip()
+        # With context audio prepended, the last utterance's text is in the
+        # audio itself: prompt only with what came before it.
+        context = self._session_context if self._prefix is None else self._prev_context
+        tail = (context + self._committed_text).strip()
         return tail[-_PROMPT_TAIL_CHARS:] if tail else None
 
     def _error(self, msg: str) -> None:
