@@ -160,3 +160,52 @@ def test_refocus_previous_noop_when_pill_not_focused(tmp_path, monkeypatch):
 def test_refocus_previous_fails_soft_without_hyprland(monkeypatch):
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     assert not osd.refocus_previous(TITLE)
+
+
+def _layout_fake(tmp_path, monkeypatch):
+    clients = [{"title": TITLE, "at": [5, 5], "size": [110, 32], "monitor": 1}]
+    monitors = [
+        {"id": 0, "x": 0, "y": 0, "width": 2560, "height": 1440, "scale": 1.0},
+        # Portrait monitor: Hyprland reports the unrotated mode size.
+        {"id": 1, "x": 2560, "y": 0, "width": 1440, "height": 900, "transform": 1},
+    ]
+
+    def handler(req):
+        if req == "j/clients":
+            return json.dumps(clients).encode()
+        if req == "j/monitors":
+            return json.dumps(monitors).encode()
+        if req == "j/cursorpos":
+            return b'{"x": 3000, "y": 1300}'
+        return b"error"
+
+    return FakeHypr(tmp_path, monkeypatch, handler)
+
+
+def test_default_position_uses_rotated_monitor_size(tmp_path, monkeypatch):
+    fake = _layout_fake(tmp_path, monkeypatch)
+    try:
+        # 900x1440 logical: centered x, 48 px above the bottom edge.
+        assert osd.default_position(TITLE, 48) == (2560 + (900 - 110) // 2, 1440 - 32 - 48)
+        assert osd.default_position("missing", 48) is None
+    finally:
+        fake.close()
+
+
+def test_on_some_monitor_rotated(tmp_path, monkeypatch):
+    fake = _layout_fake(tmp_path, monkeypatch)
+    try:
+        assert osd.on_some_monitor(3000, 1300)  # lower half of the portrait monitor
+        assert not osd.on_some_monitor(3500, 100)  # past its 900 px width
+    finally:
+        fake.close()
+
+
+def test_cursor_position(tmp_path, monkeypatch):
+    fake = _layout_fake(tmp_path, monkeypatch)
+    try:
+        assert osd.cursor_position() == (3000, 1300)
+    finally:
+        fake.close()
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert osd.cursor_position() is None

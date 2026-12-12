@@ -47,6 +47,23 @@ OSD_TITLE = "wl-dictate-osd"
 #: The pill maps asynchronously after show(): poll Hyprland for it.
 _OSD_PLACE_DELAY_MS = 60
 _OSD_PLACE_RETRIES = 8
+#: Pill drag on Hyprland: follow the cursor at ~60 Hz over IPC.
+_OSD_DRAG_STEP_MS = 16
+#: Default pill gap above the bottom edge of its monitor (px).
+_OSD_BOTTOM_GAP = 48
+
+
+def _qt_argv() -> list[str]:
+    """Qt argv: native Wayland first on Wayland sessions.
+
+    Qt 5 only picks Wayland on its own when XDG_SESSION_TYPE=wayland, which
+    systemd user services and some launchers do not set: the tray then ran
+    under XWayland. An explicit QT_QPA_PLATFORM still wins; xcb stays as
+    fallback when the Wayland plugin cannot load.
+    """
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
+        return [*sys.argv, "-platform", "wayland;xcb"]
+    return list(sys.argv)
 
 
 class _StatusOsd(QWidget):
@@ -65,7 +82,12 @@ class _StatusOsd(QWidget):
             Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint,
         )
         self.setWindowTitle(OSD_TITLE)
-        self._drag_offset = None  # grab point inside the pill while dragging
+        # Hyprland drag state: grab offset inside the pill, last position.
+        self._drag_grab: tuple[int, int] | None = None
+        self._drag_at: tuple[int, int] | None = None
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setInterval(_OSD_DRAG_STEP_MS)
+        self._drag_timer.timeout.connect(self._drag_step)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self._label = QLabel(self)
@@ -80,13 +102,13 @@ class _StatusOsd(QWidget):
         self._label.adjustSize()
         self.resize(self._label.size())
         # Wayland ignores client-side positioning (the tray places us via
-        # Hyprland IPC); still move() for X11 sessions.
+        # Hyprland IPC after map); still move() for X11 sessions.
         screen = QApplication.primaryScreen()
         if screen is not None:
             geo = screen.geometry()
             self.move(
                 geo.x() + (geo.width() - self.width()) // 2,
-                geo.y() + geo.height() - self.height() - 48,
+                geo.y() + geo.height() - self.height() - _OSD_BOTTOM_GAP,
             )
         self.show()
 
@@ -96,22 +118,40 @@ class _StatusOsd(QWidget):
         if event.button() != Qt.LeftButton:
             super().mousePressEvent(event)
             return
-        handle = self.windowHandle()
-        if QApplication.platformName() != "xcb" and handle is not None:
-            # Native Wayland: only the compositor can move a toplevel.
-            handle.startSystemMove()
+        cursor = osd.cursor_position()
+        at = osd.window_position(OSD_TITLE)
+        if cursor is None or at is None:
+            # Not Hyprland: the compositor runs the move.
+            handle = self.windowHandle()
+            if handle is not None:
+                handle.startSystemMove()
             return
-        # XWayland: Hyprland accepts _NET_WM_MOVERESIZE but never runs the
-        # move, while client-side moves of a floating window do work, so
-        # drag by hand.
-        self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+        # Hyprland: move the pill over IPC while the button is held. A
+        # system move would work too, but Hyprland focuses the pill when it
+        # ends and never sends the release, so focus could not be handed
+        # back reliably. Here the release always arrives.
+        self._drag_grab = (cursor[0] - at[0], cursor[1] - at[1])
+        self._drag_at = at
+        self._drag_timer.start()
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
-            self.move(event.globalPos() - self._drag_offset)
+    def _drag_step(self) -> None:
+        if self._drag_grab is None:
+            self._drag_timer.stop()
+            return
+        cursor = osd.cursor_position()
+        if cursor is None:
+            return
+        at = (cursor[0] - self._drag_grab[0], cursor[1] - self._drag_grab[1])
+        if at != self._drag_at and osd.move_window(OSD_TITLE, *at):
+            self._drag_at = at
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        self._drag_offset = None
+        if event.button() != Qt.LeftButton or self._drag_grab is None:
+            super().mouseReleaseEvent(event)
+            return
+        self._drag_step()
+        self._drag_grab = None
+        self._drag_timer.stop()
         # The click focused the pill: hand focus back to the app being
         # dictated into, or the next words are typed into the pill.
         osd.refocus_previous(OSD_TITLE)
@@ -181,7 +221,7 @@ class _WorkerMonitor(threading.Thread):
 
 class DictationTrayApp:
     def __init__(self) -> None:
-        self.app = QApplication(sys.argv)
+        self.app = QApplication(_qt_argv())
         self.app.setQuitOnLastWindowClosed(False)
         self.tray_icon = QSystemTrayIcon()
         self._device_group: QActionGroup | None = None
@@ -842,10 +882,13 @@ class DictationTrayApp:
                 )
             return
         ui = self.config.ui
-        saved = (ui.osd_x, ui.osd_y)
-        if ui.osd_x >= 0 and ui.osd_y >= 0 and osd.on_some_monitor(*saved):
-            if current != saved and osd.move_window(OSD_TITLE, *saved):
-                current = saved
+        target = (ui.osd_x, ui.osd_y)
+        if not (ui.osd_x >= 0 and ui.osd_y >= 0 and osd.on_some_monitor(*target)):
+            # The map-time "move" rule can use a stale size on native
+            # Wayland (seen: pill placed mid-screen), so place it here.
+            target = osd.default_position(OSD_TITLE, _OSD_BOTTOM_GAP)
+        if target is not None and current != target and osd.move_window(OSD_TITLE, *target):
+            current = target
         self._osd_placed_at = current
 
     def _remember_osd_position(self) -> None:

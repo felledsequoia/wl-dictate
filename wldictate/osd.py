@@ -67,6 +67,27 @@ def window_position(title: str) -> tuple[int, int] | None:
     return None
 
 
+def cursor_position() -> tuple[int, int] | None:
+    """Global cursor position (layout coordinates)."""
+    pos = _json("cursorpos")
+    if isinstance(pos, dict) and "x" in pos and "y" in pos:
+        try:
+            return int(pos["x"]), int(pos["y"])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _logical_size(m: dict) -> tuple[int, int]:
+    """Monitor size in layout pixels: scaled, and swapped for 90/270
+    degree transforms (Hyprland reports the unrotated mode size)."""
+    scale = float(m.get("scale") or 1.0)
+    w, h = int(m["width"] / scale), int(m["height"] / scale)
+    if int(m.get("transform") or 0) % 2:
+        w, h = h, w
+    return w, h
+
+
 def on_some_monitor(x: int, y: int) -> bool:
     """True when (x, y) lies on a connected monitor (layout may change)."""
     monitors = _json("monitors")
@@ -74,14 +95,36 @@ def on_some_monitor(x: int, y: int) -> bool:
         return False
     for m in monitors:
         try:
-            scale = float(m.get("scale") or 1.0)
-            w = int(m["width"] / scale)
-            h = int(m["height"] / scale)
+            w, h = _logical_size(m)
             if m["x"] <= x < m["x"] + w and m["y"] <= y < m["y"] + h:
                 return True
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
     return False
+
+
+def default_position(title: str, bottom_gap: int) -> tuple[int, int] | None:
+    """Bottom-center of the monitor that holds the window with exactly
+    ``title``, ``bottom_gap`` px above the edge (global layout coords)."""
+    clients = _json("clients")
+    monitors = _json("monitors")
+    if not isinstance(clients, list) or not isinstance(monitors, list):
+        return None
+    win = next(
+        (c for c in clients if isinstance(c, dict) and c.get("title") == title), None
+    )
+    if win is None:
+        return None
+    for m in monitors:
+        try:
+            if m["id"] != win["monitor"]:
+                continue
+            w, h = _logical_size(m)
+            ww, wh = int(win["size"][0]), int(win["size"][1])
+            return m["x"] + (w - ww) // 2, m["y"] + h - wh - bottom_gap
+        except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
+            return None
+    return None
 
 
 def _dispatch(lua: str, classic: str) -> bool:
@@ -125,13 +168,13 @@ def refocus_previous(title: str) -> bool:
     if len(ranked) < 2 or ranked[0].get("title") != title:
         return False
     address = ranked[1].get("address")
-    cursor = _json("cursorpos")
+    cursor = cursor_position()
     if not _dispatch(
         f'hl.dsp.focus({{ window = "address:{address}" }})',
         f"focuswindow address:{address}",
     ):
         return False
-    if isinstance(cursor, dict) and "x" in cursor and "y" in cursor:
-        x, y = int(cursor["x"]), int(cursor["y"])
+    if cursor is not None:
+        x, y = cursor
         _dispatch(f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})", f"movecursor {x} {y}")
     return True
