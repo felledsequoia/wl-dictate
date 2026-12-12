@@ -32,6 +32,7 @@ from typing import Callable
 
 import numpy as np
 
+from . import trimcut
 from .transcriber import Transcriber, Word
 from .textproc import TextFormatter
 from .emitter import Emitter
@@ -56,6 +57,12 @@ _RE_HELD_STOP = re.compile(r"(?:\.|…)+\s*$")
 #: TWO of these back-to-back (a timed-out speculative decode followed by a
 #: fresh one), so worst-case finalize ≈ 2 × FINAL_DECODE_TIMEOUT_S.
 FINAL_DECODE_TIMEOUT_S = 10.0
+#: After a failed verified-trim attempt, wait for this much new audio.
+_TRIM_RETRY_SAMPLES = SAMPLE_RATE
+#: Trimmed audio kept as decode context (capped by audio_context_s).
+_TRIM_CONTEXT_SAMPLES = 4 * SAMPLE_RATE
+#: A last-trimmed-word echo must start before this (buffer seconds).
+_TRIM_DUP_S = 0.3
 
 
 def _normalize(text: str) -> str:
@@ -81,6 +88,7 @@ class StreamingSession:
         streaming_enabled: bool = True,
         correcting: bool = False,
         tail_confidence_min: float = 0.3,
+        verify_trims: bool = False,
         audio_context_s: float = 0.0,
         hold_period_s: float = 0.0,
         on_commit: Callable[[str], None] | None = None,
@@ -122,6 +130,8 @@ class StreamingSession:
         # one decode round costs no real latency (they would have been
         # corrected anyway) and keeps wrong words off the screen. 0 disables.
         self._tail_confidence_min = tail_confidence_min
+        # Decoder-verify buffer-trim cut points (see trimcut).
+        self._verify_trims = verify_trims
         self._on_commit = on_commit
         self._on_error = on_error
         self._clock = clock
@@ -159,10 +169,15 @@ class StreamingSession:
         self._speculative = None
         # Correcting-mode state:
         self._trimmed_raw = ""  # raw text of committed words trimmed from buffer
+        self._trim_retry_len = 0  # buffer length before the next trim attempt
         self._last_raw = ""  # raw of the last rendered hypothesis
         self._render_ok = True  # False after a sync failure: screen unknown
         # Previous-utterance audio prepended to this utterance's decodes.
         self._prefix: np.ndarray | None = None
+        # True when the prefix is this utterance's own trimmed audio (not the
+        # previous utterance): it must not decide a held full stop.
+        self._prefix_is_trim = False
+        self._trim_dup: str | None = None  # see _split_context
         # (utterance_id, context ends a sentence?) from the latest decode.
         self._ctx_verdict: tuple[int, bool | None] | None = None
 
@@ -245,6 +260,8 @@ class StreamingSession:
         """Submit a decode, recording its wall-clock duration for adaptivity."""
         prompt = self._prompt_tail()
         prefix = self._prefix
+        verdict = not self._prefix_is_trim  # captured: a trim may follow
+        dup = self._trim_dup if self._prefix_is_trim else None
         utt_id = self._utterance_id
 
         def run() -> list[Word]:
@@ -256,13 +273,23 @@ class StreamingSession:
                     [prefix, np.zeros(_CONTEXT_JOIN_SAMPLES, np.float32), audio]
                 )
                 words = self._transcriber.transcribe(joined, final=final, prompt=prompt)
-                return self._split_context(words, utt_id, len(joined) - len(audio))
+                return self._split_context(
+                    words, utt_id, len(joined) - len(audio), set_verdict=verdict, dup=dup
+                )
             finally:
                 self._last_decode_duration = time.monotonic() - t0
 
         return self._pool.submit(run)
 
-    def _split_context(self, words: list[Word], utt_id: int, offset_samples: int) -> list[Word]:
+    def _split_context(
+        self,
+        words: list[Word],
+        utt_id: int,
+        offset_samples: int,
+        *,
+        set_verdict: bool = True,
+        dup: str | None = None,
+    ) -> list[Word]:
         """Drop the prepended context words; record whether they end a
         sentence (decides a held full stop). Runs on the decode thread;
         the future's completion publishes the verdict to the caller."""
@@ -275,8 +302,16 @@ class StreamingSession:
         verdict = None
         if context:
             verdict = context[-1].text.rstrip().endswith(_SENTENCE_END)
-        self._ctx_verdict = (utt_id, verdict)
-        return [w.rebased(offset) for w in words if w.end > boundary]
+        if set_verdict:
+            self._ctx_verdict = (utt_id, verdict)
+        out = [w.rebased(offset) for w in words if w.end > boundary]
+        # Trim context ends right at a word (no trailing silence), and TDT
+        # may stamp that word late, inside the join: it then survives the
+        # split. ``dup`` is that last trimmed word (None when the next word
+        # is the same word, a genuine repeat).
+        if dup and out and _normalize(out[0].text) == dup and out[0].start < _TRIM_DUP_S:
+            out = out[1:]
+        return out
 
     def _update_lead(self) -> None:
         """Re-render a held full stop in front of this utterance unless the
@@ -458,7 +493,7 @@ class StreamingSession:
         self._prev_norm = norm_new
         if self._correcting:
             self._render(self._gate_tail(words, agree))
-        self._maybe_trim()
+        self._maybe_trim(words)
 
     def _gate_tail(self, words: list[Word], agree: int) -> list[Word]:
         """Trim trailing low-confidence words that no second decode has
@@ -503,41 +538,80 @@ class StreamingSession:
         if self._on_commit is not None:
             self._on_commit(text)
 
-    def _maybe_trim(self) -> None:
-        """Bound decode cost: cut committed audio out of the buffer."""
+    def _maybe_trim(self, words: list[Word]) -> None:
+        """Bound decode cost: cut committed audio out of the buffer.
+
+        ``words`` is the hypothesis just applied; ``self._committed`` is its
+        agreed prefix (same indices). See ``trimcut`` for why cuts are
+        decoder-verified.
+        """
         if self._buffer_len <= self._max_buffer or not self._committed:
             return
-        # Prefer the last committed sentence end; fall back to the last
-        # committed word. Trim at the word's *end* timestamp.
-        trim_word = self._committed[-1]
-        for w in reversed(self._committed):
-            if w.text.rstrip().endswith(_SENTENCE_END):
-                trim_word = w
-                break
-        cut = int(trim_word.end * SAMPLE_RATE)
-        if cut <= 0:
+        if self._buffer_len < self._trim_retry_len:
             return
         buffer = self._audio()  # materialize before slicing
-        cut = min(cut, len(buffer))
+        found = self._pick_cut(buffer, words)
+        if found is None:
+            self._trim_retry_len = self._buffer_len + _TRIM_RETRY_SAMPLES
+            return
+        self._apply_trim(buffer, *found)
+
+    def _pick_cut(self, buffer: np.ndarray, words: list[Word]) -> tuple[int, int] | None:
+        """(committed index, cut sample) of the best usable cut, or None."""
+        cuts = []
+        for i in trimcut.candidate_indices(self._committed, _SENTENCE_END):
+            nxt = words[i + 1] if i + 1 < len(words) else None
+            cut = trimcut.gap_cut(buffer, self._committed[i], nxt)
+            if cut > 0:
+                cuts.append((i, cut))
+        if not cuts or not self._verify_trims:
+            return cuts[0] if cuts else None
+        for i, cut in cuts:
+            if self._cut_verified(buffer, cut, i, words):
+                return i, cut
+        if self._buffer_len >= self._max_buffer * trimcut.FORCE_TRIM_FACTOR:
+            return cuts[0]
+        return None
+
+    def _cut_verified(self, buffer: np.ndarray, cut: int, i: int, words: list[Word]) -> bool:
+        left = _normalize(self._committed[i].text)
+        right = _normalize(words[i + 1].text) if i + 1 < len(words) else None
+
+        def decode(audio: np.ndarray) -> list[Word]:
+            # On the decode thread: models must not run concurrently.
+            job = self._pool.submit(self._transcriber.transcribe, audio, final=True)
+            return job.result(timeout=FINAL_DECODE_TIMEOUT_S)
+
+        try:
+            return trimcut.verify_cut(decode, buffer, cut, left, right, _normalize)
+        except Exception as e:  # a failed check only postpones the trim
+            self._error(f"trim check decode failed: {e}")
+            return False
+
+    def _apply_trim(self, buffer: np.ndarray, idx: int, cut: int) -> None:
         self._buffer = buffer[cut:]
-        # The context audio no longer adjoins the buffer start: stop using it.
-        self._prefix = None
+        # The trimmed audio before the cut becomes decode context: the word
+        # after the cut is heard with its left context (decoded alone at a
+        # buffer start the model can miss it). The cut is verified to lie
+        # between words, so the join silence only lengthens a real pause.
+        keep = min(self._audio_context, _TRIM_CONTEXT_SAMPLES)
+        self._prefix = buffer[max(0, cut - keep) : cut] if keep > 0 else None
+        self._prefix_is_trim = self._prefix is not None
         self._buffer_len = len(self._buffer)
         self._decoded_len = max(0, self._decoded_len - cut)
+        self._trim_retry_len = 0
         offset = cut / SAMPLE_RATE
-
-        def keep(w: Word) -> bool:
-            return w.end > offset
-
         # Correcting mode renders trimmed words from their raw text, so the
         # full utterance stays reconstructible after the audio is cut.
-        self._trimmed_raw += "".join(w.text for w in self._committed if not keep(w))
-        kept_committed = [w.rebased(offset) for w in self._committed if keep(w)]
+        trimmed = self._committed[: idx + 1]
+        self._trimmed_raw += "".join(w.text for w in trimmed)
+        self._committed = [w.rebased(offset) for w in self._committed[idx + 1 :]]
         # prev_norm must stay index-aligned with what the *next* decode of the
-        # trimmed buffer will produce: committed words inside the cut vanish.
-        dropped = len(self._committed) - len(kept_committed)
-        self._committed = kept_committed
-        self._prev_norm = self._prev_norm[dropped:]
+        # trimmed buffer will produce: the trimmed words vanish from it.
+        self._prev_norm = self._prev_norm[len(trimmed) :]
+        last = _normalize(trimmed[-1].text)
+        expected = self._prev_norm[0] if self._prev_norm else None
+        self._trim_dup = last if last != expected else None
 
     def _remember(self, raw: str) -> None:
         """Append a finalized utterance's raw text to the session context."""
@@ -549,6 +623,10 @@ class StreamingSession:
         # With context audio prepended, the last utterance's text is in the
         # audio itself: prompt only with what came before it.
         context = self._session_context if self._prefix is None else self._prev_context
+        if self._prefix_is_trim:
+            # The prefix holds the latest committed words: keep them out of
+            # the prompt too (prompt text overlapping the audio misleads).
+            return self._session_context.strip()[-_PROMPT_TAIL_CHARS:] or None
         tail = (context + self._committed_text).strip()
         return tail[-_PROMPT_TAIL_CHARS:] if tail else None
 

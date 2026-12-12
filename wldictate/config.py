@@ -79,6 +79,9 @@ class StreamingConfig:
     # Committed audio is trimmed out of the buffer beyond this: smaller
     # windows decode faster (every tick re-decodes the whole window).
     max_buffer_s: float = 8.0
+    # Decoder-verify each buffer-trim cut (two short decodes per trim) so a
+    # trim never drops or duplicates the word at the cut.
+    verify_trims: bool = True
     # Correcting mode: trailing hypothesis words with probability below this
     # are held off the screen until a second decode confirms them — the
     # words that visibly flicker are exactly the low-confidence ones, and

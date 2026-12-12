@@ -238,6 +238,7 @@ def _run_session(
         streaming_enabled=cfg.streaming.enabled,
         correcting=typing_mode == "correcting",
         tail_confidence_min=cfg.streaming.tail_confidence_min,
+        verify_trims=cfg.streaming.verify_trims,
         audio_context_s=cfg.streaming.audio_context_s,
         # Contextual mode rewrites each utterance with an LLM; a held full
         # stop typed later would land outside the rewritten region.
