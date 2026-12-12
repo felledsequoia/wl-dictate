@@ -1,6 +1,6 @@
 """Whole-recording dictation: record until stop, decode once, type once.
 
-The default engine. Whisper-style streaming re-decodes short VAD utterances
+Opt-in engine (``engine: "parakeet"``). Whisper-style streaming re-decodes short VAD utterances
 while you speak, and every pause looks like a sentence end to the model
 (stray capitals and full stops, clipped words). Here the full recording is
 decoded in one pass by NVIDIA Parakeet TDT (ONNX via ``onnx-asr``), which
