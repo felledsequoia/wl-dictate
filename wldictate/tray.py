@@ -65,6 +65,7 @@ class _StatusOsd(QWidget):
             Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint,
         )
         self.setWindowTitle(OSD_TITLE)
+        self._drag_offset = None  # grab point inside the pill while dragging
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self._label = QLabel(self)
@@ -90,13 +91,30 @@ class _StatusOsd(QWidget):
         self.show()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        # Drag the pill anywhere: the compositor runs the move. The tray
-        # reads the final position back when the pill hides.
+        # Drag the pill anywhere. The tray reads the final position back
+        # when the pill hides.
+        if event.button() != Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
         handle = self.windowHandle()
-        if event.button() == Qt.LeftButton and handle is not None:
+        if QApplication.platformName() != "xcb" and handle is not None:
+            # Native Wayland: only the compositor can move a toplevel.
             handle.startSystemMove()
             return
-        super().mousePressEvent(event)
+        # XWayland: Hyprland accepts _NET_WM_MOVERESIZE but never runs the
+        # move, while client-side moves of a floating window do work, so
+        # drag by hand.
+        self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPos() - self._drag_offset)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self._drag_offset = None
+        # The click focused the pill: hand focus back to the app being
+        # dictated into, or the next words are typed into the pill.
+        osd.refocus_previous(OSD_TITLE)
 
 
 _CUE_SOUNDS = {
@@ -377,10 +395,12 @@ class DictationTrayApp:
             # NOTE: fields are space-separated ("match:title <regex>, float
             # yes") — an "=" inside the field is silently treated as part of
             # the value and the rule matches nothing.
+            # no_focus would also block the mouse (no drag): the pill takes
+            # no focus on map or hover instead, and hands back click focus.
             rules = (
                 "# Managed by wl-dictate — status pill (OSD) window rules.\n"
                 f"windowrule = match:title ^({OSD_TITLE})$,"
-                " float yes, pin yes, no_focus yes\n"
+                " float yes, pin yes, no_initial_focus yes, no_follow_mouse yes\n"
                 f"windowrule = match:title ^({OSD_TITLE})$,"
                 " move 50%-w/2 100%-h-48\n"
             )

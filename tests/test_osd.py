@@ -111,3 +111,52 @@ def test_no_hyprland_fails_soft(monkeypatch):
     assert osd.window_position(TITLE) is None
     assert not osd.move_window(TITLE, 1, 2)
     assert not osd.on_some_monitor(1, 2)
+
+
+def _focus_fake(tmp_path, monkeypatch, clients):
+    def handler(req):
+        if req == "j/clients":
+            return json.dumps(clients).encode()
+        if req == "j/cursorpos":
+            return b'{"x": 700, "y": 900}'
+        if req.startswith("dispatch hl."):
+            return b"ok"
+        return b"error"
+
+    return FakeHypr(tmp_path, monkeypatch, handler)
+
+
+def test_refocus_previous_returns_focus_and_keeps_cursor(tmp_path, monkeypatch):
+    clients = [
+        {"title": "editor", "address": "0xaa", "focusHistoryID": 1},
+        {"title": TITLE, "address": "0xbb", "focusHistoryID": 0},
+        {"title": "old", "address": "0xcc", "focusHistoryID": 2},
+    ]
+    fake = _focus_fake(tmp_path, monkeypatch, clients)
+    try:
+        assert osd.refocus_previous(TITLE)
+        dispatches = [r for r in fake.requests if r.startswith("dispatch")]
+        assert dispatches == [
+            'dispatch hl.dsp.focus({ window = "address:0xaa" })',
+            "dispatch hl.dsp.cursor.move({ x = 700, y = 900 })",
+        ]
+    finally:
+        fake.close()
+
+
+def test_refocus_previous_noop_when_pill_not_focused(tmp_path, monkeypatch):
+    clients = [
+        {"title": "editor", "address": "0xaa", "focusHistoryID": 0},
+        {"title": TITLE, "address": "0xbb", "focusHistoryID": 1},
+    ]
+    fake = _focus_fake(tmp_path, monkeypatch, clients)
+    try:
+        assert not osd.refocus_previous(TITLE)
+        assert not [r for r in fake.requests if r.startswith("dispatch")]
+    finally:
+        fake.close()
+
+
+def test_refocus_previous_fails_soft_without_hyprland(monkeypatch):
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert not osd.refocus_previous(TITLE)
