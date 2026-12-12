@@ -136,16 +136,16 @@ def test_session_reports_decode_failure(monkeypatch):
 
 
 def test_engine_default_and_validation():
-    assert Config().engine == "parakeet"
-    assert Config.from_dict({"engine": "whisper"}).engine == "whisper"
+    assert Config().engine == "whisper"
+    assert Config.from_dict({"engine": "parakeet"}).engine == "parakeet"
     bad = Config.from_dict({"engine": "vosk"})
-    assert bad.engine == "parakeet" and any("engine" in w for w in bad.warnings)
+    assert bad.engine == "whisper" and any("engine" in w for w in bad.warnings)
     assert Config.from_dict(Config().to_dict()).parakeet_model == Config().parakeet_model
 
 
 def test_parakeet_session_gets_decode_budget():
-    whisper = Config.from_dict({"engine": "whisper"})
-    assert worker.session_join_timeout(Config()) > worker.session_join_timeout(whisper)
+    parakeet = Config.from_dict({"engine": "parakeet"})
+    assert worker.session_join_timeout(parakeet) > worker.session_join_timeout(Config())
 
 
 class _Loaded:
@@ -162,7 +162,7 @@ def test_parakeet_load_failure_falls_back_to_whisper(monkeypatch):
     monkeypatch.setattr(worker, "_load_parakeet", fail)
     monkeypatch.setattr(worker, "_load_whisper", lambda cfg: _Loaded())
     monkeypatch.setattr(worker, "_emit", lambda *a, **k: None)
-    transcriber, engine = worker._load_engine(Config())
+    transcriber, engine = worker._load_engine(Config.from_dict({"engine": "parakeet"}))
     assert engine == "whisper" and isinstance(transcriber, _Loaded)
 
 
