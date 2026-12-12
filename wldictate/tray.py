@@ -392,9 +392,14 @@ class DictationTrayApp:
             hypr_conf = Path(
                 os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
             ) / "hypr" / "hyprland.conf"
+            if not hypr_conf.exists():
+                # Lua config (Hyprland >= 0.55): nothing to source the rules
+                # into. Reloading anyway reloaded the whole desktop config on
+                # every tray start, so do nothing.
+                return
             source_line = f"source = {rules_path}"
-            sourced = hypr_conf.exists() and source_line in hypr_conf.read_text()
-            if not sourced and hypr_conf.exists():
+            sourced = source_line in hypr_conf.read_text()
+            if not sourced:
                 with open(hypr_conf, "a") as f:
                     f.write(f"\n# wl-dictate OSD rules (auto-added)\n{source_line}\n")
                 notify("Added wl-dictate OSD window rules to hyprland.conf")
