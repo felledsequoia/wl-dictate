@@ -404,6 +404,11 @@ class AudioConfig:
 
 @dataclass
 class Config:
+    # "parakeet": record until stop, decode the whole recording once (best
+    # accuracy, punctuation; text appears after stop). "whisper": live
+    # streaming with faster-whisper (`model` below).
+    engine: str = "parakeet"
+    parakeet_model: str = "nemo-parakeet-tdt-0.6b-v2"
     model: str = "small.en"
     device: str = "auto"  # auto | cuda | cpu
     compute_type: str = "auto"  # auto -> float16 on cuda, int8 on cpu
@@ -434,6 +439,8 @@ class Config:
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
+            "engine": self.engine,
+            "parakeet_model": self.parakeet_model,
             "model": self.model,
             "device": self.device,
             "compute_type": self.compute_type,
@@ -511,6 +518,9 @@ class Config:
         return cfg
 
     def _validate(self) -> None:
+        if self.engine not in ("parakeet", "whisper"):
+            self.warnings.append(f"invalid engine '{self.engine}'; using 'parakeet'")
+            self.engine = "parakeet"
         if self.device not in ("auto", "cuda", "cpu"):
             self.warnings.append(f"invalid device '{self.device}'; using 'auto'")
             self.device = "auto"

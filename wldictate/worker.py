@@ -15,13 +15,14 @@ from queue import Empty, Queue
 
 from . import ipc
 from .audio import AudioCapture
+from .batch import BATCH_DECODE_BUDGET_S, ParakeetTranscriber, run_batch_session
 from .commands import match_command, strip_literal
 from .config import Config
 from .emitter import CorrectingEmitter, make_emitter
 from .render import RenderProxy
 from .streaming import FINAL_DECODE_TIMEOUT_S, StreamingSession
 from .textproc import TextFormatter
-from .transcriber import FasterWhisperTranscriber
+from .transcriber import FasterWhisperTranscriber, Transcriber
 from .transform import Transformer, TransformCoordinator, TransformUnavailable
 from .vad import VadGate, make_vad
 
@@ -109,8 +110,12 @@ def session_join_timeout(cfg: Config) -> float:
     - coordinator.drain(): the in-flight transform's full LLM budget,
       cfg.contextual.timeout_s (config-validated ≤ 60);
     - margin for typing the final sync/replacement and teardown.
+
+    The parakeet engine decodes the whole recording after stop, so it also
+    gets the batch decode budget.
     """
-    return 2.0 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s + 10.0
+    base = 2.0 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s + 10.0
+    return base + (BATCH_DECODE_BUDGET_S if cfg.engine == "parakeet" else 0.0)
 
 
 class _CaptureManager:
@@ -342,6 +347,57 @@ def _run_session(
         _emit("stopped")
 
 
+def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
+    from .hardware import resolve_whisper_model
+
+    whisper_model, whisper_note = resolve_whisper_model(cfg.model)
+    if whisper_note:
+        _log(f"transcription: {whisper_note}")
+    _log(f"loading whisper model '{whisper_model}'...")
+    transcriber = FasterWhisperTranscriber(
+        model_name=whisper_model,
+        device=cfg.device,
+        compute_type=cfg.compute_type,
+        # Vocabulary biases Whisper decoding in BOTH dictation modes.
+        vocabulary=" ".join(cfg.contextual.vocabulary),
+    )
+    transcriber.load()
+    return transcriber
+
+
+def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
+    _log(f"loading parakeet model '{cfg.parakeet_model}'...")
+    transcriber = ParakeetTranscriber(cfg.parakeet_model, device=cfg.device)
+    transcriber.load()
+    return transcriber
+
+
+def _load_engine(cfg: Config) -> tuple[Transcriber | ParakeetTranscriber | None, str]:
+    """Load + warm the configured engine. A Parakeet failure (missing
+    onnx-asr, download error) falls back to Whisper so dictation still works."""
+    engine = cfg.engine
+    t0 = time.monotonic()
+    try:
+        transcriber = _load_parakeet(cfg) if engine == "parakeet" else _load_whisper(cfg)
+    except Exception as e:
+        if engine != "parakeet":
+            _emit("error", msg=f"model load failed: {e}")
+            return None, engine
+        _emit("error", msg=f"parakeet load failed, falling back to whisper: {e}")
+        engine, t0 = "whisper", time.monotonic()
+        try:
+            transcriber = _load_whisper(cfg)
+        except Exception as e2:
+            _emit("error", msg=f"model load failed: {e2}")
+            return None, engine
+    warmup_s = transcriber.warmup()
+    _log(
+        f"{engine} model ready on {transcriber.device} "
+        f"(load {time.monotonic() - t0 - warmup_s:.2f}s, warmup {warmup_s:.2f}s)"
+    )
+    return transcriber, engine
+
+
 def run() -> int:
     cfg = Config.load()
     for warning in cfg.warnings:
@@ -351,7 +407,7 @@ def run() -> int:
     # serve the 9B local model): downgrade to a smaller local model or a cloud
     # profile before the first transform, so it fails loudly here, not silently
     # on connect.
-    from .hardware import autoselect_profile, resolve_whisper_model
+    from .hardware import autoselect_profile
 
     if cfg.contextual.enabled:
         for note in autoselect_profile(cfg.contextual):
@@ -360,29 +416,10 @@ def run() -> int:
     # Resolve model="auto" to a concrete Whisper model for THIS machine's GPU/
     # CPU (large-v3 on a big GPU, base.en on a CPU laptop) — so one config is
     # portable across machines.
-    whisper_model, whisper_note = resolve_whisper_model(cfg.model)
-    if whisper_note:
-        _log(f"transcription: {whisper_note}")
-
-    _log(f"loading model '{whisper_model}'...")
-    transcriber = FasterWhisperTranscriber(
-        model_name=whisper_model,
-        device=cfg.device,
-        compute_type=cfg.compute_type,
-        # Vocabulary biases Whisper decoding in BOTH dictation modes.
-        vocabulary=" ".join(cfg.contextual.vocabulary),
-    )
-    t0 = time.monotonic()
-    try:
-        transcriber.load()
-    except Exception as e:
-        _emit("error", msg=f"model load failed: {e}")
+    transcriber, engine = _load_engine(cfg)
+    if transcriber is None:
         return 1
-    warmup_s = transcriber.warmup()
-    _log(
-        f"model ready on {transcriber.device}/{transcriber.compute_type} "
-        f"(load {time.monotonic() - t0 - warmup_s:.2f}s, warmup {warmup_s:.2f}s)"
-    )
+    cfg.engine = engine  # in-memory only: reflects a whisper fallback
     _emit("ready")
 
     captures = _CaptureManager(persistent=cfg.audio.persistent_capture)
@@ -454,6 +491,9 @@ def run() -> int:
             if command.mode == "contextual" and not cfg.contextual.enabled:
                 _emit("error", msg="contextual dictation is disabled (contextual.enabled)")
                 continue
+            if command.mode == "contextual" and cfg.engine != "whisper":
+                _emit("error", msg="contextual dictation needs engine \"whisper\"")
+                continue
             if command.mode == "contextual":
                 try:
                     transformer = Transformer(cfg.contextual)
@@ -479,20 +519,18 @@ def run() -> int:
                         f"using index {device}"
                     )
             stop_event.clear()
+            if cfg.engine == "parakeet":
+                target, args = run_batch_session, (
+                    cfg, transcriber, captures, device, command.device_name,
+                    stop_event, _emit,
+                )
+            else:
+                target, args = _run_session, (
+                    cfg, transcriber, captures, device, command.device_name,
+                    stop_event, command.mode, transformer,
+                )
             session_thread = threading.Thread(
-                target=_run_session,
-                args=(
-                    cfg,
-                    transcriber,
-                    captures,
-                    device,
-                    command.device_name,
-                    stop_event,
-                    command.mode,
-                    transformer,
-                ),
-                daemon=True,
-                name="audio-session",
+                target=target, args=args, daemon=True, name="audio-session"
             )
             session_thread.start()
 

@@ -19,7 +19,8 @@ import re
 _RE_PARENS = re.compile(r"\([^)]*\)\s*")
 _RE_BRACKETS = re.compile(r"\[[^\]]*\]\s*")
 _RE_DOTS = re.compile(r"(?:\s*\.\s*){2,}")
-_RE_SENTENCE_PERIOD = re.compile(r"(?<!\.)\.(\s)?(?![.\"'’)\]}])")
+# (?!\d): a decimal point ("3.5", "$1.50") is not a sentence end.
+_RE_SENTENCE_PERIOD = re.compile(r"(?<!\.)\.(?!\d)(\s)?(?![.\"'’)\]}])")
 _RE_SENTENCE_PUNCT = re.compile(r"([!?;:])(\s)?(?![\"'’)\]}])")
 _RE_COMMA_SPACE = re.compile(r",(\s)?")
 _RE_SPACE_BEFORE_PUNCT = re.compile(r"\s+([.,!?;:])(?!\.)")

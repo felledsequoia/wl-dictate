@@ -8,7 +8,14 @@ It runs as a PyQt5 tray app, keeps a faster-whisper worker warm in the backgroun
 
 Example tray appearance on Hyprland. The tray icon/menu (the literal microphone, fourth from the right) is the main control surface for starting dictation, switching microphones, and quitting the app.
 
-## How the realtime streaming works
+## Engines
+
+- **`parakeet` (default)** — records until you press the hotkey again, then decodes the whole recording once with NVIDIA Parakeet TDT 0.6B v2 (ONNX, via `onnx-asr` + `onnxruntime-gpu`) and types it. It adds punctuation and capitals itself, and pauses cannot split a sentence. On an RTX 3090 a 30 s dictation decodes in about 0.15 s (CPU: about 2 s). Text appears only after you stop. The model (~2.5 GB) downloads to the Hugging Face cache on first start. If it fails to load, the worker falls back to Whisper.
+- **`whisper`** — the live streaming engine below (text appears while you talk). Needed for contextual mode.
+
+LibriSpeech benchmark (320 clips, RTX 3090, word error rate %, lower is better): Parakeet v2 1.64 clean / 3.16 hard / 2.29 dictation-style; Whisper large-v3-turbo 1.64 / 3.23 / 2.74, and Whisper dropped all punctuation on 7 of 20 dictation-style clips.
+
+## How the realtime streaming works (whisper engine)
 
 Whisper is not a streaming model, so the worker fakes it properly:
 
@@ -173,7 +180,8 @@ or set the env var (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) via a systemd drop-i
 
 Useful knobs:
 
-- `model` — any faster-whisper model id (`tiny.en`, `base.en`, `small.en`, `distil-small.en`, …). Bigger models are still realtime on a decent GPU. Set `model: "auto"` to have the worker pick per-machine from detected hardware (large-v3 on a big GPU → … → `base.en` on a CPU laptop), so one config is portable across a desktop and a laptop — see `wl-dictate --check-models`.
+- `engine` — `parakeet` (default, whole-recording) or `whisper` (live streaming). `parakeet_model` — any onnx-asr model name (default `nemo-parakeet-tdt-0.6b-v2`).
+- `model` — whisper engine only: any faster-whisper model id (`tiny.en`, `base.en`, `small.en`, `distil-small.en`, …). Bigger models are still realtime on a decent GPU. Set `model: "auto"` to have the worker pick per-machine from detected hardware (large-v3 on a big GPU → … → `base.en` on a CPU laptop), so one config is portable across a desktop and a laptop — see `wl-dictate --check-models`.
 - `streaming.enabled: false` — revert to type-after-you-pause batch behavior.
 - `typing.mode` — `"correcting"` (default): words appear instantly and are
   fixed in place via backspace + retype as the hypothesis refines. Corrections
