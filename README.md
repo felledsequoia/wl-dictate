@@ -10,12 +10,24 @@ Example tray appearance on Hyprland. The tray icon/menu (the literal microphone,
 
 ## Engines
 
-- **`parakeet`** (opt-in) — records until you press the hotkey again, then decodes the whole recording once with NVIDIA Parakeet TDT 0.6B v2 (ONNX, via `onnx-asr` + `onnxruntime-gpu`) and types it. It adds punctuation and capitals itself, and pauses cannot split a sentence. On an RTX 3090 a 30 s dictation decodes in about 0.15 s (CPU: about 2 s). Text appears only after you stop. The model (~2.5 GB) downloads to the Hugging Face cache on first start. If it fails to load, the worker falls back to Whisper.
-- **`whisper` (default)** — the live streaming engine below (text appears while you talk). Needed for contextual mode.
+All engines type text while you talk except `parakeet-batch`.
 
-LibriSpeech benchmark (320 clips, RTX 3090, word error rate %, lower is better): Parakeet v2 1.64 clean / 3.16 hard / 2.29 dictation-style; Whisper large-v3-turbo 1.64 / 3.23 / 2.74, and Whisper dropped all punctuation on 7 of 20 dictation-style clips.
+- **`parakeet` (default)** — NVIDIA Parakeet TDT 0.6B v2 (ONNX, via `onnx-asr` + `onnxruntime-gpu`) inside the live streaming engine below. It adds punctuation and capitals itself. The model (~2.5 GB) downloads to the Hugging Face cache on first start. If it fails to load, the worker falls back to Whisper.
+- **`whisper`** — faster-whisper (`model`) inside the same live engine. Needed for `contextual.vocabulary` biasing.
+- **`parakeet-batch`** — records until you press the hotkey again, then decodes the whole recording once and types it. Text appears only after you stop. Contextual mode is not available.
 
-## How the realtime streaming works (whisper engine)
+Live engine, RTX 3090, LibriSpeech speech replayed in real time (27-64 s clips):
+
+| | Parakeet | Whisper large-v3-turbo |
+|---|---|---|
+| decode time, median | 28-40 ms | 157-167 ms |
+| decode time, max | 37-80 ms | 0.3-2.1 s |
+| backspaces typed (corrections) | 162 / 615 / 1865 | 618 / 1426 / 2736 |
+| words lost on 3 long clips | a few | whole sentences |
+
+Offline LibriSpeech word error rate (320 clips, lower is better): Parakeet v2 1.64 % clean / 3.16 % hard / 2.29 % dictation-style; Whisper large-v3-turbo 1.64 / 3.23 / 2.74, and Whisper dropped all punctuation on 7 of 20 dictation-style clips.
+
+## How the realtime streaming works
 
 Whisper is not a streaming model, so the worker fakes it properly:
 
@@ -180,7 +192,7 @@ or set the env var (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) via a systemd drop-i
 
 Useful knobs:
 
-- `engine` — `whisper` (default, live streaming) or `parakeet` (whole-recording, text after stop). `parakeet_model` — any onnx-asr model name (default `nemo-parakeet-tdt-0.6b-v2`).
+- `engine` — `parakeet` (default, live), `whisper` (live) or `parakeet-batch` (text after stop). `parakeet_model` — any onnx-asr model name (default `nemo-parakeet-tdt-0.6b-v2`).
 - `model` — whisper engine only: any faster-whisper model id (`tiny.en`, `base.en`, `small.en`, `distil-small.en`, …). Bigger models are still realtime on a decent GPU. Set `model: "auto"` to have the worker pick per-machine from detected hardware (large-v3 on a big GPU → … → `base.en` on a CPU laptop), so one config is portable across a desktop and a laptop — see `wl-dictate --check-models`.
 - `streaming.enabled: false` — revert to type-after-you-pause batch behavior.
 - `typing.mode` — `"correcting"` (default): words appear instantly and are

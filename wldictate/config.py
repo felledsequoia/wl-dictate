@@ -404,10 +404,11 @@ class AudioConfig:
 
 @dataclass
 class Config:
-    # "whisper" (default): live streaming with faster-whisper (`model`
-    # below) — text appears while you talk. "parakeet": record until stop,
-    # decode the whole recording once (text appears only after stop).
-    engine: str = "whisper"
+    # Live streaming (text appears while you talk): "parakeet" (default,
+    # Parakeet TDT — 3-5x faster per decode than whisper, punctuates) or
+    # "whisper" (faster-whisper `model` below; needed for `vocabulary`
+    # biasing). "parakeet-batch": record until stop, decode once.
+    engine: str = "parakeet"
     parakeet_model: str = "nemo-parakeet-tdt-0.6b-v2"
     model: str = "small.en"
     device: str = "auto"  # auto | cuda | cpu
@@ -518,9 +519,9 @@ class Config:
         return cfg
 
     def _validate(self) -> None:
-        if self.engine not in ("parakeet", "whisper"):
-            self.warnings.append(f"invalid engine '{self.engine}'; using 'whisper'")
-            self.engine = "whisper"
+        if self.engine not in ("parakeet", "whisper", "parakeet-batch"):
+            self.warnings.append(f"invalid engine '{self.engine}'; using 'parakeet'")
+            self.engine = "parakeet"
         if self.device not in ("auto", "cuda", "cpu"):
             self.warnings.append(f"invalid device '{self.device}'; using 'auto'")
             self.device = "auto"

@@ -1,15 +1,11 @@
 """Whole-recording dictation: record until stop, decode once, type once.
 
-Opt-in engine (``engine: "parakeet"``). Whisper-style streaming re-decodes short VAD utterances
-while you speak, and every pause looks like a sentence end to the model
-(stray capitals and full stops, clipped words). Here the full recording is
-decoded in one pass by NVIDIA Parakeet TDT (ONNX via ``onnx-asr``), which
-punctuates and capitalizes itself. Benchmarked on LibriSpeech (RTX 3090):
-lower WER than Whisper large-v3-turbo, ~0.005 RTF on GPU — a 30 s dictation
-decodes in ~0.15 s after the stop key.
+Opt-in engine (``engine: "parakeet-batch"``). The full recording is decoded
+in one pass by Parakeet TDT, so pauses cannot split sentences; a 30 s
+dictation decodes in ~0.15 s on GPU after the stop key.
 
-Trade-off: no text appears until you stop. Set ``engine: "whisper"`` for the
-live streaming engine.
+Trade-off: no text appears until you stop. ``engine: "parakeet"`` runs the
+same model through the live streaming engine.
 """
 
 from __future__ import annotations
@@ -22,115 +18,20 @@ from typing import Protocol
 import numpy as np
 
 from .emitter import make_emitter
+from .parakeet import (  # noqa: F401 - re-exported for worker/tests
+    BATCH_DECODE_BUDGET_S,
+    ParakeetTranscriber,
+    split_long,
+)
 from .textproc import TextFormatter
 from .transcriber import SAMPLE_RATE
 from .vad import make_vad
-
-PARAKEET_DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
-_CUDA_EP = "CUDAExecutionProvider"
-_CPU_EP = "CPUExecutionProvider"
-# Parakeet uses full attention: memory grows with input length, so long
-# recordings are decoded in chunks cut at the quietest point near the limit.
-MAX_CHUNK_S = 120.0
-SPLIT_SEARCH_S = 20.0
-_QUIET_WINDOW = SAMPLE_RATE // 10  # 0.1 s energy windows for split search
-# Upper bound for decoding one recording, used by the worker's join timeout
-# (CPU worst case: RTF ~0.06, so 10 min of audio ≈ 36 s).
-BATCH_DECODE_BUDGET_S = 60.0
 
 Emit = Callable[..., None]
 
 
 class Recognizer(Protocol):
     def recognize(self, audio: np.ndarray) -> str: ...
-
-
-class ParakeetTranscriber:
-    """Parakeet TDT via onnx-asr: whole audio in, punctuated text out."""
-
-    def __init__(self, model_name: str = PARAKEET_DEFAULT_MODEL, device: str = "auto") -> None:
-        self._model_name = model_name
-        self._device_pref = device
-        self._model = None
-        self.device = "unloaded"
-
-    def _providers(self) -> list[str]:
-        import onnxruntime
-
-        if self._device_pref == "cpu":
-            return [_CPU_EP]
-        if _CUDA_EP in onnxruntime.get_available_providers():
-            return [_CUDA_EP, _CPU_EP]
-        return [_CPU_EP]
-
-    def load(self) -> None:
-        import onnx_asr
-
-        providers = self._providers()
-        self._model = onnx_asr.load_model(self._model_name, providers=providers)
-        # onnxruntime silently drops the CUDA EP when CUDA/cuDNN libs fail to
-        # load; report the provider the sessions actually got.
-        active = _session_providers(self._model)
-        self.device = "cuda" if _CUDA_EP in active else "cpu"
-
-    def warmup(self) -> float:
-        """One throwaway decode (CUDA kernels, arenas); returns its seconds."""
-        rng = np.random.default_rng(0)
-        audio = (rng.standard_normal(SAMPLE_RATE) * 0.01).astype(np.float32)
-        t0 = time.monotonic()
-        self.recognize(audio)
-        return time.monotonic() - t0
-
-    def recognize(self, audio: np.ndarray) -> str:
-        """Decode 16 kHz float32 mono audio of any length."""
-        if self._model is None:
-            raise RuntimeError("model not loaded")
-        parts = [
-            self._model.recognize(chunk, sample_rate=SAMPLE_RATE).strip()
-            for chunk in split_long(audio)
-        ]
-        return " ".join(p for p in parts if p)
-
-
-def _session_providers(obj, depth: int = 4) -> set[str]:
-    """Providers of every onnxruntime session reachable from ``obj``."""
-    import onnxruntime
-
-    if isinstance(obj, onnxruntime.InferenceSession):
-        return set(obj.get_providers())
-    if depth == 0 or not hasattr(obj, "__dict__"):
-        return set()
-    found: set[str] = set()
-    for value in vars(obj).values():
-        found |= _session_providers(value, depth - 1)
-    return found
-
-
-def _quietest(audio: np.ndarray, lo: int, hi: int) -> int:
-    """Sample index at the centre of the lowest-energy window in [lo, hi)."""
-    n = (hi - lo) // _QUIET_WINDOW
-    if n < 1:
-        return hi
-    windows = audio[lo : lo + n * _QUIET_WINDOW].reshape(n, _QUIET_WINDOW)
-    best = int(np.argmin(np.mean(windows * windows, axis=1)))
-    return lo + best * _QUIET_WINDOW + _QUIET_WINDOW // 2
-
-
-def split_long(
-    audio: np.ndarray, max_s: float = MAX_CHUNK_S, search_s: float = SPLIT_SEARCH_S
-) -> list[np.ndarray]:
-    """Cut audio longer than ``max_s`` at the quietest point of the last
-    ``search_s`` before each limit, so cuts land in pauses, not words."""
-    max_n = int(max_s * SAMPLE_RATE)
-    search_n = min(int(search_s * SAMPLE_RATE), max_n // 2)
-    chunks: list[np.ndarray] = []
-    start = 0
-    while len(audio) - start > max_n:
-        cut = _quietest(audio, start + max_n - search_n, start + max_n)
-        chunks.append(audio[start:cut])
-        start = cut
-    chunks.append(audio[start:])
-    return chunks
 
 
 class _Recording:
