@@ -221,6 +221,10 @@ def _default_contextual_profiles() -> dict[str, ContextualProfile]:
 class ContextualConfig:
     """Contextual dictation (Ctrl+Alt+D): LLM transform of each utterance."""
 
+    # Off by default: needs a running LLM endpoint (see profiles). When off,
+    # the tray hides the menu entry, installs no Ctrl+Alt+D bind and ignores
+    # contextual toggles; the worker skips LLM profile selection.
+    enabled: bool = False
     profile: str = "local"  # key into profiles — switching endpoints is one field
     # Auto-pick a runnable profile at worker startup: if the configured profile
     # is a local model this machine can't run (checked against detected VRAM/
@@ -262,6 +266,7 @@ class ContextualConfig:
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
+            "enabled": self.enabled,
             "profile": self.profile,
             "auto_select": self.auto_select,
             "timeout_s": self.timeout_s,
@@ -281,6 +286,7 @@ class ContextualConfig:
     def apply_dict(self, raw: dict[str, Any], warnings: list[str]) -> None:
         """Merge a user-provided section over the defaults, with type checks."""
         scalar_types = {
+            "enabled": bool,
             "profile": str,
             "auto_select": bool,
             "timeout_s": (int, float),

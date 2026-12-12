@@ -353,8 +353,9 @@ def run() -> int:
     # on connect.
     from .hardware import autoselect_profile, resolve_whisper_model
 
-    for note in autoselect_profile(cfg.contextual):
-        _log(f"contextual: {note}")
+    if cfg.contextual.enabled:
+        for note in autoselect_profile(cfg.contextual):
+            _log(f"contextual: {note}")
 
     # Resolve model="auto" to a concrete Whisper model for THIS machine's GPU/
     # CPU (large-v3 on a big GPU, base.en on a CPU laptop) — so one config is
@@ -450,6 +451,9 @@ def run() -> int:
                 _log("start ignored: session already active")
                 continue
             transformer: Transformer | None = None
+            if command.mode == "contextual" and not cfg.contextual.enabled:
+                _emit("error", msg="contextual dictation is disabled (contextual.enabled)")
+                continue
             if command.mode == "contextual":
                 try:
                     transformer = Transformer(cfg.contextual)

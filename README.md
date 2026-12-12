@@ -48,7 +48,7 @@ Two long-lived processes:
    - toggle socket at `$XDG_RUNTIME_DIR/wl-dictate.sock` (same-user check via `SO_PEERCRED`)
    - prewarms the worker at startup, **auto-restarts it with backoff if it dies**
    - tees worker output to `~/.local/state/wl-dictate/worker.log`
-   - repairs/installs Hyprland runtime binds when possible: `Ctrl+Alt+F` (standard toggle), `Ctrl+Alt+D` (contextual toggle), and `Ctrl+Alt+Tab` (push-to-talk: hold to speak, release finalizes **immediately** — no silence-detection wait)
+   - repairs/installs Hyprland runtime binds when possible: `Ctrl+Alt+F` (standard toggle), `Ctrl+Alt+D` (contextual toggle, only when `contextual.enabled`), and `Ctrl+Alt+Tab` (push-to-talk: hold to speak, release finalizes **immediately** — no silence-detection wait)
 
 2. **Worker** (`wl_dictate.py --worker`)
    - loads faster-whisper once (default `small.en`, CUDA float16, CPU int8 fallback) and warms it up
@@ -56,6 +56,8 @@ Two long-lived processes:
    - streams transcription as described above
 
 ## Contextual dictation (Ctrl+Alt+D)
+
+**Disabled by default.** It needs a running LLM endpoint (one of `contextual.profiles`). Set `"contextual": {"enabled": true}` in `~/.config/wl-dictate/config.json` and restart to turn it on.
 
 A second dictation mode inspired by heyclicky-style contextual dictation. You speak; raw words appear instantly and self-correct exactly like standard dictation — then, when you pause, the whole utterance is **rewritten in place by an LLM that sees your screen**.
 
@@ -192,7 +194,7 @@ Useful knobs:
   Electron's dropped spaces were actually caused by synthetic keys at
   made-up scancodes, fixed for good by typing every key at its real evdev
   scancode.)
-- `contextual.*` — contextual dictation (see the section above): `profile` selects the LLM endpoint, `timeout_s` bounds each transform, `context_max_chars` caps selection/clipboard context, `notify` controls toasts.
+- `contextual.*` — contextual dictation (see the section above): `enabled` turns the mode on (default false), `profile` selects the LLM endpoint, `timeout_s` bounds each transform, `context_max_chars` caps selection/clipboard context, `notify` controls toasts.
 - `vad.min_silence_ms` — how long a pause ends an utterance (default 800).
 - `streaming.audio_context_s` — **pause continuity**: seconds of the previous utterance's audio decoded together with the next one, so speech after a pause continues the sentence instead of starting a new one (no stray capital, no stray full stop). 0 disables.
 - `streaming.hold_period_s` — a full stop Whisper puts at a pause is held off the screen; if you keep talking within this many seconds the in-context decode decides whether it was a real sentence end, else (or when you stop dictating) it is typed. Correcting mode only; 0 disables.

@@ -178,3 +178,13 @@ def test_contextual_invalid_values_fall_back():
     assert cfg.contextual.profiles["local"].backend == "openai"
     assert cfg.contextual.profiles["local"].model == "qwen3.5-9b"
     assert cfg.warnings
+
+
+def test_contextual_disabled_by_default_and_round_trips():
+    cfg = Config()
+    assert cfg.contextual.enabled is False
+    d = cfg.to_dict()
+    assert d["contextual"]["enabled"] is False
+    on = Config.from_dict({"contextual": {"enabled": True}})
+    assert on.contextual.enabled is True
+    assert Config.from_dict(on.to_dict()).contextual.enabled is True

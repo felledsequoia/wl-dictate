@@ -222,10 +222,11 @@ class DictationTrayApp:
         # Lambdas: QAction.triggered passes a bool ("checked") to direct slots,
         # which would be swallowed by the mode parameter.
         self.toggle_action.triggered.connect(lambda: self.toggle_dictation("standard"))
-        self.toggle_contextual_action = self.menu.addAction("Toggle Contextual")
-        self.toggle_contextual_action.triggered.connect(
-            lambda: self.toggle_dictation("contextual")
-        )
+        if self.config.contextual.enabled:
+            self.toggle_contextual_action = self.menu.addAction("Toggle Contextual")
+            self.toggle_contextual_action.triggered.connect(
+                lambda: self.toggle_dictation("contextual")
+            )
         self.reload_action = self.menu.addAction("Reload Devices")
         self.reload_action.triggered.connect(self.restart_service)
         self.quit_action = self.menu.addAction("Quit")
@@ -333,12 +334,13 @@ class DictationTrayApp:
             command=self._get_toggle_command("--toggle"),
             label="Ctrl+Alt+F dictation toggle",
         )
-        self._ensure_bind(
-            binds,
-            key="d",
-            command=self._get_toggle_command("--toggle-contextual"),
-            label="Ctrl+Alt+D contextual dictation toggle",
-        )
+        if self.config.contextual.enabled:
+            self._ensure_bind(
+                binds,
+                key="d",
+                command=self._get_toggle_command("--toggle-contextual"),
+                label="Ctrl+Alt+D contextual dictation toggle",
+            )
         # Push-to-talk: hold Ctrl+Alt+Tab to talk; release finalizes
         # immediately (no silence-detection wait). Press+release bind pair.
         self._ensure_bind(
@@ -682,6 +684,9 @@ class DictationTrayApp:
     def toggle_dictation(self, mode: str = "standard") -> None:
         if not isinstance(mode, str):  # defensive: Qt slots pass bools
             mode = "standard"
+        if mode == "contextual" and not self.config.contextual.enabled:
+            notify("Contextual dictation is disabled (contextual.enabled)")
+            return
         if self._active_mode == mode:
             self.stop_dictation()
         elif self._active_mode is not None:
@@ -694,6 +699,9 @@ class DictationTrayApp:
 
     def hold_start(self, mode: str = "standard") -> None:
         """Push-to-talk press: start dictating (no-op if already active)."""
+        if mode == "contextual" and not self.config.contextual.enabled:
+            notify("Contextual dictation is disabled (contextual.enabled)")
+            return
         if self._active_mode == mode:
             return  # already listening (e.g. toggle mode): key repeat etc.
         if self._active_mode is not None:
