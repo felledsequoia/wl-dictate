@@ -5,10 +5,10 @@
 # compiling everything to C), and fast enough at startup for a long-lived tray
 # app.
 #
-# IMPORTANT: this builds from the project's .venv (Python 3.13, versions pinned
-# in uv.lock) — NOT the system Python. That matters: the system onnxruntime is a
-# ~520 MB CUDA build, while the .venv one is a ~50 MB CPU build. Bundling the
-# venv is smaller, faster to build, and reproducible.
+# IMPORTANT: this builds from the project's .venv (versions pinned in uv.lock) —
+# NOT the system Python, so the bundle is reproducible. The venv carries
+# onnxruntime-gpu (Parakeet on CUDA); without CUDA 12+/cuDNN 9 on the target
+# machine it falls back to CPU by itself.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -62,6 +62,7 @@ echo "==> Building with PyInstaller..."
     --collect-all faster_whisper \
     --collect-all ctranslate2 \
     --collect-all onnxruntime \
+    --collect-all onnx_asr \
     --collect-submodules tokenizers \
     --collect-submodules huggingface_hub \
     --collect-data sounddevice \
