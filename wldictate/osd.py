@@ -4,7 +4,9 @@ On Wayland a client cannot position its own window, so the pill's place is
 remembered in global layout coordinates and applied through Hyprland's IPC
 socket (socket1, the one ``hyprctl`` uses) after each map. The user moves
 the pill by dragging it (or Super+drag); the tray reads the new position
-back when the pill hides and persists it.
+back when the pill hides and persists it. A click on the pill focuses it;
+``refocus_previous`` hands focus back so dictation keeps typing into the
+app the user was in.
 
 All calls fail soft (None / False): outside Hyprland the pill simply keeps
 its default placement.
@@ -82,14 +84,54 @@ def on_some_monitor(x: int, y: int) -> bool:
     return False
 
 
+def _dispatch(lua: str, classic: str) -> bool:
+    """Run a dispatcher: Lua form (Hyprland >= 0.55 evaluates dispatch
+    arguments as Lua), else the classic (hyprlang) form."""
+    for cmd in (lua, classic):
+        reply = _request(f"dispatch {cmd}")
+        if reply is not None and reply.strip() == b"ok":
+            return True
+    return False
+
+
 def move_window(title: str, x: int, y: int) -> bool:
     """Move the window with exactly ``title`` to global (x, y)."""
     selector = f"title:^({title})$"
-    # Hyprland >= 0.55 evaluates dispatch arguments as Lua.
-    lua = f'hl.dsp.window.move({{ window = "{selector}", x = {x}, y = {y} }})'
-    reply = _request(f"dispatch {lua}")
-    if reply is not None and reply.strip() == b"ok":
-        return True
-    # Older (hyprlang) Hyprland: classic dispatcher syntax.
-    reply = _request(f"dispatch movewindowpixel exact {x} {y},{selector}")
-    return reply is not None and reply.strip() == b"ok"
+    return _dispatch(
+        f'hl.dsp.window.move({{ window = "{selector}", x = {x}, y = {y} }})',
+        f"movewindowpixel exact {x} {y},{selector}",
+    )
+
+
+def refocus_previous(title: str) -> bool:
+    """Give keyboard focus back to the window used before the window with
+    exactly ``title`` took it (a click on the pill focuses it, so dictated
+    text would land in the pill). The cursor stays where it is: Hyprland
+    warps it to the newly focused window otherwise.
+
+    No-op (False) when ``title`` does not hold focus.
+    """
+    clients = _json("clients")
+    if not isinstance(clients, list):
+        return False
+    ranked = sorted(
+        (
+            c
+            for c in clients
+            if isinstance(c, dict) and c.get("focusHistoryID", -1) >= 0
+        ),
+        key=lambda c: c["focusHistoryID"],
+    )
+    if len(ranked) < 2 or ranked[0].get("title") != title:
+        return False
+    address = ranked[1].get("address")
+    cursor = _json("cursorpos")
+    if not _dispatch(
+        f'hl.dsp.focus({{ window = "address:{address}" }})',
+        f"focuswindow address:{address}",
+    ):
+        return False
+    if isinstance(cursor, dict) and "x" in cursor and "y" in cursor:
+        x, y = int(cursor["x"]), int(cursor["y"])
+        _dispatch(f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})", f"movecursor {x} {y}")
+    return True
