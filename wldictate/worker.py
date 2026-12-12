@@ -15,16 +15,20 @@ from queue import Empty, Queue
 
 from . import ipc
 from .audio import AudioCapture
-from .batch import BATCH_DECODE_BUDGET_S, ParakeetTranscriber, run_batch_session
+from .batch import BATCH_DECODE_BUDGET_S, run_batch_session
 from .commands import match_command, strip_literal
 from .config import Config
 from .emitter import CorrectingEmitter, make_emitter
+from .parakeet import ParakeetTranscriber
 from .render import RenderProxy
 from .streaming import FINAL_DECODE_TIMEOUT_S, StreamingSession
 from .textproc import TextFormatter
 from .transcriber import FasterWhisperTranscriber, Transcriber
 from .transform import Transformer, TransformCoordinator, TransformUnavailable
 from .vad import VadGate, make_vad
+
+BATCH_ENGINE = "parakeet-batch"
+PARAKEET_ENGINES = ("parakeet", BATCH_ENGINE)
 
 _print_lock = threading.Lock()
 
@@ -111,11 +115,11 @@ def session_join_timeout(cfg: Config) -> float:
       cfg.contextual.timeout_s (config-validated ≤ 60);
     - margin for typing the final sync/replacement and teardown.
 
-    The parakeet engine decodes the whole recording after stop, so it also
+    The parakeet-batch engine decodes the whole recording after stop, so it also
     gets the batch decode budget.
     """
     base = 2.0 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s + 10.0
-    return base + (BATCH_DECODE_BUDGET_S if cfg.engine == "parakeet" else 0.0)
+    return base + (BATCH_DECODE_BUDGET_S if cfg.engine == BATCH_ENGINE else 0.0)
 
 
 class _CaptureManager:
@@ -173,7 +177,7 @@ class _CaptureManager:
 
 def _run_session(
     cfg: Config,
-    transcriber: FasterWhisperTranscriber,
+    transcriber: Transcriber,
     captures: _CaptureManager,
     device: int | None,
     device_name: str | None,
@@ -372,15 +376,16 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     return transcriber
 
 
-def _load_engine(cfg: Config) -> tuple[Transcriber | ParakeetTranscriber | None, str]:
+def _load_engine(cfg: Config) -> tuple[Transcriber | None, str]:
     """Load + warm the configured engine. A Parakeet failure (missing
     onnx-asr, download error) falls back to Whisper so dictation still works."""
     engine = cfg.engine
+    uses_parakeet = engine in PARAKEET_ENGINES
     t0 = time.monotonic()
     try:
-        transcriber = _load_parakeet(cfg) if engine == "parakeet" else _load_whisper(cfg)
+        transcriber = _load_parakeet(cfg) if uses_parakeet else _load_whisper(cfg)
     except Exception as e:
-        if engine != "parakeet":
+        if not uses_parakeet:
             _emit("error", msg=f"model load failed: {e}")
             return None, engine
         _emit("error", msg=f"parakeet load failed, falling back to whisper: {e}")
@@ -491,8 +496,8 @@ def run() -> int:
             if command.mode == "contextual" and not cfg.contextual.enabled:
                 _emit("error", msg="contextual dictation is disabled (contextual.enabled)")
                 continue
-            if command.mode == "contextual" and cfg.engine != "whisper":
-                _emit("error", msg="contextual dictation needs engine \"whisper\"")
+            if command.mode == "contextual" and cfg.engine == BATCH_ENGINE:
+                _emit("error", msg=f"contextual dictation is unavailable with engine \"{BATCH_ENGINE}\"")
                 continue
             if command.mode == "contextual":
                 try:
@@ -519,7 +524,7 @@ def run() -> int:
                         f"using index {device}"
                     )
             stop_event.clear()
-            if cfg.engine == "parakeet":
+            if cfg.engine == BATCH_ENGINE:
                 target, args = run_batch_session, (
                     cfg, transcriber, captures, device, command.device_name,
                     stop_event, _emit,

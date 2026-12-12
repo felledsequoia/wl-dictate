@@ -136,16 +136,17 @@ def test_session_reports_decode_failure(monkeypatch):
 
 
 def test_engine_default_and_validation():
-    assert Config().engine == "whisper"
-    assert Config.from_dict({"engine": "parakeet"}).engine == "parakeet"
+    assert Config().engine == "parakeet"
+    for engine in ("whisper", "parakeet-batch"):
+        assert Config.from_dict({"engine": engine}).engine == engine
     bad = Config.from_dict({"engine": "vosk"})
-    assert bad.engine == "whisper" and any("engine" in w for w in bad.warnings)
+    assert bad.engine == "parakeet" and any("engine" in w for w in bad.warnings)
     assert Config.from_dict(Config().to_dict()).parakeet_model == Config().parakeet_model
 
 
 def test_parakeet_session_gets_decode_budget():
-    parakeet = Config.from_dict({"engine": "parakeet"})
-    assert worker.session_join_timeout(parakeet) > worker.session_join_timeout(Config())
+    batch_cfg = Config.from_dict({"engine": "parakeet-batch"})
+    assert worker.session_join_timeout(batch_cfg) > worker.session_join_timeout(Config())
 
 
 class _Loaded:
@@ -155,18 +156,19 @@ class _Loaded:
         return 0.0
 
 
-def test_parakeet_load_failure_falls_back_to_whisper(monkeypatch):
+@pytest.mark.parametrize("engine", ["parakeet", "parakeet-batch"])
+def test_parakeet_load_failure_falls_back_to_whisper(monkeypatch, engine):
     def fail(cfg):
         raise ImportError("no onnx_asr")
 
     monkeypatch.setattr(worker, "_load_parakeet", fail)
     monkeypatch.setattr(worker, "_load_whisper", lambda cfg: _Loaded())
     monkeypatch.setattr(worker, "_emit", lambda *a, **k: None)
-    transcriber, engine = worker._load_engine(Config.from_dict({"engine": "parakeet"}))
-    assert engine == "whisper" and isinstance(transcriber, _Loaded)
+    transcriber, loaded = worker._load_engine(Config.from_dict({"engine": engine}))
+    assert loaded == "whisper" and isinstance(transcriber, _Loaded)
 
 
-@pytest.mark.parametrize("engine", ["parakeet", "whisper"])
+@pytest.mark.parametrize("engine", ["parakeet", "parakeet-batch", "whisper"])
 def test_total_load_failure_returns_none(monkeypatch, engine):
     def fail(cfg):
         raise RuntimeError("nope")
