@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from .coverage import MAX_UNCOVERED_S, lost_speech
 from .transcriber import SAMPLE_RATE, Transcriber, Word
 
 PARAKEET_DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
@@ -32,6 +33,10 @@ _QUIET_WINDOW = SAMPLE_RATE // 10  # 0.1 s energy windows for split search
 # Upper bound for decoding one recording, used by the worker's join timeout
 # (CPU worst case: RTF ~0.06, so 10 min of audio ≈ 36 s).
 BATCH_DECODE_BUDGET_S = 60.0
+# Encoder frame: 10 ms feature step x 8 subsampling.
+_FRAME_S = 0.08
+# Silent leads for the shifted retry variants (two and four encoder frames).
+_RETRY_LEADS_S = (0.16, 0.32)
 # Live decodes are zero-padded up to a multiple of this. onnxruntime's CUDA
 # encoder runs ~4x slower whenever the input shape differs from the previous
 # call (measured: 118 ms median on a growing window vs 41 ms bucketed); the
@@ -39,8 +44,9 @@ BATCH_DECODE_BUDGET_S = 60.0
 # Trailing silence does not change the transcript (LibriSpeech 320 clips:
 # WER 2.36 % unpadded vs 2.31 % padded).
 PAD_BUCKET_S = 2.0
-# Bucket shapes warmed at load: covers max_buffer_s + audio_context_s.
-WARM_MAX_S = 16.0
+# Bucket shapes warmed at load: a force-trimmed buffer (2 x max_buffer_s)
+# plus trim context and join, plus the one-bucket-longer retry shape.
+WARM_MAX_S = 24.0
 
 
 class ParakeetTranscriber(Transcriber):
@@ -102,23 +108,49 @@ class ParakeetTranscriber(Transcriber):
         """Timestamped words for the live engine.
 
         Parakeet has no text prompt (``prompt`` is ignored; pause continuity
-        comes from the engine's audio context). On interim decodes
-        (``final=False``) a trailing full stop is dropped: the model ends
-        every partial window with one, and typing it just to backspace it
-        on the next decode is flicker. The final decode keeps it.
+        comes from the engine's audio context). A decode that left speech
+        untranscribed (TDT blank collapse, see ``coverage``) is retried with
+        a differently shaped input; the variant covering the most speech
+        wins. On interim decodes (``final=False``) a trailing full stop is
+        dropped: the model ends every partial window with one, and typing it
+        just to backspace it on the next decode is flicker. The final decode
+        keeps it.
         """
         if self._timestamped is None:
             raise RuntimeError("model not loaded")
-        result = self._timestamped.recognize(pad_to_bucket(audio), sample_rate=SAMPLE_RATE)
-        words = tokens_to_words(
+        best: tuple[float, int, list[Word]] | None = None
+        for padded, lead_s in _decode_variants(audio):
+            words = [w.rebased(lead_s) for w in self._words(padded)]
+            lost = lost_speech(audio, words)
+            if lost <= MAX_UNCOVERED_S:
+                best = (lost, -len(words), words)
+                break
+            if best is None or (lost, -len(words)) < best[:2]:
+                best = (lost, -len(words), words)
+        words = best[2] if best is not None else []
+        if not final:
+            words = drop_trailing_stop(words)
+        return words
+
+    def _words(self, audio: np.ndarray) -> list[Word]:
+        result = self._timestamped.recognize(audio, sample_rate=SAMPLE_RATE)
+        return tokens_to_words(
             result.tokens or [],
             result.timestamps or [],
             result.end_timestamps,
             result.logprobs,
         )
-        if not final:
-            words = drop_trailing_stop(words)
-        return words
+
+
+def _decode_variants(audio: np.ndarray):
+    """(input, lead seconds) to try in order: the bucketed input, then
+    shapes the collapse is not tied to — one more bucket of tail silence, or
+    a short silent lead (shifts every frame boundary). All bucketed: an
+    unwarmed input shape costs ~0.5 s on the CUDA EP."""
+    yield pad_to_bucket(audio), 0.0
+    yield np.pad(pad_to_bucket(audio), (0, int(PAD_BUCKET_S * SAMPLE_RATE))), 0.0
+    for lead_s in _RETRY_LEADS_S:
+        yield pad_to_bucket(np.pad(audio, (int(lead_s * SAMPLE_RATE), 0))), lead_s
 
 
 def pad_to_bucket(audio: np.ndarray, bucket_s: float = PAD_BUCKET_S) -> np.ndarray:
@@ -196,7 +228,7 @@ def tokens_to_words(
     A token with a leading space starts a new word (" sa" + "w" -> " saw");
     punctuation tokens ("," ".") attach to the word before them, like
     Whisper's " length.". Word prob = exp(mean token logprob); word end =
-    end of its last non-punctuation token.
+    end of its last non-punctuation token (at most one frame long).
     """
     words: list[Word] = []
     group: list[int] = []
@@ -209,7 +241,12 @@ def tokens_to_words(
         # inside the following silence), and the live engine splits its
         # audio-context words from new words on word END.
         spoken = [i for i in group if any(c.isalnum() for c in tokens[i])] or group
-        end = ends[spoken[-1]] if ends else starts[spoken[-1]]
+        last = spoken[-1]
+        # A TDT end time is the start of the next decoding step, which can
+        # skip up to 4 frames into the following word: cap it at one frame.
+        end = starts[last] + _FRAME_S
+        if ends:
+            end = min(ends[last], end)
         lps = [logprobs[i] for i in group] if logprobs else [0.0]
         prob = math.exp(sum(lps) / len(lps))
         words.append(Word(text, starts[group[0]], end, prob))

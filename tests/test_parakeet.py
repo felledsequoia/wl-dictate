@@ -27,14 +27,16 @@ def test_tokens_group_into_whisper_style_words():
     words = tokens_to_words(TOKENS, STARTS, ENDS, LOGPROBS)
     assert [w.text for w in words] == [" I", " saw", " at", " the", " Hamburg."]
     hamburg = words[-1]
-    # The late '.' token (ends 2.2) does not stretch the word end.
-    assert (hamburg.start, hamburg.end) == (1.6, 2.16)
+    # Word end = last spoken token ('g' at 2.0) + one frame: neither the late
+    # '.' token nor the TDT step skip ('g' ends 2.16) stretch it.
+    assert hamburg.start == 1.6 and hamburg.end == pytest.approx(2.08)
     assert hamburg.prob == pytest.approx(math.exp(sum(LOGPROBS[5:]) / 6))
 
 
 def test_tokens_without_end_times_or_logprobs():
     words = tokens_to_words([" hi", " there"], [0.1, 0.5], None, None)
-    assert words == [Word(" hi", 0.1, 0.1, 1.0), Word(" there", 0.5, 0.5, 1.0)]
+    assert [(w.text, w.start, w.prob) for w in words] == [(" hi", 0.1, 1.0), (" there", 0.5, 1.0)]
+    assert [w.end for w in words] == pytest.approx([0.18, 0.58])
     assert tokens_to_words([], [], None, None) == []
 
 

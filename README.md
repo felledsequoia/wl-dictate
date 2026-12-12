@@ -35,7 +35,8 @@ Whisper is not a streaming model, so the worker fakes it properly:
 2. A streaming **Silero VAD** (the ONNX model bundled with faster-whisper, run frame-by-frame with persistent state) segments speech, with ~320 ms of pre-roll so word onsets are never clipped.
 3. While you speak, the current utterance buffer is re-decoded every ~0.5 s with word timestamps.
 4. **Live correction** (`typing.mode: "correcting"`, the default): after every decode the *full* current hypothesis — stable prefix plus tentative tail — is rendered and diffed against what's on screen; the divergent suffix is backspaced and retyped in a single `wtype` invocation. Raw words land instantly and visibly self-correct. **LocalAgreement-2** (words two consecutive decodes agree on) still tracks the stable prefix for decoder context and buffer trimming. In `typing.mode: "commit"` only the agreed words are typed, append-only — text is never rewritten but trails speech by about a second.
-5. When you pause, a final decode replaces the tentative tail one last time (in commit mode: flushes the rest); the utterance then becomes immutable — later utterances never backspace into it. Long utterances trim already-committed audio out of the buffer (the committed text is fed back as decoder context), so decode cost stays bounded no matter how long you talk.
+5. When you pause, a final decode replaces the tentative tail one last time (in commit mode: flushes the rest); the utterance then becomes immutable — later utterances never backspace into it. Long utterances trim already-committed audio out of the buffer, so decode cost stays bounded no matter how long you talk. Each cut is checked by the decoder before it is used: the audio before the cut must end with the last trimmed word, and the audio after it must start with the next word. The last 4 s of trimmed audio stay on as decode context. A wrong cut loses or doubles a word, so a cut that fails the check is not used. In that case the buffer grows (up to 2× `max_buffer_s`) until a cut passes.
+6. **Parakeet blank collapse guard**: Parakeet sometimes returns nothing (or skips a few seconds) for a window that has speech in it. Every decode is checked against the audio energy. If loud speech has no word on it, the window is decoded again with different padding and the result that covers the most speech is used.
 
 Decodes run on a single background thread; if a decode is still in flight when the next tick arrives, the tick is skipped — natural backpressure, no queue growth.
 
@@ -48,6 +49,9 @@ Decodes run on a single background thread; if a decode is still in flight when t
   - `audio.py` — 16 kHz capture, stateful resamplers, bounded queue
   - `vad.py` — streaming Silero VAD + energy fallback + utterance gate
   - `streaming.py` — LocalAgreement-2 streaming engine
+  - `trimcut.py` — verified buffer-trim cut points
+  - `parakeet.py` / `coverage.py` — Parakeet backend + blank-collapse guard
+  - `batch.py` — whole-recording engine (`parakeet-batch`)
   - `transcriber.py` — faster-whisper backend behind a swappable interface
   - `textproc.py` — incremental transcript cleanup and spacing
   - `emitter.py` — wtype typing + the backspace-correcting emitter (plus stdout/null emitters for testing)
@@ -216,6 +220,7 @@ Useful knobs:
   scancode.)
 - `contextual.*` — contextual dictation (see the section above): `enabled` turns the mode on (default false), `profile` selects the LLM endpoint, `timeout_s` bounds each transform, `context_max_chars` caps selection/clipboard context, `notify` controls toasts.
 - `vad.min_silence_ms` — how long a pause ends an utterance (default 800).
+- `streaming.verify_trims` — decoder-check each buffer-trim cut (default `true`; costs two short decodes per trim, about every 8 s of non-stop talking). `false` uses the timestamp-only cut, which can drop or double the word at the cut.
 - `streaming.audio_context_s` — **pause continuity**: seconds of the previous utterance's audio decoded together with the next one, so speech after a pause continues the sentence instead of starting a new one (no stray capital, no stray full stop). 0 disables.
 - `streaming.hold_period_s` — a full stop Whisper puts at a pause is held off the screen; if you keep talking within this many seconds the in-context decode decides whether it was a real sentence end, else (or when you stop dictating) it is typed. Correcting mode only; 0 disables.
 - `vad.speculative_silence_ms` — **speculative finalize**: after this much silence the final decode starts early, so when the pause reaches `min_silence_ms` the result is already computed — final text lands the instant the utterance ends. Resuming speech discards the speculation (some GPU time wasted, nothing else). 0 disables.
