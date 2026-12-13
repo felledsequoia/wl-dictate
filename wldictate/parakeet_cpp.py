@@ -40,7 +40,9 @@ class ParakeetCppError(RuntimeError):
 
 
 class _DevCaps(ctypes.Structure):
-    _fields_ = [(n, ctypes.c_bool) for n in ("async_", "host_buffer", "from_ptr", "events")]
+    _fields_ = [
+        (n, ctypes.c_bool) for n in ("async_", "host_buffer", "from_ptr", "events")
+    ]
 
 
 class _DevProps(ctypes.Structure):
@@ -77,7 +79,10 @@ class _Lib:
         lib.ggml_backend_dev_count.restype = ctypes.c_size_t
         lib.ggml_backend_dev_get.restype = ctypes.c_void_p
         lib.ggml_backend_dev_get.argtypes = [ctypes.c_size_t]
-        lib.ggml_backend_dev_get_props.argtypes = [ctypes.c_void_p, ctypes.POINTER(_DevProps)]
+        lib.ggml_backend_dev_get_props.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(_DevProps),
+        ]
         lib.parakeet_capi_transcribe_pcm_batch_json.restype = ctypes.c_void_p
         lib.parakeet_capi_transcribe_pcm_batch_json.argtypes = [
             ctypes.c_void_p,
@@ -94,7 +99,11 @@ class ParakeetCppTranscriber(ParakeetTranscriber):
     """Parakeet TDT on parakeet.cpp: timestamped words (live) or text (batch)."""
 
     def __init__(
-        self, lib_path: Path, gguf_path: Path, device: str = VULKAN_DEVICE, pci: str = ""
+        self,
+        lib_path: Path,
+        gguf_path: Path,
+        device: str = VULKAN_DEVICE,
+        pci: str = "",
     ) -> None:
         super().__init__(gguf_path.name, device="vulkan")
         self._lib_path = lib_path
@@ -115,12 +124,18 @@ class ParakeetCppTranscriber(ParakeetTranscriber):
         os.environ[_DEVICE_ENV] = self._ggml_device
         dev = self._lib.c.ggml_backend_dev_by_name(self._ggml_device.encode())
         if not dev:
-            raise ParakeetCppError(f"no {self._ggml_device} device (no Vulkan GPU or driver)")
-        name = (self._lib.c.ggml_backend_dev_description(dev) or b"").decode(errors="replace")
+            raise ParakeetCppError(
+                f"no {self._ggml_device} device (no Vulkan GPU or driver)"
+            )
+        name = (self._lib.c.ggml_backend_dev_description(dev) or b"").decode(
+            errors="replace"
+        )
         ctx = self._lib.c.parakeet_capi_load(str(self._gguf_path).encode())
         if not ctx:
             reason = self._lib.c.parakeet_capi_load_error().decode(errors="replace")
-            raise ParakeetCppError(f"parakeet.cpp could not load {self._gguf_path.name}: {reason}")
+            raise ParakeetCppError(
+                f"parakeet.cpp could not load {self._gguf_path.name}: {reason}"
+            )
         LOADED = True
         self._ctx = ctx
         # ParakeetTranscriber checks these for "loaded"; no self-reference,
@@ -175,7 +190,9 @@ class ParakeetCppTranscriber(ParakeetTranscriber):
             DECODER_DEFAULT,
         )
         if not out:
-            err = (c.parakeet_capi_last_error(self._ctx) or b"").decode(errors="replace")
+            err = (c.parakeet_capi_last_error(self._ctx) or b"").decode(
+                errors="replace"
+            )
             raise ParakeetCppError(f"parakeet.cpp decode failed: {err}")
         try:
             return json.loads(ctypes.string_at(out))[0]
@@ -201,10 +218,14 @@ def doc_to_words(doc: dict) -> list[Word]:
     for i, w in enumerate(items):
         text = str(w["w"])
         start = float(w["start"])
-        next_start = float(items[i + 1]["start"]) if i + 1 < len(items) else float("inf")
+        next_start = (
+            float(items[i + 1]["start"]) if i + 1 < len(items) else float("inf")
+        )
         own = [t for t in token_ts if start <= t < next_start] or [start]
         punct = len(text) - len(text.rstrip(".,?!;:"))
         spoken = own[: len(own) - punct] if punct < len(own) else own[:1]
         end = min(float(w["end"]), spoken[-1] + frame)
-        words.append(Word(" " + text, start, max(end, start), float(w.get("conf", 1.0))))
+        words.append(
+            Word(" " + text, start, max(end, start), float(w.get("conf", 1.0)))
+        )
     return [w for w in words if w.text.strip()]

@@ -101,7 +101,10 @@ def test_move_window_falls_back_to_classic_dispatcher(tmp_path, monkeypatch):
     fake = FakeHypr(tmp_path, monkeypatch, handler)
     try:
         assert osd.move_window(TITLE, 10, 20)
-        assert fake.requests[-1] == f"dispatch movewindowpixel exact 10 20,title:^({TITLE})$"
+        assert (
+            fake.requests[-1]
+            == f"dispatch movewindowpixel exact 10 20,title:^({TITLE})$"
+        )
     finally:
         fake.close()
 
@@ -186,7 +189,10 @@ def test_default_position_uses_rotated_monitor_size(tmp_path, monkeypatch):
     fake = _layout_fake(tmp_path, monkeypatch)
     try:
         # 900x1440 logical: centered x, 48 px above the bottom edge.
-        assert osd.default_position(TITLE, 48) == (2560 + (900 - 110) // 2, 1440 - 32 - 48)
+        assert osd.default_position(TITLE, 48) == (
+            2560 + (900 - 110) // 2,
+            1440 - 32 - 48,
+        )
         assert osd.default_position("missing", 48) is None
     finally:
         fake.close()

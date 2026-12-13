@@ -38,7 +38,9 @@ PROVIDERS = (
 )
 CONFIGS = [(3, 0.0, False), (4, 0.5, False), (6, 1.0, False)]
 if os.environ.get("WB_TWO_STAGE"):  # NeMo-style: never override a blank
-    CONFIGS = [(w, s, True) for w, s in [(2, 0.0), (4, 0.5), (8, 0.5), (8, 1.0), (12, 0.5)]]
+    CONFIGS = [
+        (w, s, True) for w, s in [(2, 0.0), (4, 0.5), (8, 0.5), (8, 1.0), (12, 0.5)]
+    ]
 
 
 def norm(text: str) -> list[str]:
@@ -57,7 +59,9 @@ def learn_rules(pairs: list[tuple[str, str, list[str]]]) -> dict[str, str]:
     rules: dict[str, str] = {}
     for ref, hyp, terms in pairs:
         r, h = norm(ref), norm(hyp)
-        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, r, h, autojunk=False).get_opcodes():
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, r, h, autojunk=False
+        ).get_opcodes():
             span = " ".join(r[i1:i2])
             for term in terms:
                 if op == "replace" and span == " ".join(norm(term)) and j2 > j1:
@@ -125,15 +129,26 @@ def main(clip_dir: Path, libri_dir: Path, out: Path) -> None:
     plain = run_set(m, clips, audios)
     plain_libri = run_set(m, libri, audios)
     seen = [
-        (c["ref"], h, c["terms"]) for c, h in zip(clips, plain, strict=True) if slices["seen"](c)
+        (c["ref"], h, c["terms"])
+        for c, h in zip(clips, plain, strict=True)
+        if slices["seen"](c)
     ]
     rules = learn_rules(seen)
     fixer = WordFixer(rules)
-    res: dict = {"n_rules": len(rules), "rules": rules, "jargon": {}, "libri": {}, "latency_ms": {}}
+    res: dict = {
+        "n_rules": len(rules),
+        "rules": rules,
+        "jargon": {},
+        "libri": {},
+        "latency_ms": {},
+    }
 
     def add(name, hyps, libri_hyps, fx=None):
         row = {}
-        for sl, pred in {**slices, "heldout_all": lambda c: not slices["seen"](c)}.items():
+        for sl, pred in {
+            **slices,
+            "heldout_all": lambda c: not slices["seen"](c),
+        }.items():
             idx = [i for i, c in enumerate(clips) if pred(c)]
             row[sl] = score([clips[i] for i in idx], [hyps[i] for i in idx], fx)
         row["all"] = score(clips, hyps, fx)

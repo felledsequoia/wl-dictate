@@ -92,7 +92,9 @@ def ensure_vulkan(model_name: str, precision: str, log: Log) -> tuple[Path, Path
     be installed; the caller falls back to ONNX Runtime on the CPU.
     """
     if not vulkan_loader_present():
-        raise addons.AddOnError(f"{_VULKAN_LOADER} not found: install the Vulkan loader")
+        raise addons.AddOnError(
+            f"{_VULKAN_LOADER} not found: install the Vulkan loader"
+        )
     model = addons.gguf_model(model_name, precision)
     lib = _install(addons.VULKAN, "Vulkan engine", log) / "libparakeet.so"
     gguf = _install(model, f"Vulkan {precision} model", log) / model.wheels[0].filename

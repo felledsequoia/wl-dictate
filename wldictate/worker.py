@@ -87,7 +87,9 @@ def _handle_final(
     return None
 
 
-def _finish_voice_stop(final, emitter, formatter, coordinator, phrase, merge_all) -> bool:
+def _finish_voice_stop(
+    final, emitter, formatter, coordinator, phrase, merge_all
+) -> bool:
     """The keyword spotter heard the stop phrase at the end of ``final``:
     erase the phrase from the screen and route whatever preceded it.
     Returns True when the phrase was erased."""
@@ -188,9 +190,8 @@ class _CaptureManager:
             # streams appear/disappear, and reopening on a mere index change
             # is exactly the USB renegotiation glitch this manager prevents.
             current = self._capture.device_name
-            same = (
-                (device_name is not None and current == device_name)
-                or (device_name is None and self._capture.device == device)
+            same = (device_name is not None and current == device_name) or (
+                device_name is None and self._capture.device == device
             )
             if same:
                 if flush:
@@ -374,8 +375,12 @@ def _run_session(
                                 chunk_parts.clear()
                             if (
                                 _handle_final(
-                                    final, emitter, formatter, coordinator,
-                                    merge_all, stop_phrase,
+                                    final,
+                                    emitter,
+                                    formatter,
+                                    coordinator,
+                                    merge_all,
+                                    stop_phrase,
                                 )
                                 == "stop"
                             ):
@@ -738,10 +743,15 @@ def run() -> int:
                 continue
             transformer: Transformer | None = None
             if command.mode == "contextual" and not cfg.contextual.enabled:
-                _emit("error", msg="contextual dictation is disabled (contextual.enabled)")
+                _emit(
+                    "error", msg="contextual dictation is disabled (contextual.enabled)"
+                )
                 continue
             if command.mode == "contextual" and cfg.engine == BATCH_ENGINE:
-                _emit("error", msg=f"contextual dictation is unavailable with engine \"{BATCH_ENGINE}\"")
+                _emit(
+                    "error",
+                    msg=f'contextual dictation is unavailable with engine "{BATCH_ENGINE}"',
+                )
                 continue
             if command.mode == "contextual":
                 try:
@@ -764,15 +774,33 @@ def run() -> int:
             _stop_session()  # reap a session that ended by voice stop
             stop_event.clear()
             if cfg.engine == BATCH_ENGINE:
-                target, args = run_batch_session, (
-                    cfg, transcriber, captures, device, command.device_name,
-                    stop_event, _emit,
+                target, args = (
+                    run_batch_session,
+                    (
+                        cfg,
+                        transcriber,
+                        captures,
+                        device,
+                        command.device_name,
+                        stop_event,
+                        _emit,
+                    ),
                 )
             else:
-                target, args = _run_session, (
-                    cfg, transcriber, captures, device, command.device_name,
-                    stop_event, command.mode, transformer,
-                    handsfree.session_spotter(), woke,
+                target, args = (
+                    _run_session,
+                    (
+                        cfg,
+                        transcriber,
+                        captures,
+                        device,
+                        command.device_name,
+                        stop_event,
+                        command.mode,
+                        transformer,
+                        handsfree.session_spotter(),
+                        woke,
+                    ),
                 )
             session_thread = threading.Thread(
                 target=target, args=args, daemon=True, name="audio-session"

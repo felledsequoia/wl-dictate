@@ -374,7 +374,9 @@ class OpenAICompatBackend:
         ):
             yield data
 
-    def _body(self, system: str, messages: list[dict], model: str, max_tokens: int) -> dict:
+    def _body(
+        self, system: str, messages: list[dict], model: str, max_tokens: int
+    ) -> dict:
         body = {
             "model": model,
             "max_tokens": max_tokens,
@@ -486,7 +488,9 @@ class AnthropicBackend:
             }
         ]
 
-    def _body(self, system: str, messages: list[dict], model: str, max_tokens: int) -> dict:
+    def _body(
+        self, system: str, messages: list[dict], model: str, max_tokens: int
+    ) -> dict:
         return {
             "model": model,
             "max_tokens": max_tokens,
@@ -494,9 +498,7 @@ class AnthropicBackend:
             "messages": messages,
         }
 
-    def prewarm(
-        self, system: str, messages: list[dict], *, model: str
-    ) -> None:
+    def prewarm(self, system: str, messages: list[dict], *, model: str) -> None:
         """Speculative prefill at utterance start: ``max_tokens: 0`` runs
         prefill (writing the cache at the breakpoints) and returns
         immediately with no output tokens billed. Costs one cache write of
@@ -511,7 +513,9 @@ class AnthropicBackend:
         if reply.get("stop_reason") == "max_tokens":
             raise TransformTruncated("output hit max_output_tokens mid-rewrite")
         return "".join(
-            b.get("text", "") for b in reply.get("content") or [] if b.get("type") == "text"
+            b.get("text", "")
+            for b in reply.get("content") or []
+            if b.get("type") == "text"
         )
 
     def complete_stream(
@@ -530,7 +534,9 @@ class AnthropicBackend:
                 if delta.get("type") == "text_delta" and delta.get("text"):
                     yield delta["text"]
             elif kind == "message_delta":
-                stop_reason = (data.get("delta") or {}).get("stop_reason") or stop_reason
+                stop_reason = (data.get("delta") or {}).get(
+                    "stop_reason"
+                ) or stop_reason
         if stop_reason == "max_tokens":
             raise TransformTruncated("output hit max_output_tokens mid-rewrite")
 
@@ -670,9 +676,7 @@ class Transformer:
         if prewarm is None:
             return
         messages = self._history_messages(history)
-        messages.append(
-            {"role": "user", "content": self._user_content(context, "")}
-        )
+        messages.append({"role": "user", "content": self._user_content(context, "")})
         try:
             prewarm(self._system, messages, model=self._profile.model)
         except Exception:
@@ -711,7 +715,9 @@ class Transformer:
                 include_screenshot=self._include_screenshot,
             )
         messages = self._history_messages(history)
-        messages.append({"role": "user", "content": self._user_content(context, transcript)})
+        messages.append(
+            {"role": "user", "content": self._user_content(context, transcript)}
+        )
         try:
             raw = self._backend.complete(
                 self._system,
@@ -743,7 +749,9 @@ class Transformer:
                 include_screenshot=self._include_screenshot,
             )
         messages = self._history_messages(history)
-        messages.append({"role": "user", "content": self._user_content(context, transcript)})
+        messages.append(
+            {"role": "user", "content": self._user_content(context, transcript)}
+        )
         stream_fn = getattr(self._backend, "complete_stream", None)
         try:
             if stream_fn is None:

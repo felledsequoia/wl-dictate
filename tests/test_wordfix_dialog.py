@@ -43,14 +43,18 @@ def test_merge_adds_and_overwrites_ignoring_case():
     assert rules == {"harvester": "harvestr"}  # input untouched
 
 
-@pytest.mark.parametrize("heard,wanted", [("", "x"), ("x", ""), ("  ", "y"), ("y", "  ")])
+@pytest.mark.parametrize(
+    "heard,wanted", [("", "x"), ("x", ""), ("  ", "y"), ("y", "  ")]
+)
 def test_merge_rejects_empty(heard, wanted):
     with pytest.raises(ValueError):
         merge_rule({}, heard, wanted)
 
 
 def test_existing_rule_lookup():
-    assert existing_rule({"Wild  Dictate": "wl-dictate"}, "wild dictate") == "wl-dictate"
+    assert (
+        existing_rule({"Wild  Dictate": "wl-dictate"}, "wild dictate") == "wl-dictate"
+    )
     assert existing_rule({}, "x") is None
 
 

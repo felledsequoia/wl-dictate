@@ -52,7 +52,9 @@ WARM_MAX_S = 24.0
 class ParakeetTranscriber(Transcriber):
     """Parakeet TDT via onnx-asr: timestamped words (live) or text (batch)."""
 
-    def __init__(self, model_name: str = PARAKEET_DEFAULT_MODEL, device: str = "auto") -> None:
+    def __init__(
+        self, model_name: str = PARAKEET_DEFAULT_MODEL, device: str = "auto"
+    ) -> None:
         self._model_name = model_name
         self._device_pref = device
         # onnx-asr adapters (plain text / timestamped); Any: tests inject fakes.

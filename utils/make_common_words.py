@@ -18,7 +18,9 @@ OUT = Path(__file__).resolve().parent.parent / "wldictate" / "data" / "common_wo
 def main() -> None:
     from wordfreq import top_n_list
 
-    words = [w for w in top_n_list("en", COUNT + 2000) if re.fullmatch(r"[a-z][a-z']*", w)]
+    words = [
+        w for w in top_n_list("en", COUNT + 2000) if re.fullmatch(r"[a-z][a-z']*", w)
+    ]
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(words[:COUNT]) + "\n", encoding="utf-8")
     print(f"wrote {min(len(words), COUNT)} words to {OUT}")

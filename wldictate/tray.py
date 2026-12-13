@@ -307,7 +307,9 @@ class DictationTrayApp:
             os.chmod(self._socket_path, 0o600)
             self._socket.listen(5)
             self._socket.setblocking(False)
-            self._notifier = QSocketNotifier(self._socket.fileno(), QSocketNotifier.Read)
+            self._notifier = QSocketNotifier(
+                self._socket.fileno(), QSocketNotifier.Read
+            )
             self._notifier.activated.connect(self._socket_ready)
         except Exception as e:
             print(f"Could not start socket listener: {e}", file=sys.stderr)
@@ -386,7 +388,7 @@ class DictationTrayApp:
             return
         # Standard dictation: Ctrl+Alt+F; contextual: Ctrl+Alt+D. An existing
         # bind on either combo; ours (any interpreter path) or the user's own
-        #; is left untouched: installing on top of our own produces a
+        # ; is left untouched: installing on top of our own produces a
         # DUPLICATE bind (every keypress fires twice: start then stop), and a
         # foreign bind must not be clobbered.
         self._ensure_bind(
@@ -432,9 +434,13 @@ class DictationTrayApp:
         if os.environ.get("XDG_CURRENT_DESKTOP") != "Hyprland":
             return
         try:
-            rules_path = Path(
-                os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-            ) / "wl-dictate" / "hyprland-osd.conf"
+            rules_path = (
+                Path(
+                    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+                )
+                / "wl-dictate"
+                / "hyprland-osd.conf"
+            )
             # NOTE: fields are space-separated ("match:title <regex>, float
             # yes"); an "=" inside the field is silently treated as part of
             # the value and the rule matches nothing.
@@ -452,9 +458,13 @@ class DictationTrayApp:
             if fresh:
                 rules_path.write_text(rules)
 
-            hypr_conf = Path(
-                os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-            ) / "hypr" / "hyprland.conf"
+            hypr_conf = (
+                Path(
+                    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+                )
+                / "hypr"
+                / "hyprland.conf"
+            )
             if not hypr_conf.exists():
                 # Lua config (Hyprland >= 0.55): nothing to source the rules
                 # into. Reloading anyway reloaded the whole desktop config on
@@ -516,7 +526,12 @@ class DictationTrayApp:
         if self.worker_process and self.worker_process.poll() is None:
             return
         env = os.environ.copy()
-        for var in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP"):
+        for var in (
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "XDG_CURRENT_DESKTOP",
+        ):
             if not os.environ.get(var):
                 env.pop(var, None)
         env["PYTHONUNBUFFERED"] = "1"
@@ -621,7 +636,7 @@ class DictationTrayApp:
             self._restart_attempts = 0
         backoff = min(
             _RESTART_BACKOFF_MAX_S,
-            _RESTART_BACKOFF_BASE_S * (2 ** self._restart_attempts),
+            _RESTART_BACKOFF_BASE_S * (2**self._restart_attempts),
         )
         self._restart_attempts += 1
         self._write_worker_log(
@@ -664,7 +679,9 @@ class DictationTrayApp:
             action.setEnabled(False)
             return
         input_devices = [
-            (idx, dev) for idx, dev in enumerate(devices) if dev["max_input_channels"] > 0
+            (idx, dev)
+            for idx, dev in enumerate(devices)
+            if dev["max_input_channels"] > 0
         ]
         if not input_devices:
             action = self.device_menu.addAction("No input devices found")
@@ -754,7 +771,9 @@ class DictationTrayApp:
         enabled = bool(enabled)
         self.apply_change("hands_free.wake_word", enabled)
         phrase = self.config.hands_free.wake_phrase
-        notify(f"Wake word on: say \u201c{phrase}\u201d" if enabled else "Wake word off")
+        notify(
+            f"Wake word on: say \u201c{phrase}\u201d" if enabled else "Wake word off"
+        )
 
     # ── Settings ─────────────────────────────────────────────────────────
 
@@ -1027,7 +1046,11 @@ class DictationTrayApp:
             # The map-time "move" rule can use a stale size on native
             # Wayland (seen: pill placed mid-screen), so place it here.
             target = osd.default_position(OSD_TITLE, _OSD_BOTTOM_GAP)
-        if target is not None and current != target and osd.move_window(OSD_TITLE, *target):
+        if (
+            target is not None
+            and current != target
+            and osd.move_window(OSD_TITLE, *target)
+        ):
             current = target
         self._osd_placed_at = current
 

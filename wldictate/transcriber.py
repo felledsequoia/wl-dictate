@@ -159,7 +159,9 @@ class FasterWhisperTranscriber(Transcriber):
             ):
                 continue  # near-certain silence hallucination
             for w in seg.words or []:
-                words.append(Word(w.word, float(w.start), float(w.end), float(w.probability)))
+                words.append(
+                    Word(w.word, float(w.start), float(w.end), float(w.probability))
+                )
         return words
 
 
@@ -178,9 +180,7 @@ class FakeTranscriber(Transcriber):
     def transcribe(
         self, audio: np.ndarray, *, final: bool = False, prompt: str | None = None
     ) -> list[Word]:
-        self.calls.append(
-            {"samples": len(audio), "final": final, "prompt": prompt}
-        )
+        self.calls.append({"samples": len(audio), "final": final, "prompt": prompt})
         if self._script:
             self._last = self._script.pop(0)
         return list(self._last)

@@ -29,7 +29,14 @@ from typing import Any
 
 VALID_COMMANDS = ("start", "stop", "quit", "wake_on", "wake_off")
 VALID_EVENTS = (
-    "ready", "listening", "stopped", "commit", "error", "log", "wake", "voice_stop",
+    "ready",
+    "listening",
+    "stopped",
+    "commit",
+    "error",
+    "log",
+    "wake",
+    "voice_stop",
 )
 VALID_MODES = ("standard", "contextual")
 

@@ -39,7 +39,10 @@ REPOS_DIR = Path("/mnt/nasirjones/py")
 MIN_COUNT, MIN_DOCS, MAX_WORDS = 3, 2, 3000
 MIN_LEN, MAX_LEN = 4, 20
 MAX_FILE_BYTES = 2_000_000
-MAX_MESSAGES, MAX_MESSAGE_CHARS = 6000, 20_000  # newest user messages; keeps mining fast
+MAX_MESSAGES, MAX_MESSAGE_CHARS = (
+    6000,
+    20_000,
+)  # newest user messages; keeps mining fast
 
 _STRIP = re.compile(
     r"```.*?```|`[^`\n]*`|https?://\S+|www\.\S+|\S+@\S+\.\S+|(?:~|\.{0,2})/[\w./~-]{2,}|\S+_\S+",
@@ -87,7 +90,9 @@ def git_texts(base: Path) -> Iterator[str]:
     for git in sorted(base.glob("*/.git")):
         cmd = ["git", "-C", str(git.parent), "log", "--format=%s", "-n", "2000"]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            out = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30, check=False
+            )
         except (OSError, subprocess.SubprocessError):
             continue
         yield from out.stdout.splitlines()
@@ -96,12 +101,20 @@ def git_texts(base: Path) -> Iterator[str]:
 def _secretish(tok: str) -> bool:
     digits = sum(c.isdigit() for c in tok)
     mixed = any(c.islower() for c in tok) and any(c.isupper() for c in tok[1:])
-    return digits > 2 or bool(digits and mixed) or tok.lower().startswith(("sk-", "ghp", "xox"))
+    return (
+        digits > 2
+        or bool(digits and mixed)
+        or tok.lower().startswith(("sk-", "ghp", "xox"))
+    )
 
 
 def tokens(text: str) -> Iterator[str]:
     for tok in _TOKEN.findall(_STRIP.sub(" ", text)):
-        if MIN_LEN <= len(tok) <= MAX_LEN and not _HEX.fullmatch(tok) and not _secretish(tok):
+        if (
+            MIN_LEN <= len(tok) <= MAX_LEN
+            and not _HEX.fullmatch(tok)
+            and not _secretish(tok)
+        ):
             yield tok
 
 

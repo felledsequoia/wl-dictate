@@ -33,7 +33,10 @@ def read(path: Path) -> np.ndarray:
     with wave.open(str(path)) as w:
         if w.getframerate() != 16000:
             raise SystemExit(f"{path}: need 16 kHz")
-        return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+        return (
+            np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32)
+            / 32768
+        )
 
 
 def spot(spotter, audio: np.ndarray) -> list[str]:
@@ -53,7 +56,13 @@ def main() -> None:
     tally: dict[str, list[int]] = {}
     for clip in sorted(clips.glob("*.wav")):
         label = clip.stem.split("__")[0]
-        want = WAKE_KEY if label.startswith("pos") else STOP_KEY if label.startswith("stop") else None
+        want = (
+            WAKE_KEY
+            if label.startswith("pos")
+            else STOP_KEY
+            if label.startswith("stop")
+            else None
+        )
         hits = spot(spotter, read(clip))
         row = tally.setdefault(label, [0, 0, 0])
         row[0] += 1
@@ -68,8 +77,10 @@ def main() -> None:
             total += len(audio) / 16000
             fires += len(spot(spotter, audio))
         cpu = time.process_time() - cpu0
-        print(f"long speech {total / 60:.1f} min: false fires={fires}, "
-              f"CPU {100 * cpu / total:.1f}% of one core")
+        print(
+            f"long speech {total / 60:.1f} min: false fires={fires}, "
+            f"CPU {100 * cpu / total:.1f}% of one core"
+        )
 
 
 if __name__ == "__main__":

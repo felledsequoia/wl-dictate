@@ -79,11 +79,14 @@ def synth(out: Path, tts: str) -> None:
     for i, line in enumerate(lines):
         base = out / f"{tts}-{i:03d}"
         if kokoro:
-            samples, rate = kokoro.create(line, voice=VOICES[i % len(VOICES)], speed=1.0)
+            samples, rate = kokoro.create(
+                line, voice=VOICES[i % len(VOICES)], speed=1.0
+            )
             write_wav(base.with_suffix(".wav"), samples, rate)
         else:
             subprocess.run(
-                ["espeak-ng", "-s", "150", "-w", str(base.with_suffix(".wav")), line], check=True
+                ["espeak-ng", "-s", "150", "-w", str(base.with_suffix(".wav")), line],
+                check=True,
             )
         base.with_suffix(".txt").write_text(line + "\n")
     print(f"synthesized {len(lines)} clips with {tts} into {out}")
@@ -192,7 +195,9 @@ def main() -> None:
     t.add_argument("--device", default="auto", help="auto (CUDA) or cpu")
     c = sub.add_parser("score")
     c.add_argument("hyps", type=Path)
-    c.add_argument("--lexicon", default="terms+mined", help="terms, mined or terms+mined")
+    c.add_argument(
+        "--lexicon", default="terms+mined", help="terms, mined or terms+mined"
+    )
     args = ap.parse_args()
     if args.cmd == "synth":
         synth(args.out, args.tts)

@@ -96,7 +96,13 @@ def _run(monkeypatch, *, speech: bool, text: str = "hello there."):
     model = _FakeParakeet(text)
     events: list[tuple[str, dict]] = []
     run_batch_session(
-        Config(), model, manager, None, None, stop, lambda ev, **kw: events.append((ev, kw))
+        Config(),
+        model,
+        manager,
+        None,
+        None,
+        stop,
+        lambda ev, **kw: events.append((ev, kw)),
     )
     return events, model, manager
 
@@ -128,7 +134,12 @@ def test_session_reports_decode_failure(monkeypatch):
     model.recognize = boom
     events: list = []
     run_batch_session(
-        Config(), model, _FakeManager(_FakeCapture(_tone(1.0), stop)), None, None, stop,
+        Config(),
+        model,
+        _FakeManager(_FakeCapture(_tone(1.0), stop)),
+        None,
+        None,
+        stop,
         lambda ev, **kw: events.append((ev, kw)),
     )
     assert any(e == "error" and "decoder exploded" in kw["msg"] for e, kw in events)
@@ -141,12 +152,16 @@ def test_engine_default_and_validation():
         assert Config.from_dict({"engine": engine}).engine == engine
     bad = Config.from_dict({"engine": "vosk"})
     assert bad.engine == "parakeet" and any("engine" in w for w in bad.warnings)
-    assert Config.from_dict(Config().to_dict()).parakeet_model == Config().parakeet_model
+    assert (
+        Config.from_dict(Config().to_dict()).parakeet_model == Config().parakeet_model
+    )
 
 
 def test_parakeet_session_gets_decode_budget():
     batch_cfg = Config.from_dict({"engine": "parakeet-batch"})
-    assert worker.session_join_timeout(batch_cfg) > worker.session_join_timeout(Config())
+    assert worker.session_join_timeout(batch_cfg) > worker.session_join_timeout(
+        Config()
+    )
 
 
 class _Loaded:

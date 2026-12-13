@@ -10,7 +10,12 @@ import pytest
 
 import wldictate.worker as worker
 from wldictate import ipc
-from wldictate.cloud import CloudTranscriber, encode_wav, make_cloud_transcriber, text_to_words
+from wldictate.cloud import (
+    CloudTranscriber,
+    encode_wav,
+    make_cloud_transcriber,
+    text_to_words,
+)
 from wldictate.config import Config
 from wldictate.model_holder import ManagedTranscriber
 from wldictate.transcriber import FakeTranscriber, Word
@@ -49,8 +54,9 @@ def test_text_to_words_keeps_punctuation_and_spans_audio():
 
 def test_cloud_transcribe_sends_one_wav_request():
     sender = FakeSender()
-    t = CloudTranscriber("https://x/v1", "whisper-large-v3-turbo", "k", language="en",
-                         sender=sender)
+    t = CloudTranscriber(
+        "https://x/v1", "whisper-large-v3-turbo", "k", language="en", sender=sender
+    )
     words = t.transcribe(np.zeros(SR, np.float32), final=True, prompt="ctx")
     fields, wav = sender.calls[0]
     assert fields["model"] == "whisper-large-v3-turbo"
@@ -167,13 +173,18 @@ def test_managed_transcriber_never_unloads_when_disabled():
 
 
 def test_config_new_sections_roundtrip_and_validate():
-    cfg = Config.from_dict({
-        "engine": "cloud",
-        "model_idle_unload_s": 900,
-        "hands_free": {"wake_word": True, "wake_phrase": "okay computer",
-                       "wake_threshold": 7.0},
-        "cloud": {"model": "whisper-1", "timeout_s": 500},
-    })
+    cfg = Config.from_dict(
+        {
+            "engine": "cloud",
+            "model_idle_unload_s": 900,
+            "hands_free": {
+                "wake_word": True,
+                "wake_phrase": "okay computer",
+                "wake_threshold": 7.0,
+            },
+            "cloud": {"model": "whisper-1", "timeout_s": 500},
+        }
+    )
     assert cfg.engine == "cloud" and cfg.model_idle_unload_s == 900.0
     assert cfg.hands_free.wake_word and cfg.hands_free.wake_phrase == "okay computer"
     assert cfg.hands_free.wake_threshold == 0.15  # out of range -> default

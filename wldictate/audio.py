@@ -134,7 +134,9 @@ class _LinearResampler:
             self._buf = x
             return np.zeros(0, dtype=np.float32)
         max_pos = len(x) - 1
-        n_out = int((max_pos - self._pos) / self._ratio) + 1 if self._pos <= max_pos else 0
+        n_out = (
+            int((max_pos - self._pos) / self._ratio) + 1 if self._pos <= max_pos else 0
+        )
         if n_out <= 0:
             self._buf = x
             return np.zeros(0, dtype=np.float32)

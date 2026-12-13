@@ -21,7 +21,9 @@ def _fake_sysfs(tmp_path: Path) -> tuple[Path, Path]:
         (drm / card / "device").symlink_to(dev)
         if vendor == gpus.NVIDIA:
             (nv / addr).mkdir(parents=True)
-            (nv / addr / "information").write_text("Model: \t\t NVIDIA GeForce RTX 3090\nIRQ: 1\n")
+            (nv / addr / "information").write_text(
+                "Model: \t\t NVIDIA GeForce RTX 3090\nIRQ: 1\n"
+            )
     (drm / "card0-DP-1").mkdir()  # connector, not a GPU
     (pci / "0000:0c:00.0" / "product_name").write_text("Radeon RX 7800 XT\n")
     return drm, nv

@@ -28,9 +28,11 @@ def test_detect_ram(monkeypatch, tmp_path):
     real_open = open
     monkeypatch.setattr(
         "builtins.open",
-        lambda path, *a, **k: real_open(meminfo, *a, **k)
-        if path == "/proc/meminfo"
-        else real_open(path, *a, **k),
+        lambda path, *a, **k: (
+            real_open(meminfo, *a, **k)
+            if path == "/proc/meminfo"
+            else real_open(path, *a, **k)
+        ),
     )
     assert hw._detect_ram_mb() == 16277372 // 1024
 
@@ -70,9 +72,15 @@ def test_whisper_cpu_default():
 
 
 def test_whisper_gpu_ladder():
-    assert hw.select_whisper_model("auto", _res(vram_mb=24576), cuda=True)[0] == "large-v3"
-    assert hw.select_whisper_model("auto", _res(vram_mb=4000), cuda=True)[0] == "medium.en"
-    assert hw.select_whisper_model("auto", _res(vram_mb=2000), cuda=True)[0] == "small.en"
+    assert (
+        hw.select_whisper_model("auto", _res(vram_mb=24576), cuda=True)[0] == "large-v3"
+    )
+    assert (
+        hw.select_whisper_model("auto", _res(vram_mb=4000), cuda=True)[0] == "medium.en"
+    )
+    assert (
+        hw.select_whisper_model("auto", _res(vram_mb=2000), cuda=True)[0] == "small.en"
+    )
 
 
 def test_whisper_gpu_present_but_vram_unknown():
@@ -98,7 +106,9 @@ def test_cloud_profiles_always_fit():
 
 def test_local_profile_needs_hardware():
     cfg = ContextualConfig()
-    assert not hw.profile_fits("local", cfg.profiles["local"], _res(vram_mb=4000, ram_mb=4000))
+    assert not hw.profile_fits(
+        "local", cfg.profiles["local"], _res(vram_mb=4000, ram_mb=4000)
+    )
     assert hw.profile_fits("local", cfg.profiles["local"], _res(vram_mb=12000))
 
 

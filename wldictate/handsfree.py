@@ -105,9 +105,10 @@ def _download(dest_dir: Path) -> Path:
     fd, tmp = tempfile.mkstemp(suffix=".tar.bz2", dir=dest_dir)
     digest = hashlib.sha256()
     try:
-        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(
-            KWS_MODEL_URL, timeout=_DOWNLOAD_TIMEOUT_S
-        ) as resp:
+        with (
+            os.fdopen(fd, "wb") as out,
+            urllib.request.urlopen(KWS_MODEL_URL, timeout=_DOWNLOAD_TIMEOUT_S) as resp,
+        ):
             while chunk := resp.read(_CHUNK_BYTES):
                 digest.update(chunk)
                 out.write(chunk)
@@ -300,7 +301,9 @@ class WakeListener:
         if self.running or time.monotonic() - self._failed_at < LISTENER_RETRY_S:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True, name="wake-listener")
+        self._thread = threading.Thread(
+            target=self._run, daemon=True, name="wake-listener"
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -400,7 +403,7 @@ class HandsFreeController:
         def build() -> None:
             try:
                 self.spotter = build_spotter(self._cfg, self._log)
-                self._log(f"wake word ready: say \"{self._cfg.wake_phrase}\"")
+                self._log(f'wake word ready: say "{self._cfg.wake_phrase}"')
             except Exception as e:  # thread boundary: report, retry later
                 self._failed_at = time.monotonic()
                 self._error(f"wake word unavailable: {e}")

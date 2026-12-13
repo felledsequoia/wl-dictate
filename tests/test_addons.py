@@ -106,7 +106,9 @@ def test_frozen_handsfree_installs_and_imports_from_site(tmp_path, monkeypatch):
     monkeypatch.setattr(addons, "frozen", lambda: True)
     monkeypatch.setattr(addon_setup, "_install", lambda addon, label, log: site.parent)
     monkeypatch.setattr(sys, "path", list(sys.path))
-    addon_setup._ensure_site(addons.HANDSFREE, "wake word engine", "fake_kws_mod", print)
+    addon_setup._ensure_site(
+        addons.HANDSFREE, "wake word engine", "fake_kws_mod", print
+    )
     import fake_kws_mod
 
     assert fake_kws_mod.X == 1 and sys.path[0] == str(site)

@@ -40,7 +40,12 @@ def main(argv: list[str]) -> int:
     words = sum(len(p.read_text().split()) for p in refs)
     print(
         json.dumps(
-            {"rules": len(fix.rules), "sentences": len(refs), "words": words, "changed": changed}
+            {
+                "rules": len(fix.rules),
+                "sentences": len(refs),
+                "words": words,
+                "changed": changed,
+            }
         )
     )
     return 1 if changed else 0

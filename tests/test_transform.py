@@ -323,7 +323,9 @@ def test_anthropic_prewarm_sends_zero_max_tokens(monkeypatch):
     from wldictate.transform import AnthropicBackend
 
     sent = []
-    monkeypatch.setattr(AnthropicBackend, "_post", lambda self, body: sent.append(body) or {})
+    monkeypatch.setattr(
+        AnthropicBackend, "_post", lambda self, body: sent.append(body) or {}
+    )
     backend = AnthropicBackend("key", 5.0)
     backend.prewarm("SYS", [{"role": "user", "content": "ctx"}], model="claude-x")
     kw = sent[0]
@@ -338,7 +340,10 @@ def test_anthropic_complete_and_stream_parse_replies(monkeypatch):
     from wldictate.transform import AnthropicBackend, TransformTruncated
 
     reply = {
-        "content": [{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "Hi."}],
+        "content": [
+            {"type": "thinking", "thinking": "x"},
+            {"type": "text", "text": "Hi."},
+        ],
         "stop_reason": "end_turn",
     }
     monkeypatch.setattr(AnthropicBackend, "_post", lambda self, body: reply)
@@ -349,21 +354,34 @@ def test_anthropic_complete_and_stream_parse_replies(monkeypatch):
         backend.complete("s", [], model="m", max_tokens=5)
 
     def delta(text):
-        return ("content_block_delta", {"type": "content_block_delta",
-                                        "delta": {"type": "text_delta", "text": text}})
+        return (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": text},
+            },
+        )
 
     events = [
         ("message_start", {"type": "message_start"}),
         delta("Hel"),
         ("ping", {"type": "ping"}),
         delta("lo"),
-        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        (
+            "message_delta",
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+        ),
     ]
     monkeypatch.setattr(AnthropicBackend, "_stream", lambda self, body: iter(events))
-    assert list(backend.complete_stream("s", [], model="m", max_tokens=5)) == ["Hel", "lo"]
+    assert list(backend.complete_stream("s", [], model="m", max_tokens=5)) == [
+        "Hel",
+        "lo",
+    ]
 
-    events[-1] = ("message_delta", {"type": "message_delta",
-                                    "delta": {"stop_reason": "max_tokens"}})
+    events[-1] = (
+        "message_delta",
+        {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}},
+    )
     with pytest.raises(TransformTruncated):
         list(backend.complete_stream("s", [], model="m", max_tokens=5))
 
@@ -434,7 +452,9 @@ def _chunk(content=None, finish=None):
 def test_openai_complete_raises_on_length_finish(monkeypatch):
     from wldictate.transform import TransformTruncated
 
-    reply = {"choices": [{"message": {"content": "cut off mid-"}, "finish_reason": "length"}]}
+    reply = {
+        "choices": [{"message": {"content": "cut off mid-"}, "finish_reason": "length"}]
+    }
     b = _fake_openai_backend(monkeypatch, reply=reply)
     with pytest.raises(TransformTruncated):
         b.complete("s", [], model="m", max_tokens=10)
@@ -455,6 +475,4 @@ def test_openai_stream_raises_on_length_finish(monkeypatch):
 def test_openai_stream_ok_on_stop_finish(monkeypatch):
     chunks = [{"choices": []}, _chunk("Complete."), _chunk(finish="stop")]
     b = _fake_openai_backend(monkeypatch, chunks=chunks)
-    assert list(b.complete_stream("s", [], model="m", max_tokens=10)) == [
-        "Complete."
-    ]
+    assert list(b.complete_stream("s", [], model="m", max_tokens=10)) == ["Complete."]

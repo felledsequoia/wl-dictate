@@ -65,7 +65,9 @@ class _Job:
 class RenderProxy(Emitter):
     """Emitter proxy executing all device I/O on a private render thread."""
 
-    def __init__(self, emitter: Emitter, on_error: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self, emitter: Emitter, on_error: Callable[[str], None] | None = None
+    ) -> None:
         self._wrapped = emitter
         self._on_error = on_error
         self._cv = threading.Condition()
@@ -74,9 +76,7 @@ class RenderProxy(Emitter):
         self._jobs: deque[_Job] = deque()
         self._closed = False
         self._publish_failing = False  # dedupe publish-failure reports
-        self._thread = threading.Thread(
-            target=self._loop, daemon=True, name="render"
-        )
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="render")
         self._thread.start()
 
     # ── Introspection ────────────────────────────────────────────────────
@@ -150,9 +150,7 @@ class RenderProxy(Emitter):
     def _loop(self) -> None:
         while True:
             with self._cv:
-                while not (
-                    self._jobs or self._pending is not None or self._closed
-                ):
+                while not (self._jobs or self._pending is not None or self._closed):
                     self._cv.wait()
                 # Pending publish first: any job still queued alongside it is
                 # a non-superseding barrier that arrived after the publish.

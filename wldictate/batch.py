@@ -50,13 +50,19 @@ class _Recording:
             self.speech_frames += 1
 
     def speech_s(self) -> float:
-        return self.speech_frames * len(self.frames[0]) / SAMPLE_RATE if self.frames else 0.0
+        return (
+            self.speech_frames * len(self.frames[0]) / SAMPLE_RATE
+            if self.frames
+            else 0.0
+        )
 
     def audio(self) -> np.ndarray:
         return np.concatenate(self.frames) if self.frames else np.zeros(0, np.float32)
 
 
-def _record(capture, recording: _Recording, stop_event: threading.Event, emit: Emit) -> None:
+def _record(
+    capture, recording: _Recording, stop_event: threading.Event, emit: Emit
+) -> None:
     emit("listening")
     last_drop_warn = 0.0
     while not stop_event.is_set():

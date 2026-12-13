@@ -81,11 +81,15 @@ class WordFixDialog(QDialog):
             self.note.setText("")
             return
         self.wanted.setText(current)
-        self.note.setText(f"There is already a fix for this word. Saving replaces it ({current}).")
+        self.note.setText(
+            f"There is already a fix for this word. Saving replaces it ({current})."
+        )
 
     def _save(self) -> None:
         try:
-            merged = merge_rule(self._rules, self.heard.currentText(), self.wanted.text())
+            merged = merge_rule(
+                self._rules, self.heard.currentText(), self.wanted.text()
+            )
         except ValueError as e:
             self.note.setText(str(e))
             return

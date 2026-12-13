@@ -209,6 +209,7 @@ HANDSFREE = AddOn(
     ),
 )
 
+
 class AddOnError(RuntimeError):
     """Download, checksum or unpack failure. The caller falls back."""
 
@@ -271,7 +272,10 @@ def _fetch(wheel: Wheel, dest: Path, progress: Progress | None) -> str:
     sha = hashlib.sha256()
     done = 0
     req = urllib.request.Request(wheel.url, headers={"User-Agent": "wl-dictate"})
-    with urllib.request.urlopen(req, timeout=NET_TIMEOUT_S) as resp, open(dest, "wb") as out:
+    with (
+        urllib.request.urlopen(req, timeout=NET_TIMEOUT_S) as resp,
+        open(dest, "wb") as out,
+    ):
         while chunk := resp.read(_CHUNK):
             out.write(chunk)
             sha.update(chunk)

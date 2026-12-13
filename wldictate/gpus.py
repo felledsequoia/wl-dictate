@@ -57,7 +57,8 @@ def list_gpus(drm: Path = _DRM, nvidia_info: Path = _NVIDIA_INFO) -> list[Gpu]:
         if PCI_ADDRESS.fullmatch(pci):
             found[pci] = (vendor, _name(dev, pci, vendor, nvidia_info))
     return [
-        Gpu(i, pci, vendor, name) for i, (pci, (vendor, name)) in enumerate(sorted(found.items()))
+        Gpu(i, pci, vendor, name)
+        for i, (pci, (vendor, name)) in enumerate(sorted(found.items()))
     ]
 
 
@@ -80,10 +81,14 @@ def _name(dev: Path, pci: str, vendor: str, nvidia_info: Path) -> str:
 
 def find(pci: str, gpus: list[Gpu] | None = None) -> Gpu | None:
     pci = pci.lower()
-    return next((g for g in (gpus if gpus is not None else list_gpus()) if g.pci == pci), None)
+    return next(
+        (g for g in (gpus if gpus is not None else list_gpus()) if g.pci == pci), None
+    )
 
 
-def pin_cuda(gpu: Gpu, gpus: list[Gpu], env: MutableMapping[str, str] | None = None) -> None:
+def pin_cuda(
+    gpu: Gpu, gpus: list[Gpu], env: MutableMapping[str, str] | None = None
+) -> None:
     """Make ``gpu`` the only CUDA device of this process (ONNX Runtime and
     CTranslate2). Must run before any CUDA library initializes."""
     if env is None:
@@ -91,4 +96,6 @@ def pin_cuda(gpu: Gpu, gpus: list[Gpu], env: MutableMapping[str, str] | None = N
     nvidia = [g.pci for g in gpus if g.vendor == NVIDIA]
     # PCI_BUS_ID order makes CUDA's numbering match this sorted list.
     env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-    env["CUDA_VISIBLE_DEVICES"] = str(nvidia.index(gpu.pci)) if gpu.pci in nvidia else "-1"
+    env["CUDA_VISIBLE_DEVICES"] = (
+        str(nvidia.index(gpu.pci)) if gpu.pci in nvidia else "-1"
+    )

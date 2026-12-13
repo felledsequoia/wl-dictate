@@ -139,9 +139,7 @@ def test_speculative_maybe_ended_then_ended():
     events = []
     for _ in range(7):
         r = gate.process(_silence_frame())  # probs come from the script
-        events.append(
-            (r.utterance_started, r.utterance_maybe_ended, r.utterance_ended)
-        )
+        events.append((r.utterance_started, r.utterance_maybe_ended, r.utterance_ended))
     maybe_idx = [i for i, e in enumerate(events) if e[1]]
     ended_idx = [i for i, e in enumerate(events) if e[2]]
     assert len(maybe_idx) == 1 and len(ended_idx) == 1

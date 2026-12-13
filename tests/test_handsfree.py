@@ -100,8 +100,10 @@ class FakeSource:
 
     def __init__(self, speech_frames: int, total_frames: int) -> None:
         tone = 0.3 * np.sin(np.linspace(0, 200 * np.pi, FRAME)).astype(np.float32)
-        self.frames = [tone if i < speech_frames else np.zeros(FRAME, np.float32)
-                       for i in range(total_frames)]
+        self.frames = [
+            tone if i < speech_frames else np.zeros(FRAME, np.float32)
+            for i in range(total_frames)
+        ]
         self.consumed = 0
 
     def get_frames(self, timeout=0.1):
@@ -156,21 +158,30 @@ class FakeSpotter:
 
 def _run_voice_stop_session(monkeypatch, spoken: str):
     device = ScreenDevice()
-    monkeypatch.setattr(worker, "make_emitter", lambda *a, **k: CorrectingEmitter(device))
+    monkeypatch.setattr(
+        worker, "make_emitter", lambda *a, **k: CorrectingEmitter(device)
+    )
     events = []
     monkeypatch.setattr(worker, "_emit", lambda ev, **k: events.append(ev))
     cfg = Config()
     cfg.vad.backend = "energy"
     cfg.typing.mode = "correcting"
-    words = [Word(f" {w}", i * 0.2, i * 0.2 + 0.2) for i, w in enumerate(spoken.split())]
+    words = [
+        Word(f" {w}", i * 0.2, i * 0.2 + 0.2) for i, w in enumerate(spoken.split())
+    ]
     source = FakeSource(speech_frames=60, total_frames=400)
     stop = threading.Event()
     timer = threading.Timer(10.0, stop.set)  # safety net only
     timer.start()
     try:
         worker._run_session(
-            cfg, FakeTranscriber([words]), FakeCaptures(source), None, None,
-            stop, spotter=FakeSpotter(fire_at=50),
+            cfg,
+            FakeTranscriber([words]),
+            FakeCaptures(source),
+            None,
+            None,
+            stop,
+            spotter=FakeSpotter(fire_at=50),
         )
     finally:
         timer.cancel()
@@ -189,7 +200,9 @@ def test_session_stops_itself_and_erases_spotted_phrase(monkeypatch):
 
 def test_session_stops_on_asr_command_without_spotter(monkeypatch):
     device = ScreenDevice()
-    monkeypatch.setattr(worker, "make_emitter", lambda *a, **k: CorrectingEmitter(device))
+    monkeypatch.setattr(
+        worker, "make_emitter", lambda *a, **k: CorrectingEmitter(device)
+    )
     events = []
     monkeypatch.setattr(worker, "_emit", lambda ev, **k: events.append(ev))
     cfg = Config()
@@ -201,8 +214,9 @@ def test_session_stops_on_asr_command_without_spotter(monkeypatch):
     timer = threading.Timer(10.0, stop.set)
     timer.start()
     try:
-        worker._run_session(cfg, FakeTranscriber([words]), FakeCaptures(source),
-                            None, None, stop)
+        worker._run_session(
+            cfg, FakeTranscriber([words]), FakeCaptures(source), None, None, stop
+        )
     finally:
         timer.cancel()
     assert not stop.is_set()
@@ -211,15 +225,18 @@ def test_session_stops_on_asr_command_without_spotter(monkeypatch):
 
 
 def test_wake_start_keeps_queued_audio(monkeypatch):
-    monkeypatch.setattr(worker, "make_emitter", lambda *a, **k: CorrectingEmitter(ScreenDevice()))
+    monkeypatch.setattr(
+        worker, "make_emitter", lambda *a, **k: CorrectingEmitter(ScreenDevice())
+    )
     monkeypatch.setattr(worker, "_emit", lambda ev, **k: None)
     cfg = Config()
     cfg.vad.backend = "energy"
     captures = FakeCaptures(FakeSource(0, 10))
     stop = threading.Event()
     stop.set()
-    worker._run_session(cfg, FakeTranscriber([[]]), captures, None, None, stop,
-                        keep_buffer=True)
+    worker._run_session(
+        cfg, FakeTranscriber([[]]), captures, None, None, stop, keep_buffer=True
+    )
     worker._run_session(cfg, FakeTranscriber([[]]), captures, None, None, stop)
     assert captures.flush_args == [False, True]
 
@@ -239,8 +256,9 @@ def _wait(cond, timeout=3.0):
 def test_wake_listener_fires_and_stops_consuming():
     source = FakeSource(speech_frames=0, total_frames=100)
     woke = []
-    listener = WakeListener(FakeSpotter(5, WAKE_KEY), lambda: source,
-                            lambda: woke.append(1), lambda m: None)
+    listener = WakeListener(
+        FakeSpotter(5, WAKE_KEY), lambda: source, lambda: woke.append(1), lambda m: None
+    )
     listener.start()
     assert _wait(lambda: woke)
     assert _wait(lambda: not listener.running)
@@ -250,8 +268,9 @@ def test_wake_listener_fires_and_stops_consuming():
 def test_wake_listener_ignores_stop_phrase():
     source = FakeSource(speech_frames=0, total_frames=30)
     woke = []
-    listener = WakeListener(FakeSpotter(3, STOP_KEY), lambda: source,
-                            lambda: woke.append(1), lambda m: None)
+    listener = WakeListener(
+        FakeSpotter(3, STOP_KEY), lambda: source, lambda: woke.append(1), lambda m: None
+    )
     listener.start()
     assert _wait(lambda: source.consumed == 30)
     listener.stop()
@@ -264,7 +283,9 @@ def test_wake_listener_mic_failure_backs_off():
     def broken():
         raise OSError("no mic")
 
-    listener = WakeListener(FakeSpotter(1, WAKE_KEY), broken, lambda: None, errors.append)
+    listener = WakeListener(
+        FakeSpotter(1, WAKE_KEY), broken, lambda: None, errors.append
+    )
     listener.start()
     assert _wait(lambda: errors and not listener.running)
     listener.start()  # within the retry window: no second attempt
@@ -276,8 +297,13 @@ def test_controller_reports_wake_once_and_disables():
     cfg.wake_word = True
     source = FakeSource(speech_frames=0, total_frames=50)
     wakes = []
-    ctl = HandsFreeController(cfg, lambda: source, lambda: wakes.append(1),
-                              log=lambda m: None, error=lambda m: None)
+    ctl = HandsFreeController(
+        cfg,
+        lambda: source,
+        lambda: wakes.append(1),
+        log=lambda m: None,
+        error=lambda m: None,
+    )
     ctl.spotter = FakeSpotter(4, WAKE_KEY)
     ctl.idle_tick()
     assert _wait(lambda: wakes)

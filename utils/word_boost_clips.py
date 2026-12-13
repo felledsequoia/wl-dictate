@@ -129,7 +129,13 @@ def main(out_dir: Path) -> None:
             terms = [t for t in SPOKEN if t in text]
             split = "train" if i % 2 == 0 else "heldout"
             clips.append(
-                {"wav": str(wav), "ref": text, "terms": terms, "voice": vi, "split": split}
+                {
+                    "wav": str(wav),
+                    "ref": text,
+                    "terms": terms,
+                    "voice": vi,
+                    "split": split,
+                }
             )
     (out_dir / "manifest.json").write_text(json.dumps(clips, indent=1))
     print(f"{len(clips)} clips in {out_dir}")

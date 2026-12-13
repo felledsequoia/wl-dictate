@@ -220,7 +220,9 @@ class StreamingSession:
         if self._min_interval is None:
             return self._interval
         # Track the model's real speed: 1.5x decode time, floored and capped.
-        return min(self._interval, max(self._min_interval, self._last_decode_duration * 1.5))
+        return min(
+            self._interval, max(self._min_interval, self._last_decode_duration * 1.5)
+        )
 
     def tick(self) -> None:
         self._drain_inflight(block=False)
@@ -271,13 +273,19 @@ class StreamingSession:
             t0 = time.monotonic()
             try:
                 if prefix is None:
-                    return self._transcriber.transcribe(audio, final=final, prompt=prompt)
+                    return self._transcriber.transcribe(
+                        audio, final=final, prompt=prompt
+                    )
                 joined = np.concatenate(
                     [prefix, np.zeros(_CONTEXT_JOIN_SAMPLES, np.float32), audio]
                 )
                 words = self._transcriber.transcribe(joined, final=final, prompt=prompt)
                 return self._split_context(
-                    words, utt_id, len(joined) - len(audio), set_verdict=verdict, dup=dup
+                    words,
+                    utt_id,
+                    len(joined) - len(audio),
+                    set_verdict=verdict,
+                    dup=dup,
                 )
             finally:
                 self._last_decode_duration = time.monotonic() - t0
@@ -312,7 +320,12 @@ class StreamingSession:
         # may stamp that word late, inside the join: it then survives the
         # split. ``dup`` is that last trimmed word (None when the next word
         # is the same word, a genuine repeat).
-        if dup and out and _normalize(out[0].text) == dup and out[0].start < _TRIM_DUP_S:
+        if (
+            dup
+            and out
+            and _normalize(out[0].text) == dup
+            and out[0].start < _TRIM_DUP_S
+        ):
             out = out[1:]
         return out
 
@@ -564,7 +577,9 @@ class StreamingSession:
             return
         self._apply_trim(buffer, *found)
 
-    def _pick_cut(self, buffer: np.ndarray, words: list[Word]) -> tuple[int, int] | None:
+    def _pick_cut(
+        self, buffer: np.ndarray, words: list[Word]
+    ) -> tuple[int, int] | None:
         """(committed index, cut sample) of the best usable cut, or None."""
         cuts = []
         for i in trimcut.candidate_indices(self._committed, _SENTENCE_END):
@@ -581,7 +596,9 @@ class StreamingSession:
             return cuts[0]
         return None
 
-    def _cut_verified(self, buffer: np.ndarray, cut: int, i: int, words: list[Word]) -> bool:
+    def _cut_verified(
+        self, buffer: np.ndarray, cut: int, i: int, words: list[Word]
+    ) -> bool:
         left = _normalize(self._committed[i].text)
         right = _normalize(words[i + 1].text) if i + 1 < len(words) else None
 

@@ -106,7 +106,9 @@ class BoostTrie:
             nxt.add(root)
         return nxt
 
-    def bonuses(self, active: set[int], weight: float, start_scale: float) -> dict[int, float]:
+    def bonuses(
+        self, active: set[int], weight: float, start_scale: float
+    ) -> dict[int, float]:
         out = {t: weight * start_scale for t in self.children[0]}
         for n in active:
             for t in self.children[n]:

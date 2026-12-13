@@ -347,9 +347,7 @@ def _local_rank(name: str, profile) -> int:
     return vram
 
 
-def select_profile(
-    cfg, res: SystemResources
-) -> tuple[str, str | None]:
+def select_profile(cfg, res: SystemResources) -> tuple[str, str | None]:
     """Choose a contextual profile for ``res``.
 
     Returns ``(profile_name, reason)`` where ``reason`` is None when the
@@ -373,7 +371,9 @@ def select_profile(
     )
     if local_fits:
         name = local_fits[0][0]
-        return name, _swap_reason(cfg.profile, name, res, "largest local model that fits")
+        return name, _swap_reason(
+            cfg.profile, name, res, "largest local model that fits"
+        )
 
     for name, p in cfg.profiles.items():
         if is_cloud_profile(p):
@@ -430,7 +430,9 @@ def _report(cfg, res: SystemResources) -> str:
     backend = parakeet_backend(cfg.device, chosen.vendor if chosen else "")
     lines.append(f"GPU: {chosen.label if chosen else 'automatic'}")
     label = {"cuda": "ONNX Runtime + CUDA", "vulkan": "parakeet.cpp + Vulkan"}
-    lines.append(f"Parakeet backend (device '{cfg.device}') -> {label.get(backend, 'CPU')}")
+    lines.append(
+        f"Parakeet backend (device '{cfg.device}') -> {label.get(backend, 'CPU')}"
+    )
     lines.append("")
     wm, _ = select_whisper_model(WHISPER_AUTO, res, cuda=cuda)
     lines.append(f"Transcription (Whisper) model 'auto' -> {wm}")

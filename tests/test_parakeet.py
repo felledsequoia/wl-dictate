@@ -35,7 +35,10 @@ def test_tokens_group_into_whisper_style_words():
 
 def test_tokens_without_end_times_or_logprobs():
     words = tokens_to_words([" hi", " there"], [0.1, 0.5], None, None)
-    assert [(w.text, w.start, w.prob) for w in words] == [(" hi", 0.1, 1.0), (" there", 0.5, 1.0)]
+    assert [(w.text, w.start, w.prob) for w in words] == [
+        (" hi", 0.1, 1.0),
+        (" there", 0.5, 1.0),
+    ]
     assert [w.end for w in words] == pytest.approx([0.18, 0.58])
     assert tokens_to_words([], [], None, None) == []
 
@@ -53,7 +56,12 @@ def test_pad_to_bucket():
 
 @pytest.mark.parametrize(
     ("last", "expected"),
-    [(" works.", " works"), (" wait...", " wait..."), (" why?", " why?"), (" ok", " ok")],
+    [
+        (" works.", " works"),
+        (" wait...", " wait..."),
+        (" why?", " why?"),
+        (" ok", " ok"),
+    ],
 )
 def test_drop_trailing_stop(last, expected):
     words = [Word(" it", 0.0, 0.2), Word(last, 0.2, 0.5, 0.7)]

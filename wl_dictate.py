@@ -107,7 +107,10 @@ def main() -> None:
     elif args:
         # Never fall through to the tray on a typo: that would start a
         # second tray next to the running one.
-        print(f"wl-dictate: unknown option {args[0]!r}\n\n{__doc__.strip()}", file=sys.stderr)
+        print(
+            f"wl-dictate: unknown option {args[0]!r}\n\n{__doc__.strip()}",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     else:

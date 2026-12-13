@@ -50,7 +50,12 @@ def load_items(data_dir: Path) -> list[tuple[np.ndarray, str]]:
     for w in wavs:
         with wave.open(str(w), "rb") as f:
             pcm = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16)
-        clips.append((pcm.astype(np.float32) / 32768.0, w.with_suffix(".txt").read_text().strip()))
+        clips.append(
+            (
+                pcm.astype(np.float32) / 32768.0,
+                w.with_suffix(".txt").read_text().strip(),
+            )
+        )
     gap = np.zeros(int(GAP_S * SAMPLE_RATE), dtype=np.float32)
     items = []
     for i in range(0, len(clips) - GROUP + 1, GROUP):
@@ -152,7 +157,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("data_dir", type=Path)
     ap.add_argument(
-        "provider", choices=("cuda", "webgpu", "cpu", "vulkan", "vulkan-f16", "vulkan-q8_0")
+        "provider",
+        choices=("cuda", "webgpu", "cpu", "vulkan", "vulkan-f16", "vulkan-q8_0"),
     )
     ap.add_argument("--ep-dir")
     args = ap.parse_args()

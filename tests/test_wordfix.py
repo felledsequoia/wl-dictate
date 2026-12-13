@@ -15,13 +15,19 @@ def test_whole_words_and_phrases_ignore_case():
     assert fix.apply("I use wild   dictate daily") == "I use wl-dictate daily"
     assert fix.apply("the HARVESTER ran") == "the harvestr ran"
     # Inside a longer word, or joined by a hyphen/apostrophe: untouched.
-    assert fix.apply("colourful harvester-like harvestery") == "colourful harvester-like harvestery"
+    assert (
+        fix.apply("colourful harvester-like harvestery")
+        == "colourful harvester-like harvestery"
+    )
     assert fix.apply("wild dictated") == "wild dictated"
 
 
 def test_plural_and_possessive_endings_carry_over():
     fix = WordFixer(RULES)
-    assert fix.apply("two harvesters, the harvester's log") == "two harvestrs, the harvestr's log"
+    assert (
+        fix.apply("two harvesters, the harvester's log")
+        == "two harvestrs, the harvestr's log"
+    )
     assert fix.apply("Harvesters ran") == "Harvestrs ran"
     assert fix.apply("colours") == "colors"
 

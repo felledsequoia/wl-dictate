@@ -83,6 +83,7 @@ def test_dead_stream_reopened(monkeypatch):
     again = mgr.acquire(1, "mic")
     assert again is not cap
 
+
 # ── Timeout budget coherence ─────────────────────────────────────────────────
 
 
@@ -96,7 +97,10 @@ def test_session_join_timeout_covers_shutdown_budgets():
     from wldictate.worker import session_join_timeout
 
     cfg = Config()
-    assert session_join_timeout(cfg) > 2 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s
+    assert (
+        session_join_timeout(cfg)
+        > 2 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s
+    )
 
     cfg.contextual.timeout_s = 60.0  # config-validated maximum
     assert session_join_timeout(cfg) > 2 * FINAL_DECODE_TIMEOUT_S + 60.0

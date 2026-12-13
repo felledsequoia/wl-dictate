@@ -2,7 +2,10 @@ from wldictate.textproc import TextFormatter, clean_text
 
 
 def test_clean_strips_annotations():
-    assert clean_text(" (coughs) hello [music] world", utterance_start=True) == "hello world"
+    assert (
+        clean_text(" (coughs) hello [music] world", utterance_start=True)
+        == "hello world"
+    )
 
 
 def test_clean_normalizes_punctuation_spacing():
@@ -89,7 +92,18 @@ def test_dropped_leading_space_still_separates_words():
     f.on_utterance_start()
     out = "".join(
         f.format_delta(t)
-        for t in ["All", "you", "have", "to", "is", "just", "talk.", "And", "this", "sucks."]
+        for t in [
+            "All",
+            "you",
+            "have",
+            "to",
+            "is",
+            "just",
+            "talk.",
+            "And",
+            "this",
+            "sucks.",
+        ]
     )
     assert out == "All you have to is just talk. And this sucks."
 
@@ -211,7 +225,13 @@ def test_never_double_spaces_across_any_boundary():
     # stays about spacing.
     f = TextFormatter(capitalize_sentences=False)
     out = ""
-    for utterance in [[" One."], [" two,", " three!"], ["(cough)"], [" four"], ["...", " five."]]:
+    for utterance in [
+        [" One."],
+        [" two,", " three!"],
+        ["(cough)"],
+        [" four"],
+        ["...", " five."],
+    ]:
         f.on_utterance_start()
         for delta in utterance:
             out += f.format_delta(delta)

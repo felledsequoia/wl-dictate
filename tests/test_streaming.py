@@ -82,8 +82,8 @@ def test_local_agreement_commits_stable_prefix():
 def test_unstable_words_not_committed_until_agreement():
     script = [
         [W(" the", 0, 0.2), W(" quit", 0.2, 0.5)],
-        [W(" the", 0, 0.2), W(" quick", 0.2, 0.5)],   # 'quit' -> 'quick': no agree yet
-        [W(" the", 0, 0.2), W(" quick", 0.2, 0.5)],   # agree now
+        [W(" the", 0, 0.2), W(" quick", 0.2, 0.5)],  # 'quit' -> 'quick': no agree yet
+        [W(" the", 0, 0.2), W(" quick", 0.2, 0.5)],  # agree now
     ]
     h = Harness(script)
     h.session.start_utterance()
@@ -657,7 +657,9 @@ class ContextTranscriber(FakeTranscriber):
 
     def transcribe(self, audio, *, final=False, prompt=None):
         self.calls.append({"samples": len(audio), "final": final, "prompt": prompt})
-        return list(self._joined if len(audio) >= int(1.3 * SAMPLE_RATE) else self._first)
+        return list(
+            self._joined if len(audio) >= int(1.3 * SAMPLE_RATE) else self._first
+        )
 
 
 def _context_harness(joined):
@@ -677,7 +679,9 @@ def test_held_stop_not_typed_at_pause():
 
 def test_held_stop_dropped_when_speech_continues_the_sentence():
     # In context, Whisper hears no sentence end before "gamma".
-    h = _context_harness([W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.4, 1.7)])
+    h = _context_harness(
+        [W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.4, 1.7)]
+    )
     h.session.start_utterance()
     h.speak(0.5)
     h.session.finalize()
@@ -686,7 +690,9 @@ def test_held_stop_dropped_when_speech_continues_the_sentence():
 
 
 def test_held_stop_typed_when_context_confirms_sentence_end():
-    h = _context_harness([W(" alpha", 0, 0.4), W(" beta.", 0.4, 0.8), W(" gamma", 1.4, 1.7)])
+    h = _context_harness(
+        [W(" alpha", 0, 0.4), W(" beta.", 0.4, 0.8), W(" gamma", 1.4, 1.7)]
+    )
     h.session.start_utterance()
     h.speak(0.5)
     h.session.finalize()
@@ -708,7 +714,9 @@ def test_held_stop_typed_when_dictation_stops():
 
 def test_context_prefix_drops_context_words_and_keeps_first_new_word():
     # Whisper stretches the first new word's start back into the join gap.
-    h = _context_harness([W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.0, 1.7)])
+    h = _context_harness(
+        [W(" alpha", 0, 0.4), W(" beta", 0.4, 0.8), W(" gamma", 1.0, 1.7)]
+    )
     h.session.start_utterance()
     h.speak(0.5)
     h.session.finalize()

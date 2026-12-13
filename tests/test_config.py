@@ -78,9 +78,7 @@ def test_legacy_migration(tmp_path, monkeypatch):
     legacy = tmp_path / "legacy" / "config.json"
     legacy.parent.mkdir(parents=True)
     legacy.write_text(json.dumps({"input_device": 26}))
-    monkeypatch.setattr(
-        "wldictate.config._legacy_config_paths", lambda: [legacy]
-    )
+    monkeypatch.setattr("wldictate.config._legacy_config_paths", lambda: [legacy])
     cfg = Config.load()
     assert cfg.input_device == 26
     assert any("migrated" in w for w in cfg.warnings)
@@ -117,7 +115,9 @@ def test_contextual_defaults_round_trip():
     cfg = Config()
     d = json.loads(json.dumps(cfg.to_dict()))
     assert d["contextual"]["profile"] == "local"
-    assert d["contextual"]["profiles"]["local"]["base_url"] == "http://127.0.0.1:8890/v1"
+    assert (
+        d["contextual"]["profiles"]["local"]["base_url"] == "http://127.0.0.1:8890/v1"
+    )
     cfg2 = Config.from_dict(d)
     assert cfg2.contextual.profile == "local"
     assert cfg2.contextual.profiles["openrouter"].model.startswith("nvidia/")
