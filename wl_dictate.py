@@ -9,8 +9,10 @@ Usage (source):
     python wl_dictate.py --devices    # list input devices
     python wl_dictate.py --check-models  # report which contextual models fit this machine
 
+    python wl_dictate.py --help       # this text
+
 Usage (compiled binary):
-    wl-dictate [--worker|--toggle|--toggle-contextual|--devices|--check-models]
+    wl-dictate [--toggle|--toggle-contextual|--devices|--check-models|--help]
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import sys
 # System library dirs that must never be allowed to shadow the Python wheels'
 # bundled libraries (RUNPATH loses to LD_LIBRARY_PATH). A stray
 # "/usr/lib" entry there makes the PyQt5 wheel load the system Qt's
-# libQt5WaylandClient — a private-ABI mismatch that kills the tray at startup.
+# libQt5WaylandClient; a private-ABI mismatch that kills the tray at startup.
 _LD_BLOCKLIST = {"", ".", "/usr/lib", "/usr/lib64", "/lib", "/lib64"}
 
 
@@ -29,7 +31,7 @@ def _sanitize_ld_library_path() -> None:
     """Strip default/system dirs from LD_LIBRARY_PATH, re-execing if needed.
 
     The dynamic loader caches LD_LIBRARY_PATH at process start, so mutating
-    os.environ is not enough — a clean re-exec is required.
+    os.environ is not enough; a clean re-exec is required.
     """
     raw = os.environ.get("LD_LIBRARY_PATH")
     if raw is None or os.environ.get("_WL_DICTATE_REEXEC") == "1":
@@ -99,7 +101,21 @@ def main() -> None:
             sr_str = str(sr) if sr > 0 else "??"
             print(f"  [{idx}] {name} -- {sr_str} Hz")
 
+    elif args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+
+    elif args:
+        # Never fall through to the tray on a typo: that would start a
+        # second tray next to the running one.
+        print(f"wl-dictate: unknown option {args[0]!r}\n\n{__doc__.strip()}", file=sys.stderr)
+        sys.exit(2)
+
     else:
+        from wldictate.single_instance import already_running
+
+        if already_running():
+            print("wl-dictate is already running.", file=sys.stderr)
+            sys.exit(0)
         from wldictate.tray import DictationTrayApp
 
         DictationTrayApp().run()
