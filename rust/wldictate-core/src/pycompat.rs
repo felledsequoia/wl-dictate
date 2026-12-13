@@ -158,6 +158,54 @@ pub fn ignorecase_eq(c: char, p: char) -> bool {
         .is_ok_and(|i| EXTRA_CASES[i].1.contains(&(lc as u32)))
 }
 
+/// `str.isprintable()` for one character.
+fn is_printable(c: char) -> bool {
+    c == ' '
+        || !matches!(
+            get_general_category(c),
+            Gc::Control
+                | Gc::Format
+                | Gc::Surrogate
+                | Gc::PrivateUse
+                | Gc::Unassigned
+                | Gc::LineSeparator
+                | Gc::ParagraphSeparator
+                | Gc::SpaceSeparator
+        )
+}
+
+/// `repr(s)` for a str.
+pub fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c if c.is_ascii() || is_printable(c) => out.push(c),
+            c if (c as u32) <= 0xff => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if (c as u32) <= 0xffff => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push_str(&format!("\\U{:08x}", c as u32)),
+        }
+    }
+    out.push(quote);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +225,17 @@ mod tests {
         assert_eq!(splitlines("a\n\nb"), ["a", "", "b"]);
         assert!(is_upper("NASA 2") && !is_upper("NaSA") && !is_upper("12"));
         assert!(!is_upper("ǅA"));
+    }
+
+    #[test]
+    fn repr() {
+        assert_eq!(py_repr("ab"), "'ab'");
+        assert_eq!(py_repr("it's"), "\"it's\"");
+        assert_eq!(py_repr("'\""), "'\\'\"'");
+        assert_eq!(
+            py_repr("a\\\n\u{0}\u{a0}é\u{200b}"),
+            "'a\\\\\\n\\x00\\xa0é\\u200b'"
+        );
     }
 
     #[test]

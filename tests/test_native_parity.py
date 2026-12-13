@@ -8,6 +8,7 @@ import pytest
 native = pytest.importorskip("wldictate_native")
 
 from tests.py_reference import commands as py_commands  # noqa: E402
+from tests.py_reference import config as py_config  # noqa: E402
 from tests.py_reference import lexicon as py_lexicon  # noqa: E402
 from tests.py_reference import phonetic as py_phonetic  # noqa: E402
 from tests.py_reference import textproc as py_textproc  # noqa: E402
@@ -506,3 +507,140 @@ def test_textproc_module_uses_native():
 
     assert textproc.TextFormatter is native.TextFormatter
     assert textproc.clean_text is native.clean_text
+
+
+#: Values of every JSON type plus odd cases: bool for int fields, ints for
+#: float fields, NaN/inf, out-of-range numbers, wrong containers, non-str
+#: keys, tuples (not lists), strings with quotes for repr().
+CFG_VALUES = [
+    None,
+    True,
+    False,
+    0,
+    1,
+    -1,
+    5,
+    200,
+    10**30,
+    0.0,
+    0.05,
+    0.3,
+    0.5,
+    2.0,
+    7.5,
+    99.0,
+    -3.0,
+    float("nan"),
+    float("inf"),
+    "",
+    "x",
+    "auto",
+    "cuda",
+    "vulkan",
+    "q8_0",
+    "whisper",
+    "cloud",
+    "commit",
+    "wtype",
+    "energy",
+    "off",
+    "always",
+    "anthropic",
+    " 0000:0A:00.0 ",
+    "0000:0a:00.9",
+    "Hey, Dictate!",
+    "123",
+    "it's",
+    ["a", "b"],
+    ["a", 1],
+    [],
+    ("a",),
+    {},
+    {"k": "v"},
+    {"k": 1},
+    {1: "v"},
+]
+
+
+def _cfg_section(rng, fields):
+    keys = list(fields) + ["bogus", 3]
+    return {rng.choice(keys): rng.choice(CFG_VALUES) for _ in range(rng.randint(0, 4))}
+
+
+def _cfg_contextual(rng):
+    out = _cfg_section(rng, py_config.ContextualConfig().to_dict())
+    if rng.random() < 0.5:
+        names = ["local", "new", "anthropic", 7, "it's"]
+        profs = {}
+        for _ in range(rng.randint(0, 3)):
+            fields = ["backend", "base_url", "model", "api_key_env", "nope"]
+            profs[rng.choice(names)] = (
+                _cfg_section(rng, fields)
+                if rng.random() < 0.8
+                else rng.choice(CFG_VALUES)
+            )
+        out["profiles"] = profs if rng.random() < 0.9 else rng.choice(CFG_VALUES)
+    if rng.random() < 0.3:
+        out["profile"] = rng.choice(["local", "new", "missing", 3])
+    return out
+
+
+def _cfg_raw(rng):
+    base = py_config.Config().to_dict()
+    if rng.random() < 0.03:
+        return rng.choice(CFG_VALUES)
+    raw = {}
+    for key in rng.sample(list(base) + ["nope", "warnings"], rng.randint(0, 8)):
+        if key == "contextual" and rng.random() < 0.9:
+            raw[key] = _cfg_contextual(rng)
+        elif (
+            isinstance(base.get(key), dict)
+            and key != "word_fixes"
+            and rng.random() < 0.9
+        ):
+            raw[key] = _cfg_section(rng, base[key])
+        else:
+            raw[key] = rng.choice(CFG_VALUES)
+    return raw
+
+
+def _same(a, b):
+    """Equality that treats NaN as equal to NaN."""
+    return repr(a) == repr(b)
+
+
+def test_config_from_dict_parity():
+    from wldictate.config import Config
+
+    rng = random.Random(SEED + 8)
+    bad = []
+    for _ in range(20000):
+        raw = _cfg_raw(rng)
+        rust, py = Config.from_dict(raw), py_config.Config.from_dict(raw)
+        if not _same(rust.to_dict(), py.to_dict()) or rust.warnings != py.warnings:
+            bad.append((raw, rust.warnings, py.warnings))
+    assert not bad, bad[:3]
+
+
+def test_config_types_match():
+    from wldictate.config import Config
+
+    raw = {
+        "streaming": {"max_buffer_s": 4},
+        "input_device": True,
+        "contextual": {"timeout_s": 5},
+    }
+    rust, py = Config.from_dict(raw), py_config.Config.from_dict(raw)
+    flat = lambda d: [(k, type(v)) for k, v in d.items()]  # noqa: E731
+    assert flat(rust.to_dict()) == flat(py.to_dict())
+    assert type(rust.streaming.max_buffer_s) is float and rust.input_device is True
+    assert type(rust.contextual.profiles["local"]).__name__ == "ContextualProfile"
+
+
+def test_config_uses_native():
+    from wldictate import config
+
+    assert config._native is native
+    assert config.Config.from_dict({"x": 10**200}).warnings == [
+        "unknown config key ignored: x"
+    ]

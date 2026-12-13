@@ -3,6 +3,12 @@
 The config lives at ``$XDG_CONFIG_HOME/wl-dictate/config.json`` (default
 ``~/.config/wl-dictate/config.json``).  On first run, a legacy ``config.json``
 sitting next to the binary or the source tree is migrated automatically.
+
+``Config.from_dict`` (type checks and validation) is implemented in Rust
+(``rust/wldictate-core/src/config/``); the dataclasses, paths, load and save
+stay here until the worker is Rust. The Python ``_from_dict_py`` is the
+fallback for source runs without the native module; it is deleted when port
+step 1 is complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -15,6 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from .gpus import PCI_ADDRESS
+
+try:
+    import wldictate_native as _native
+except ImportError:  # native module not built: Python implementation below
+    _native = None
 
 APP_NAME = "wl-dictate"
 ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")
@@ -66,7 +77,8 @@ def legacy_socket_paths() -> list[Path]:
 def _legacy_config_paths() -> list[Path]:
     return [
         Path(os.path.dirname(os.path.abspath(sys.executable))) / "config.json",
-        Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) / "config.json",
+        Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        / "config.json",
     ]
 
 
@@ -533,6 +545,31 @@ class Config:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Config:
+        if _native is None:
+            return cls._from_dict_py(raw)
+        try:
+            data, warnings = _native.config_normalize(raw)
+        except OverflowError:  # int beyond 2**127: only Python handles it
+            return cls._from_dict_py(raw)
+        cfg = cls._from_clean(data)
+        cfg.warnings = warnings
+        return cfg
+
+    @classmethod
+    def _from_clean(cls, data: dict[str, Any]) -> Config:
+        """Build from an already validated ``to_dict()``-shaped dict."""
+        ctx = dict(data["contextual"])
+        ctx["profiles"] = {
+            n: ContextualProfile(**p) for n, p in ctx["profiles"].items()
+        }
+        nested = {name: section(**data[name]) for name, section in cls._NESTED.items()}
+        scalars = {
+            k: v for k, v in data.items() if k not in nested and k != "contextual"
+        }
+        return cls(**scalars, **nested, contextual=ContextualConfig(**ctx))
+
+    @classmethod
+    def _from_dict_py(cls, raw: dict[str, Any]) -> Config:
         cfg = cls()
         if not isinstance(raw, dict):
             cfg.warnings.append("config root is not an object; using defaults")
@@ -623,7 +660,13 @@ class Config:
         if self.gpu and not PCI_ADDRESS.fullmatch(self.gpu):
             self.warnings.append(f"invalid gpu '{self.gpu}'; using automatic")
             self.gpu = ""
-        if self.compute_type not in ("auto", "float16", "float32", "int8", "int8_float16"):
+        if self.compute_type not in (
+            "auto",
+            "float16",
+            "float32",
+            "int8",
+            "int8_float16",
+        ):
             self.warnings.append(
                 f"invalid compute_type '{self.compute_type}'; using 'auto'"
             )
@@ -639,11 +682,15 @@ class Config:
             )
             self.typing.backend = "auto"
         if self.vad.backend not in ("auto", "silero", "energy"):
-            self.warnings.append(f"invalid vad.backend '{self.vad.backend}'; using 'auto'")
+            self.warnings.append(
+                f"invalid vad.backend '{self.vad.backend}'; using 'auto'"
+            )
             self.vad.backend = "auto"
         s = self.streaming
         if not (0.1 <= s.infer_interval_s <= 5.0):
-            self.warnings.append("streaming.infer_interval_s out of range [0.1, 5]; using 0.5")
+            self.warnings.append(
+                "streaming.infer_interval_s out of range [0.1, 5]; using 0.5"
+            )
             s.infer_interval_s = 0.5
         if not (0.1 <= s.min_infer_interval_s <= s.infer_interval_s):
             self.warnings.append(
@@ -659,10 +706,14 @@ class Config:
             )
             s.tail_confidence_min = 0.3
         if not (0.0 <= s.audio_context_s <= 10.0):
-            self.warnings.append("streaming.audio_context_s out of range [0, 10]; using 6")
+            self.warnings.append(
+                "streaming.audio_context_s out of range [0, 10]; using 6"
+            )
             s.audio_context_s = 6.0
         if not (0.0 <= s.hold_period_s <= 30.0):
-            self.warnings.append("streaming.hold_period_s out of range [0, 30]; using 3")
+            self.warnings.append(
+                "streaming.hold_period_s out of range [0, 30]; using 3"
+            )
             s.hold_period_s = 3.0
         if self.vad.speculative_silence_ms < 0:
             self.warnings.append("vad.speculative_silence_ms negative; using 200")
@@ -678,13 +729,17 @@ class Config:
 
         h = self.hands_free
         if not normalize_phrase(h.wake_phrase):
-            self.warnings.append("hands_free.wake_phrase has no words; using 'hey dictate'")
+            self.warnings.append(
+                "hands_free.wake_phrase has no words; using 'hey dictate'"
+            )
             h.wake_phrase = "hey dictate"
         if h.stop_phrase and not normalize_phrase(h.stop_phrase):
             self.warnings.append("hands_free.stop_phrase has no words; disabling it")
             h.stop_phrase = ""
         if not (0.0 < h.wake_threshold < 1.0):
-            self.warnings.append("hands_free.wake_threshold out of range (0, 1); using 0.15")
+            self.warnings.append(
+                "hands_free.wake_threshold out of range (0, 1); using 0.15"
+            )
             h.wake_threshold = 0.15
         if not (0.5 <= h.wake_score <= 5.0):
             self.warnings.append("hands_free.wake_score out of range [0.5, 5]; using 2")

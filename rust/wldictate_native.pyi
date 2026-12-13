@@ -88,3 +88,10 @@ class TextFormatter:
 
 def clean_text(text: str, *, utterance_start: bool) -> str:
     """Normalize one chunk of raw transcript text."""
+
+# wldictate/config.py
+def config_normalize(raw: object) -> tuple[dict[str, object], list[str]]:
+    """Config.from_dict(raw) as (Config().to_dict()-shaped dict, warnings)."""
+
+def normalize_phrase(phrase: str) -> str:
+    """handsfree.normalize_phrase: lowercase words only; "" when none."""
