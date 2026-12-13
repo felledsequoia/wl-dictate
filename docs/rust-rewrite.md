@@ -173,7 +173,7 @@ Sizes are lines of code without blank lines and comments.
 | 0 | `toggle.py` | done |
 | 1 | config, textproc, commands, wordfix, phonetic, lexicon (+ PyO3 wrappers) | 1 week |
 | 2 | trimcut, coverage, streaming (with replay parity check) | done |
-| 3 | vkbd, emitter, hypr, render | 1 week |
+| 3 | vkbd, emitter, hypr, render | done |
 | 4 | audio, vad, handsfree | 1 week |
 | 5 | parakeet (ort), parakeet_cpp, cloud, addons, gpus, hardware, model_holder, batch, worker | 2–3 weeks |
 | 6 | transform (contextual) | 1 week |

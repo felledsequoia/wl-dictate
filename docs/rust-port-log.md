@@ -180,3 +180,9 @@ every generated input.
   `emitter.subprocess.run`, `_focused_window_class`, `_read_clipboard`
   and `vkbd.get_virtual_keyboard`, so those call sites must stay
   reachable from Python (decide per call site; no test changes).
+- 2026-12-13 (7): emitter b213a67. Step 3 complete
+  (vkbd, emitter, hypr, render). Gates: cargo fmt --check, clippy -D
+  warnings, cargo test (64), full pytest, ruff check, emitter replay
+  parity (20 cases with fault injection), build ok, binary 83,766,064
+  bytes. Smoke: service active, ready, wake word ready, native mapped in
+  tray + worker. Next: step 4 (audio, vad, handsfree), smallest first.
