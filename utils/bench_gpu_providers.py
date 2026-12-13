@@ -1,4 +1,4 @@
-"""Benchmark Parakeet on one ONNX Runtime execution provider, live-style.
+"""Benchmark Parakeet on one GPU/CPU backend, live-style.
 
 Answers "CUDA or Vulkan (WebGPU) for Parakeet?" with the numbers that matter
 for live dictation: the delay of each re-decode of a growing window, not
@@ -12,6 +12,10 @@ Usage (one provider per process; models are large):
     .venv/bin/python utils/bench_gpu_providers.py DATA_DIR cuda
     .venv/bin/python utils/bench_gpu_providers.py DATA_DIR webgpu --ep-dir DIR
     .venv/bin/python utils/bench_gpu_providers.py DATA_DIR cpu
+    .venv/bin/python utils/bench_gpu_providers.py DATA_DIR vulkan-q8_0  # parakeet.cpp
+
+Pin the GPU on a shared box: CUDA_VISIBLE_DEVICES=1 (CUDA) or
+GGML_VK_VISIBLE_DEVICES=1 (Vulkan).
 
 ``--ep-dir``: folder holding ``onnxruntime_ep_webgpu`` (pip --target dir).
 Prints one JSON line with load, warmup, decode-delay percentiles and WER.
@@ -86,6 +90,16 @@ def webgpu_session_options(ep_dir: str):
 
 
 def make_model(provider: str, ep_dir: str | None) -> tuple[ParakeetTranscriber, str]:
+    if provider.startswith("vulkan"):
+        # The app's own path: add-ons (downloaded once) + parakeet.cpp.
+        from wldictate.addon_setup import ensure_vulkan
+        from wldictate.parakeet_cpp import ParakeetCppTranscriber
+
+        precision = provider.partition("-")[2] or "f16"
+        lib, gguf = ensure_vulkan("nemo-parakeet-tdt-0.6b-v2", precision, print)
+        t = ParakeetCppTranscriber(lib, gguf)
+        t.load()
+        return t, f"vulkan {gguf.name}"
     t = ParakeetTranscriber(device="cpu" if provider == "cpu" else "auto")
     if provider != "webgpu":
         t.load()
@@ -137,10 +151,15 @@ def run(data_dir: Path, provider: str, ep_dir: str | None) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("data_dir", type=Path)
-    ap.add_argument("provider", choices=("cuda", "webgpu", "cpu"))
+    ap.add_argument(
+        "provider", choices=("cuda", "webgpu", "cpu", "vulkan", "vulkan-f16", "vulkan-q8_0")
+    )
     ap.add_argument("--ep-dir")
     args = ap.parse_args()
-    print(json.dumps(run(args.data_dir, args.provider, args.ep_dir)))
+    print(json.dumps(run(args.data_dir, args.provider, args.ep_dir)), flush=True)
+    from wldictate.worker import exit_worker
+
+    exit_worker(0)  # parakeet.cpp: skip the Vulkan teardown crash
 
 
 if __name__ == "__main__":

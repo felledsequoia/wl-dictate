@@ -16,6 +16,8 @@ from typing import Any
 
 APP_NAME = "wl-dictate"
 ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")
+DEVICES = ("auto", "cuda", "vulkan", "cpu")
+VULKAN_PRECISIONS = ("f16", "q8_0")
 
 
 # ── Paths ────────────────────────────────────────────────────────────────────
@@ -449,7 +451,13 @@ class Config:
     engine: str = "parakeet"
     parakeet_model: str = "nemo-parakeet-tdt-0.6b-v2"
     model: str = "small.en"
-    device: str = "auto"  # auto | cuda | cpu
+    # auto: NVIDIA -> ONNX Runtime + CUDA; AMD -> parakeet.cpp + Vulkan;
+    # otherwise CPU. "vulkan" forces parakeet.cpp + Vulkan on any GPU
+    # (Parakeet engines only; Whisper treats it as auto).
+    device: str = "auto"  # auto | cuda | vulkan | cpu
+    # parakeet.cpp model weights on Vulkan: "f16" (measured faster) or
+    # "q8_0" (smaller download and VRAM, same accuracy on LibriSpeech).
+    vulkan_precision: str = "f16"
     compute_type: str = "auto"  # auto -> float16 on cuda, int8 on cpu
     # Free the ASR model's memory (Parakeet on CUDA: ~3.6 GB of VRAM) after
     # this many seconds without dictation; it reloads when dictation starts
@@ -490,6 +498,7 @@ class Config:
             "parakeet_model": self.parakeet_model,
             "model": self.model,
             "device": self.device,
+            "vulkan_precision": self.vulkan_precision,
             "compute_type": self.compute_type,
             "model_idle_unload_s": self.model_idle_unload_s,
             "input_device": self.input_device,
@@ -576,9 +585,14 @@ class Config:
         if not (1.0 <= self.cloud.timeout_s <= 60.0):
             self.warnings.append("cloud.timeout_s out of range [1, 60]; using 10")
             self.cloud.timeout_s = 10.0
-        if self.device not in ("auto", "cuda", "cpu"):
+        if self.device not in DEVICES:
             self.warnings.append(f"invalid device '{self.device}'; using 'auto'")
             self.device = "auto"
+        if self.vulkan_precision not in VULKAN_PRECISIONS:
+            self.warnings.append(
+                f"invalid vulkan_precision '{self.vulkan_precision}'; using 'f16'"
+            )
+            self.vulkan_precision = "f16"
         if self.compute_type not in ("auto", "float16", "float32", "int8", "int8_float16"):
             self.warnings.append(
                 f"invalid compute_type '{self.compute_type}'; using 'auto'"

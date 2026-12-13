@@ -422,6 +422,11 @@ def _report(cfg, res: SystemResources) -> str:
     lines.append(f"  RAM : {res.ram_mb} MB")
     cuda = cuda_available()
     lines.append(f"  CUDA: {'available' if cuda else 'not available'}")
+    from .addon_setup import parakeet_backend
+
+    backend = parakeet_backend(cfg.device)
+    label = {"cuda": "ONNX Runtime + CUDA", "vulkan": "parakeet.cpp + Vulkan"}
+    lines.append(f"Parakeet backend (device '{cfg.device}') -> {label.get(backend, 'CPU')}")
     lines.append("")
     wm, _ = select_whisper_model(WHISPER_AUTO, res, cuda=cuda)
     lines.append(f"Transcription (Whisper) model 'auto' -> {wm}")

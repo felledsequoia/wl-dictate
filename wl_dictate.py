@@ -66,9 +66,9 @@ def main() -> None:
     args = sys.argv[1:]
 
     if args and args[0] == "--worker":
-        from wldictate.worker import run
+        from wldictate.worker import exit_worker, run
 
-        sys.exit(run())
+        exit_worker(run())
 
     elif args and args[0] == "--toggle":
         from wldictate.toggle import main as toggle_main

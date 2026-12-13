@@ -1,19 +1,21 @@
-"""Optional engine parts the binary downloads on first use.
+"""Optional engine parts downloaded on first use.
 
-The single-file binary leaves out two heavy parts so it stays small:
+The single-file binary leaves out the heavy parts so it stays small:
 
 - ``cuda``: ONNX Runtime's CUDA provider (~280 MB), only useful with an
   NVIDIA GPU. Without it Parakeet runs on the CPU.
 - ``whisper``: faster-whisper + CTranslate2 + tokenizers, only needed when
   the Whisper engine is chosen (Parakeet is the default).
+- ``vulkan``: parakeet.cpp's Vulkan library, plus a GGUF Parakeet model
+  (``gguf-*``), for GPUs without CUDA (AMD). Needed from source too: the
+  venv has no parakeet.cpp.
 
-Each part comes from pinned wheels on PyPI (the same versions as uv.lock),
-checked against sha256 before anything is unpacked, and is installed once
-under ``$XDG_DATA_HOME/wl-dictate/addons/<name>-<version>/``. Install is
-atomic: a temp dir is renamed into place only after every check passed.
-
-Running from source (``uv run``) needs none of this: the venv already has
-both parts, and :func:`needed` returns False.
+Each part is pinned (PyPI wheels at the uv.lock versions, the parakeet.cpp
+release tarball, a Hugging Face file at a fixed revision), checked against
+sha256 before anything is unpacked, and installed once under
+``$XDG_DATA_HOME/wl-dictate/addons/<name>-<version>/``. Install is atomic: a
+temp dir is renamed into place only after every check passed. A download is
+a wheel (zip), a ``.tar.gz``, or a plain file kept as-is.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import os
 import random
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -44,6 +47,8 @@ Progress = Callable[[str, int, int], None]  # (wheel name, bytes done, total)
 
 @dataclass(frozen=True)
 class Wheel:
+    """One pinned download (a wheel, a tarball or a plain file)."""
+
     url: str
     sha256: str
     size: int
@@ -58,8 +63,9 @@ class AddOn:
     name: str
     version: str
     wheels: tuple[Wheel, ...]
-    #: Wheel member -> sha256 to extract (flat, into the add-on dir).
-    #: Empty: unpack each wheel whole into ``site/`` (importable packages).
+    #: Archive member -> sha256 to extract (flat, into the add-on dir).
+    #: Empty: unpack each wheel whole into ``site/`` (importable packages);
+    #: a download that is no archive is kept as-is.
     members: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -112,6 +118,70 @@ WHISPER = AddOn(
 )
 
 
+_PK_RELEASE = "https://github.com/mudler/parakeet.cpp/releases/download/v0.6.1"
+_PK_LIB_DIR = "parakeet-v0.6.1-lib-linux-vulkan-x64"
+
+VULKAN = AddOn(
+    name="vulkan",
+    version="pk-0.6.1",
+    wheels=(
+        Wheel(
+            f"{_PK_RELEASE}/{_PK_LIB_DIR}.tar.gz",
+            "52355c4ab9755c1e7326f6e90c365f6ede4597185917abcb307ed1efaa66b9c3",
+            18979158,
+        ),
+    ),
+    members=(
+        (
+            f"{_PK_LIB_DIR}/libparakeet.so",
+            "9640f8063f365500e6dedb8fb89e7130ac87615cc16e2f581bb55a9b7b9cc402",
+        ),
+    ),
+)
+
+_GGUF_REV = "07a08a3a405d20c5434b9a1442f6e6cf571f57ad"
+_GGUF_BASE = f"https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/{_GGUF_REV}"
+# (onnx-asr model name, precision) -> (file, sha256, size)
+_GGUF_FILES = {
+    ("nemo-parakeet-tdt-0.6b-v2", "f16"): (
+        "tdt-0.6b-v2-f16.gguf",
+        "f8df7f5dc7b9ceb5cd0637a81194aab5d93022ace555ce81c8969c7a694b8f3d",
+        1404218656,
+    ),
+    ("nemo-parakeet-tdt-0.6b-v2", "q8_0"): (
+        "tdt-0.6b-v2-q8_0.gguf",
+        "2027e2e1a4dc60ccdd8558f93b15e7c0db4ef8895b4e82e889f3a6275d8119c6",
+        903835936,
+    ),
+    ("nemo-parakeet-tdt-0.6b-v3", "f16"): (
+        "tdt-0.6b-v3-f16.gguf",
+        "8ba47343e1e919895aca90e099150a01ed203ee0942d8ed31e27295efc5abb22",
+        1441046400,
+    ),
+    ("nemo-parakeet-tdt-0.6b-v3", "q8_0"): (
+        "tdt-0.6b-v3-q8_0.gguf",
+        "4d69a4a6683f4f2d952bad794c1357ca6eb628027695b4699c5a9ad4cd07d757",
+        940663680,
+    ),
+}
+
+
+def gguf_model(model_name: str, precision: str) -> AddOn:
+    """The GGUF add-on for an onnx-asr Parakeet model name and precision."""
+    try:
+        filename, sha256, size = _GGUF_FILES[(model_name, precision)]
+    except KeyError:
+        known = sorted({name for name, _ in _GGUF_FILES})
+        raise AddOnError(
+            f"no Vulkan build of '{model_name}' ({precision}); known: {', '.join(known)}"
+        ) from None
+    return AddOn(
+        name=f"gguf-{filename.removesuffix('.gguf')}",
+        version=_GGUF_REV[:12],
+        wheels=(Wheel(f"{_GGUF_BASE}/{filename}", sha256, size),),
+    )
+
+
 class AddOnError(RuntimeError):
     """Download, checksum or unpack failure. The caller falls back."""
 
@@ -144,8 +214,8 @@ def install(addon: AddOn, progress: Progress | None = None) -> Path:
         for wheel in addon.wheels:
             path = work / wheel.filename
             _download(wheel, path, progress)
-            _unpack(addon, path, work)
-            path.unlink()
+            if _unpack(addon, path, work):
+                path.unlink()
         (work / _MARKER).write_text(addon.version + "\n")
         shutil.rmtree(final, ignore_errors=True)  # a half-removed old copy
         os.replace(work, final)
@@ -184,18 +254,34 @@ def _fetch(wheel: Wheel, dest: Path, progress: Progress | None) -> str:
     return sha.hexdigest()
 
 
-def _unpack(addon: AddOn, wheel_path: Path, work: Path) -> None:
-    with zipfile.ZipFile(wheel_path) as zf:
+def _unpack(addon: AddOn, path: Path, work: Path) -> bool:
+    """Unpack one download into ``work``. False: it is kept as-is."""
+    if path.name.endswith(".tar.gz"):
+        with tarfile.open(path) as tf:
+            for member, expected in addon.members:
+                src = tf.extractfile(member)
+                if src is None:
+                    raise AddOnError(f"{member}: not a file in {path.name}")
+                _write_member(src, work / Path(member).name, member, expected)
+        return True
+    if not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as zf:
         if not addon.members:
             _safe_extract_all(zf, work / "site")
-            return
+            return True
         for member, expected in addon.members:
-            target = work / Path(member).name
-            with zf.open(member) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst, _CHUNK)
-            if _sha256(target) != expected:
-                raise AddOnError(f"{member}: sha256 mismatch after unpack")
-            target.chmod(0o755)
+            with zf.open(member) as src:
+                _write_member(src, work / Path(member).name, member, expected)
+    return True
+
+
+def _write_member(src, target: Path, member: str, expected: str) -> None:
+    with open(target, "wb") as dst:
+        shutil.copyfileobj(src, dst, _CHUNK)
+    if _sha256(target) != expected:
+        raise AddOnError(f"{member}: sha256 mismatch after unpack")
+    target.chmod(0o755)
 
 
 def _safe_extract_all(zf: zipfile.ZipFile, dest: Path) -> None:

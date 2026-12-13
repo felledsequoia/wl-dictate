@@ -20,17 +20,39 @@ chmod +x wl-dictate
 ./wl-dictate
 ```
 
-The speech model (about 2.5 GB) downloads on first start. Two engine parts
-also download once, only when they are needed, and go to
+The speech model (about 2.5 GB) downloads on first start. Engine parts also
+download once, only when they are needed, and go to
 `~/.local/share/wl-dictate/addons/`:
 
 | part | download | when |
 |---|---|---|
-| GPU add-on | ~250 MB | first start on a machine with an NVIDIA GPU (needs CUDA 13 + cuDNN 9 installed) |
+| GPU add-on (CUDA) | ~250 MB | first start on a machine with an NVIDIA GPU (needs CUDA 13 + cuDNN 9 installed) |
+| Vulkan engine + model | ~19 MB + 1.4 GB (f16) or 0.9 GB (q8_0) | first start on a machine with an AMD GPU (needs the Vulkan loader, `vulkan-icd-loader` on Arch) |
 | Whisper engine | ~44 MB | first time you pick a Whisper engine |
 
-Both come from PyPI at fixed versions and are checked against a sha256 before
-use. Without the GPU add-on, Parakeet runs on the CPU. You also need `wtype`
+Every part is pinned to a fixed version and checked against a sha256 before
+use. Without a GPU add-on, Parakeet runs on the CPU.
+
+### GPU choice
+
+With **Compute device** set to Automatic, Parakeet runs on:
+
+- **NVIDIA:** ONNX Runtime with CUDA.
+- **AMD:** [parakeet.cpp](https://github.com/mudler/parakeet.cpp) with Vulkan. No ROCm needed.
+- **Anything else:** the CPU.
+
+You can pick a device yourself in Settings: CUDA, Vulkan (works on any GPU
+with a Vulkan driver) or CPU. **Vulkan precision** picks the model weights:
+f16 (default, faster) or q8_0 (smaller). Measured on one RTX 3090, live
+re-decodes of a growing window:
+
+| backend | typical delay | slowest 5 % |
+|---|---|---|
+| ONNX Runtime + CUDA | 102 ms | 242 ms |
+| parakeet.cpp + Vulkan, f16 | 232 ms | 841 ms |
+| parakeet.cpp + Vulkan, q8_0 | 267 ms | 879 ms |
+
+Vulkan was not measured on an AMD card. You also need `wtype`
 installed (see [Requirements](#requirements)).
 
 ## Engines

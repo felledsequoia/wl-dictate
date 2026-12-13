@@ -1,13 +1,17 @@
-"""Bring in the binary's optional engine parts before an engine loads.
+"""Pick the Parakeet backend and bring in its optional parts before load.
 
-``ensure_cuda`` and ``ensure_whisper`` are called by the worker right before
-it loads Parakeet or Whisper. Both are no-ops when running from source.
-Downloads happen once, with a desktop notification at start and end and
-progress lines in the worker log.
+``parakeet_backend`` maps the ``device`` setting to a backend: NVIDIA ->
+ONNX Runtime + CUDA, AMD -> parakeet.cpp + Vulkan, otherwise the CPU.
+``ensure_cuda``, ``ensure_whisper`` and ``ensure_vulkan`` are called by the
+worker right before it loads an engine. The first two are no-ops when
+running from source; ``ensure_vulkan`` is not (the venv has no
+parakeet.cpp). Downloads happen once, with a desktop notification at start
+and end and progress lines in the worker log.
 """
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import importlib.util
 import os
@@ -21,6 +25,9 @@ from .notify import notify
 
 CUDA_PROVIDER = "libonnxruntime_providers_cuda.so"
 _NVIDIA_GPUS = Path("/proc/driver/nvidia/gpus")
+_DRM = Path("/sys/class/drm")
+_AMD_VENDOR = "0x1002"
+_VULKAN_LOADER = "libvulkan.so.1"
 _LOG_EVERY = 0.10  # progress line per 10 % of a wheel
 
 Log = Callable[[str], None]
@@ -32,6 +39,59 @@ def nvidia_gpu_present() -> bool:
         return any(_NVIDIA_GPUS.iterdir())
     except OSError:
         return False
+
+
+def amd_gpu_present() -> bool:
+    """An AMD GPU with a DRM driver bound (from sysfs, no subprocess)."""
+    try:
+        cards = list(_DRM.glob("card[0-9]*/device/vendor"))
+    except OSError:
+        return False
+    for vendor in cards:
+        try:
+            if vendor.read_text().strip() == _AMD_VENDOR:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def vulkan_loader_present() -> bool:
+    try:
+        ctypes.CDLL(_VULKAN_LOADER)
+    except OSError:
+        return False
+    return True
+
+
+def parakeet_backend(device: str) -> str:
+    """``cuda`` / ``vulkan`` / ``cpu`` for the ``device`` setting.
+
+    auto: CUDA on NVIDIA (fastest measured), Vulkan on AMD when the Vulkan
+    loader is installed, else the CPU. Intel GPUs are not picked
+    automatically (not measured); ``device: vulkan`` forces Vulkan anywhere.
+    """
+    if device in ("cuda", "vulkan", "cpu"):
+        return device
+    if nvidia_gpu_present():
+        return "cuda"
+    if amd_gpu_present() and vulkan_loader_present():
+        return "vulkan"
+    return "cpu"
+
+
+def ensure_vulkan(model_name: str, precision: str, log: Log) -> tuple[Path, Path]:
+    """(libparakeet.so, GGUF model) for parakeet.cpp + Vulkan.
+
+    Raises :class:`addons.AddOnError` (or OSError) when either part cannot
+    be installed; the caller falls back to ONNX Runtime on the CPU.
+    """
+    if not vulkan_loader_present():
+        raise addons.AddOnError(f"{_VULKAN_LOADER} not found: install the Vulkan loader")
+    model = addons.gguf_model(model_name, precision)
+    lib = _install(addons.VULKAN, "Vulkan engine", log) / "libparakeet.so"
+    gguf = _install(model, f"Vulkan {precision} model", log) / model.wheels[0].filename
+    return lib, gguf
 
 
 def ensure_cuda(log: Log) -> bool:

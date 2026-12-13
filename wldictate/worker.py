@@ -8,6 +8,7 @@ stderr or ``log`` events; stdout is exclusively the protocol channel.
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -451,7 +452,8 @@ def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
     _log(f"loading whisper model '{whisper_model}'...")
     transcriber = FasterWhisperTranscriber(
         model_name=whisper_model,
-        device=cfg.device,
+        # CTranslate2 has no Vulkan backend: "vulkan" means auto for Whisper.
+        device="auto" if cfg.device == "vulkan" else cfg.device,
         compute_type=cfg.compute_type,
         # Vocabulary biases Whisper decoding in BOTH dictation modes.
         vocabulary=" ".join(cfg.contextual.vocabulary),
@@ -461,12 +463,39 @@ def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
 
 
 def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
-    if cfg.device != "cpu":
-        from .addon_setup import ensure_cuda
+    """Parakeet on the backend for this machine (see ``parakeet_backend``):
+    ONNX Runtime + CUDA, parakeet.cpp + Vulkan, or ONNX Runtime on the CPU.
+    A Vulkan failure (no loader, download, no usable GPU) falls back to the
+    CPU so dictation still works."""
+    from .addon_setup import ensure_cuda, parakeet_backend
 
+    backend = parakeet_backend(cfg.device)
+    if backend == "vulkan":
+        try:
+            return _load_parakeet_vulkan(cfg)
+        except Exception as e:
+            _emit("error", msg=f"Vulkan engine unavailable, using the CPU: {e}")
+            from .notify import notify
+
+            notify("Vulkan engine unavailable. Dictation uses the CPU.")
+            backend = "cpu"
+    if backend == "cuda":
         ensure_cuda(_log)  # binary: fetch the CUDA provider on NVIDIA machines
     _log(f"loading parakeet model '{cfg.parakeet_model}'...")
-    transcriber = ParakeetTranscriber(cfg.parakeet_model, device=cfg.device)
+    transcriber = ParakeetTranscriber(
+        cfg.parakeet_model, device="cpu" if backend == "cpu" else "cuda"
+    )
+    transcriber.load()
+    return transcriber
+
+
+def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
+    from .addon_setup import ensure_vulkan
+    from .parakeet_cpp import ParakeetCppTranscriber
+
+    lib, gguf = ensure_vulkan(cfg.parakeet_model, cfg.vulkan_precision, _log)
+    _log(f"loading parakeet.cpp model '{gguf.name}' (Vulkan)...")
+    transcriber = ParakeetCppTranscriber(lib, gguf)
     transcriber.load()
     return transcriber
 
@@ -494,10 +523,14 @@ def _pick_engine(cfg: Config) -> str:
         return CLOUD_ENGINE
     if not cfg.cloud.fallback or cfg.device != "auto":
         return cfg.engine  # device pinned by the user: respect it
+    from .addon_setup import parakeet_backend
     from .hardware import cuda_available
 
     if cuda_available():
         return cfg.engine
+    if cfg.engine in PARAKEET_ENGINES and parakeet_backend(cfg.device) == "vulkan":
+        return cfg.engine  # AMD GPU: Parakeet runs on Vulkan
+
     from .transform import resolve_api_key
 
     if resolve_api_key(cfg.cloud):
@@ -725,5 +758,17 @@ def run() -> int:
     return 0
 
 
+def exit_worker(code: int) -> None:
+    """Leave the process. After parakeet.cpp + Vulkan was loaded, skip the
+    C++ static teardown: ggml's Vulkan cleanup segfaults at exit."""
+    from . import parakeet_cpp
+
+    if parakeet_cpp.LOADED:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    sys.exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(run())
+    exit_worker(run())
