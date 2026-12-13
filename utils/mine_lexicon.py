@@ -39,6 +39,7 @@ REPOS_DIR = Path("/mnt/nasirjones/py")
 MIN_COUNT, MIN_DOCS, MAX_WORDS = 3, 2, 3000
 MIN_LEN, MAX_LEN = 4, 20
 MAX_FILE_BYTES = 2_000_000
+MAX_MESSAGES, MAX_MESSAGE_CHARS = 6000, 20_000  # newest user messages; keeps mining fast
 
 _STRIP = re.compile(
     r"```.*?```|`[^`\n]*`|https?://\S+|www\.\S+|\S+@\S+\.\S+|(?:~|\.{0,2})/[\w./~-]{2,}|\S+_\S+",
@@ -53,7 +54,11 @@ def hermes_texts(db: Path) -> Iterator[str]:
         return
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
     try:
-        for (text,) in con.execute("SELECT content FROM messages WHERE role = 'user'"):
+        query = (
+            "SELECT substr(content, 1, ?) FROM messages WHERE role = 'user' "
+            "ORDER BY id DESC LIMIT ?"
+        )
+        for (text,) in con.execute(query, (MAX_MESSAGE_CHARS, MAX_MESSAGES)):
             if isinstance(text, str):
                 yield text
     finally:

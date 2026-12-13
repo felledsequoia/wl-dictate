@@ -149,3 +149,10 @@ def test_config_roundtrip():
     assert cfg.lexicon.enabled and not cfg.lexicon.use_mined and not cfg.warnings
     assert Config.from_dict(cfg.to_dict()).lexicon == cfg.lexicon
     assert Config().lexicon.enabled is False
+
+
+def test_spans_of_ordinary_words_are_left_alone():
+    m = LexiconMatcher(["Nothingnew", "Ratelimit"])
+    assert m.apply("we found nothing new and hit the rate limit") == (
+        "we found nothing new and hit the rate limit"
+    )

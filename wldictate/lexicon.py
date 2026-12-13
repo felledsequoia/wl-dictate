@@ -10,7 +10,8 @@ Confidence rules, all of them required:
 
 * ordinary English is never touched: the most frequent
   :data:`PROTECT_RANK` words of ``data/common_words.txt`` are skipped;
-* a single word needs 5+ letters, a run of words 7+ letters joined;
+* a single word needs 5+ letters, a run of words 7+ letters joined and at least one word
+  outside the :data:`SPAN_RANK` most frequent (so "the only" or "rate limit" are safe);
 * the sound-alike keys (:mod:`wldictate.phonetic`) must be equal, or one edit
   apart for keys of 4+ letters (then the first letters must also agree);
 * the spelling must be similar enough (:data:`MIN_SIMILARITY`);
@@ -35,6 +36,7 @@ from .phonetic import phonetic_key, similarity
 COMMON_WORDS_FILE = Path(__file__).parent / "data" / "common_words.txt"
 PROTECT_RANK = 25_000  # words this frequent are ordinary English: never replaced
 MIN_SIMILARITY = {1: 0.75, 2: 0.8, 3: 0.8}  # by number of words in the heard span
+SPAN_RANK = 8_000  # a multi-word span must contain a word rarer than this
 MIN_WORD_LETTERS = 5
 MIN_SPAN_LETTERS = 7
 MIN_NEAR_KEY = 4  # shorter sound keys must match exactly
@@ -62,6 +64,7 @@ class LexiconMatcher:
 
     def __init__(self, entries: Iterable[str], common: frozenset[str] | None = None) -> None:
         self._common = load_common() if common is None else common
+        self._frequent = load_common(SPAN_RANK)
         self._by_key: dict[str, list[str]] = {}
         self._near: dict[str, set[str]] = {}  # one-deletion form -> keys
         self._exact: set[str] = set()
@@ -125,7 +128,9 @@ class LexiconMatcher:
         if len(parts) == 1:
             low = parts[0].lower()
             return len(flat) >= MIN_WORD_LETTERS and low not in self._common and "'" not in low
-        return len(flat) >= MIN_SPAN_LETTERS and not any("-" in p or "'" in p for p in parts)
+        if len(flat) < MIN_SPAN_LETTERS or any("-" in p or "'" in p for p in parts):
+            return False
+        return not all(p.lower() in self._frequent for p in parts)
 
     def apply(self, text: str) -> str:
         if not self._by_key or not text:
