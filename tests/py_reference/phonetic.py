@@ -117,7 +117,9 @@ def phonetic_key(text: str) -> str:
     )  # any initial vowel counts the same
     i = len(out)
     while i < len(word):
-        if word[i] == word[i - 1] and word[i] != "C":
+        # Fixed after the port (docs/rust-port-log.md): at i == 0 this
+        # compared with word[-1], the last letter, so "bob" lost its "B".
+        if i and word[i] == word[i - 1] and word[i] != "C":
             i += 1
             continue
         key, skip = _letter(word, i)

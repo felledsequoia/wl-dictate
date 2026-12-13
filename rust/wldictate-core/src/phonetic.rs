@@ -157,13 +157,8 @@ pub fn phonetic_key(text: &str) -> String {
     }
     let mut i = out.len();
     while i < word.len() {
-        // Faithful to the Python: at i == 0, word[i - 1] is the LAST letter.
-        let before = if i == 0 {
-            word[word.len() - 1]
-        } else {
-            word[i - 1]
-        };
-        if word[i] == before && word[i] != b'C' {
+        // A repeated letter counts once ("bob": no letter before the first).
+        if i > 0 && word[i] == word[i - 1] && word[i] != b'C' {
             i += 1;
             continue;
         }
@@ -232,8 +227,9 @@ mod tests {
         assert_eq!(phonetic_key(""), "");
         assert_eq!(phonetic_key("-- 12"), "");
         assert_eq!(phonetic_key("straße"), phonetic_key("strasse"));
-        // Python quirk kept: first letter equal to the last one is skipped.
-        assert_eq!(phonetic_key("bob"), "B");
+        // The first letter is kept when the last one is the same.
+        assert_eq!(phonetic_key("bob"), "BB");
+        assert_eq!(phonetic_key("kayak"), "KYK");
     }
 
     #[test]
