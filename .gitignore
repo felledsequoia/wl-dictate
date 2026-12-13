@@ -19,3 +19,6 @@ nuitka-crash-report.xml
 /wl-dictate
 .nfs*
 bin/
+
+# Tracked build inputs
+!scripts/wl-dictate.spec
