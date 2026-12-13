@@ -9,6 +9,11 @@ Whisper's word tokens carry their own leading space when they start a new word
 (" hello") and don't when they continue one ("times" after " some"). The
 formatter honors that, tracks the last emitted character, and never emits two
 adjacent spaces or a space at the start of a session.
+
+``TextFormatter`` and ``clean_text`` are implemented in Rust
+(``rust/wldictate-core/src/textproc.rs``). The Python versions below are the
+fallback for source runs without the native module; they are deleted when
+port step 1 is complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -68,7 +73,7 @@ _MIDSENTENCE_LOWER = frozenset(
 )
 _RE_TITLE_WORD = re.compile(r"(?<![\w'’])([A-Z][a-z'’]*[a-z])(?![\w'’])")
 # Before a capital, these characters mean a sentence or quote really starts.
-_SENTENCE_OPENERS = set(".!?\"“(")
+_SENTENCE_OPENERS = set('.!?"“(')
 
 
 def _lower_midsentence(text: str, before: str) -> str:
@@ -212,8 +217,10 @@ class TextFormatter:
             # New utterance whose first token lacks a leading space: separate
             # unless it begins with punctuation that attaches left.
             needs_separator = text[0] not in _BINDS_LEFT
-        elif not text[0].isspace() and text[0] not in _BINDS_LEFT and _joins_words(
-            self._tail[-1], text[0]
+        elif (
+            not text[0].isspace()
+            and text[0] not in _BINDS_LEFT
+            and _joins_words(self._tail[-1], text[0])
         ):
             # Safety net: the delta lacks a leading space (Whisper's hint was
             # lost; common on fast speech / distil models, and across commit
@@ -298,3 +305,9 @@ class TextFormatter:
             self._tail = (self._tail + " ")[-8:]
             return " "
         return ""
+
+
+try:
+    from wldictate_native import TextFormatter, clean_text  # noqa: F401, F811
+except ImportError:  # native module not built: Python versions above
+    pass

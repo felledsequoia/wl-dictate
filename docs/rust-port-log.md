@@ -22,7 +22,8 @@ this and `git log --oneline -20` at the start of every session.
 | commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
 | phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
 | wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | 1c63177 | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
-| lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | switched (fallback until step 1 ends; load_common file read stays Python) | see git log | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
+| lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | switched (fallback until step 1 ends; load_common file read stays Python) | 66a842d | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
+| textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | switched (fallback until step 1 ends) | see git log | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
 
 ## Deviations from the harness
 
@@ -30,6 +31,9 @@ this and `git log --oneline -20` at the start of every session.
   character classes (\s, \w, isupper, splitlines, IGNORECASE incl. CPython's
   `_casefix` table). Hand-written matchers replace regexes with lookaround,
   so no regex engine dependency yet.
+- textproc keeps the Python regexes via fancy-regex (lookaround), with
+  Python's classes spelled out: `\s` → `[\s\x1c-\x1f]`, `\w` →
+  `[\p{L}\p{N}_]`, `$` → `(?=\n?\z)`.
 
 - Parity for pure logic: the pre-port Python is kept in
   `tests/py_reference/` and `tests/test_native_parity.py` compares it with

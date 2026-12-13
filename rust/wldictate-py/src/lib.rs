@@ -8,6 +8,7 @@ mod commands;
 mod lexicon;
 mod notify;
 mod phonetic;
+mod textproc;
 mod wordfix;
 
 #[pymodule]
@@ -16,6 +17,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     lexicon::register(m)?;
     notify::register(m)?;
     phonetic::register(m)?;
+    textproc::register(m)?;
     wordfix::register(m)?;
     Ok(())
 }

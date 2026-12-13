@@ -4,4 +4,5 @@ pub mod commands;
 pub mod lexicon;
 pub mod phonetic;
 pub mod pycompat;
+pub mod textproc;
 pub mod wordfix;

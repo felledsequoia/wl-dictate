@@ -10,6 +10,7 @@ native = pytest.importorskip("wldictate_native")
 from tests.py_reference import commands as py_commands  # noqa: E402
 from tests.py_reference import lexicon as py_lexicon  # noqa: E402
 from tests.py_reference import phonetic as py_phonetic  # noqa: E402
+from tests.py_reference import textproc as py_textproc  # noqa: E402
 from tests.py_reference import wordfix as py_wordfix  # noqa: E402
 
 SEED = 1729
@@ -371,3 +372,137 @@ def test_lexicon_module_uses_native():
 
     assert issubclass(lexicon.LexiconMatcher, native.LexiconMatcher)
     assert lexicon.LexiconMatcher(["harvestr"]).apply("the harvester") == "the harvestr"
+
+
+#: Raw-delta material: annotations, punctuation runs, decimals, quotes,
+#: brackets, Unicode spaces/letters, and capitalized common words.
+TP_PIECES = [
+    " hello",
+    "hello",
+    " world",
+    "times",
+    " Probably",
+    " The",
+    " Bob",
+    " it’s",
+    " Don't",
+    ".",
+    ",",
+    "!",
+    "?",
+    ";",
+    ":",
+    "...",
+    " .",
+    " ,",
+    ". ",
+    "..",
+    "…",
+    "%",
+    "'",
+    "’",
+    '"',
+    "“",
+    " (coughs)",
+    "[music]",
+    " (",
+    ")",
+    "[",
+    "]",
+    "}",
+    " 3.5",
+    " $1.50",
+    "1.",
+    ".5",
+    " and",
+    " So",
+    " and then.",
+    "talk.And",
+    " ß",
+    " ǆ",
+    " é",
+    " İ",
+    " 42",
+    "_x",
+    " x²",
+    "\n",
+    "\t",
+    "\u00a0",
+    "\x1c",
+    "\u2028",
+    "  ",
+    " Thursday",
+    " Will",
+    " I",
+    " a",
+]
+
+
+def _tp_raw(rng: random.Random) -> str:
+    return "".join(rng.choice(TP_PIECES) for _ in range(rng.randint(0, 4)))
+
+
+def test_clean_text_parity():
+    rng = random.Random(SEED + 6)
+    bad = []
+    for _ in range(20000):
+        raw, start = _tp_raw(rng), rng.random() < 0.5
+        got = native.clean_text(raw, utterance_start=start)
+        if got != py_textproc.clean_text(raw, utterance_start=start):
+            bad.append(
+                (raw, start, got, py_textproc.clean_text(raw, utterance_start=start))
+            )
+    assert not bad, bad[:5]
+
+
+def _tp_drive(fmt, ops):
+    out = []
+    for op, arg in ops:
+        out.append(repr(getattr(fmt, op)(*arg)))
+    return out
+
+
+def test_text_formatter_parity():
+    rng = random.Random(SEED + 7)
+    fix = py_wordfix.WordFixer({"hello": "Howdy", "times": "tymes", "and then": "&"})
+    bad = []
+    for _ in range(3000):
+        kw = {
+            "sentence_trailing_space": rng.random() < 0.7,
+            "capitalize_sentences": rng.random() < 0.7,
+        }
+        fixes = (lambda: fix) if rng.random() < 0.3 else None
+        ops = []
+        for _ in range(rng.randint(1, 12)):
+            r = rng.random()
+            if r < 0.55:
+                ops.append(("format_delta", (_tp_raw(rng),)))
+            elif r < 0.65:
+                ops.append(("peek", (_tp_raw(rng),)))
+            elif r < 0.75:
+                ops.append(("on_utterance_start", ()))
+            elif r < 0.83:
+                ops.append(("end_utterance", ()))
+            elif r < 0.89:
+                ops.append(("terminal", (rng.choice([".", "?", "!"]),)))
+            elif r < 0.95:
+                ops.append(("set_lead", (rng.choice(["", ".", ","]),)))
+            else:
+                ops.append(
+                    (
+                        "reseed",
+                        (rng.choice(["", "x.", "Hi there. ", "a\u00a0", "ok?)"]),),
+                    )
+                )
+        rust = _tp_drive(native.TextFormatter(**kw, fixes=fixes), ops)
+        py = _tp_drive(py_textproc.TextFormatter(**kw, fixes=fixes), ops)
+        if rust != py:
+            bad.append((kw, ops, rust, py))
+    assert not bad, bad[:3]
+
+
+def test_textproc_module_uses_native():
+    from wldictate import textproc
+
+    assert textproc.TextFormatter is native.TextFormatter
+    assert textproc.clean_text is native.clean_text

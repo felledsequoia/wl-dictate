@@ -1,6 +1,7 @@
 """wl-dictate Rust core (rust/), built as wldictate_native. One section per ported module."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol
 
 # wldictate/notify.py
 
@@ -62,3 +63,28 @@ class LexiconMatcher:
 
 def letters(text: str) -> str:
     """text lowercased, letters a-z only."""
+
+# wldictate/textproc.py
+class _Fixer(Protocol):
+    def apply(self, text: str) -> str: ...
+
+class TextFormatter:
+    """Stateful formatter turning commit deltas into typeable text."""
+
+    def __init__(
+        self,
+        *,
+        sentence_trailing_space: bool = True,
+        capitalize_sentences: bool = True,
+        fixes: Callable[[], _Fixer] | None = None,
+    ) -> None: ...
+    def on_utterance_start(self) -> None: ...
+    def set_lead(self, lead: str) -> None: ...
+    def terminal(self, punct: str) -> str: ...
+    def format_delta(self, raw: str) -> str: ...
+    def reseed(self, text: str) -> None: ...
+    def peek(self, raw: str) -> str: ...
+    def end_utterance(self) -> str: ...
+
+def clean_text(text: str, *, utterance_start: bool) -> str:
+    """Normalize one chunk of raw transcript text."""
