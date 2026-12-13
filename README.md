@@ -202,8 +202,8 @@ Common English words are never replaced. Measured with synthetic speech
 | test | without | with |
 |---|---|---|
 | LibriSpeech words changed (1150 words) | 0 | 0 |
-| jargon word error rate | 7.95 % | 4.93 % (25 terms) / 5.75 % (with 3000 mined words) |
-| jargon terms right | 60.9 % | 89.1 % / 84.8 % |
+| jargon word error rate | 7.95 % | 5.21 % (25 terms) / 6.03 % (with 3000 mined words) |
+| jargon terms right | 60.9 % | 87.0 % / 82.6 % |
 
 It takes about 0.2 ms per sentence. Details and caveats:
 [docs/lexicon.md](docs/lexicon.md).

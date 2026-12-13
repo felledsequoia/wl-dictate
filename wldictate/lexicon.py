@@ -41,6 +41,7 @@ MIN_WORD_LETTERS = 5
 MIN_SPAN_LETTERS = 7
 MIN_NEAR_KEY = 4  # shorter sound keys must match exactly
 MAX_SPAN_WORDS = 3
+_PLURAL_ENDINGS = ("es", "s")  # longest first
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z'’-]*[A-Za-z]|[A-Za-z]")
 _NOT_LETTER = re.compile(r"[^a-z]")
 
@@ -62,7 +63,9 @@ def letters(text: str) -> str:
 class LexiconMatcher:
     """Indexed lexicon; :meth:`apply` corrects text. Immutable once built."""
 
-    def __init__(self, entries: Iterable[str], common: frozenset[str] | None = None) -> None:
+    def __init__(
+        self, entries: Iterable[str], common: frozenset[str] | None = None
+    ) -> None:
         self._common = load_common() if common is None else common
         self._frequent = load_common(SPAN_RANK)
         self._by_key: dict[str, list[str]] = {}
@@ -119,7 +122,11 @@ class LexiconMatcher:
         if not scored:
             return None
         scored.sort()
-        if len(scored) > 1 and scored[0][:2] == scored[1][:2] and scored[0][2] != scored[1][2]:
+        if (
+            len(scored) > 1
+            and scored[0][:2] == scored[1][:2]
+            and scored[0][2] != scored[1][2]
+        ):
             return None  # ambiguous: leave the text alone
         return scored[0][2]
 
@@ -127,7 +134,11 @@ class LexiconMatcher:
         flat = "".join(letters(p) for p in parts)
         if len(parts) == 1:
             low = parts[0].lower()
-            return len(flat) >= MIN_WORD_LETTERS and low not in self._common and "'" not in low
+            return (
+                len(flat) >= MIN_WORD_LETTERS
+                and low not in self._common
+                and "'" not in low
+            )
         if len(flat) < MIN_SPAN_LETTERS or any("-" in p or "'" in p for p in parts):
             return False
         return not all(p.lower() in self._frequent for p in parts)
@@ -158,10 +169,34 @@ class LexiconMatcher:
             parts = [t[2] for t in run]
             if not self._allowed(parts):
                 continue
-            entry = self._resolve("".join(letters(p) for p in parts), n)
+            entry = self._resolve_plural(
+                parts[-1], "".join(letters(p) for p in parts), n
+            )
             if entry:
                 return n, entry
         return None
+
+    def _resolve_plural(self, last: str, heard: str, words: int) -> str | None:
+        """Resolve ``heard``, keeping a plural ending ("s"/"es") of the last word.
+
+        Without this a lexicon word's own plural is one edit from the singular
+        and gets "corrected" to it, and a misheard plural loses its "s".
+        """
+        if words == 1 and heard in self._exact:
+            return None  # already a lexicon spelling
+        for ending in _PLURAL_ENDINGS if words == 1 else ():
+            if (
+                not last.lower().endswith(ending)
+                or len(heard) - len(ending) < MIN_WORD_LETTERS
+            ):
+                continue
+            stem = heard[: -len(ending)]
+            if stem in self._exact:
+                return None  # plural of a lexicon word: leave it alone
+            entry = self._resolve(stem, words)
+            if entry and not letters(entry).endswith(ending):
+                return entry + (last[-len(ending) :])
+        return self._resolve(heard, words)
 
 
 def _plain_gap(gap: str) -> bool:

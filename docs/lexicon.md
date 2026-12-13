@@ -40,10 +40,10 @@ the 0.3 s live re-render is unaffected.
 |---|---|---|
 | LibriSpeech, 73 clips, 1150 words, 3025 entries: words changed | 0 | 0 |
 | LibriSpeech WER | 2.61% | 2.61% |
-| Jargon (espeak-ng, 40 sentences, 365 words), 25 neutral terms only: WER | 7.95% | 4.93% |
-| same: term accuracy (46 terms) | 60.9% | 89.1% |
-| Jargon, terms + 3000 mined entries: WER | 7.95% | 5.75% |
-| same: term accuracy | 60.9% | 84.8% |
+| Jargon (espeak-ng, 40 sentences, 365 words), 25 neutral terms only: WER | 7.95% | 5.21% |
+| same: term accuracy (46 terms) | 60.9% | 87.0% |
+| Jargon, terms + 3000 mined entries: WER | 7.95% | 6.03% |
+| same: term accuracy | 60.9% | 82.6% |
 
 Time per call: 0.16 to 0.23 ms per clip (about 15 words).
 
@@ -52,6 +52,12 @@ all from two-to-three-word runs of ordinary words ("the only", "rate limit"). Th
 8,000-word rule above removed them. Cost: jargon WER with the 25 terms went from
 4.38% to 4.93%, and with terms + mined from 5.48% to 5.75%, because a few true
 two-word jargon fixes now need a rarer word. Zero false changes was chosen over that.
+
+Plurals: a heard "s"/"es" ending is kept. The plural of a lexicon word is
+left alone, and a misheard plural is fixed to the plural ("harvesters" ->
+"harvestrs"). Before this, plurals were turned into the singular. Cost on the
+jargon clips: one clip where the recognizer added an "s" the speaker did not
+say now keeps it (WER 4.93% -> 5.21% terms only, 5.75% -> 6.03% with mined).
 
 ## Caveats
 

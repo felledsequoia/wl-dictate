@@ -108,7 +108,10 @@ def test_flag_off_is_plain_word_fixes(tmp_path, monkeypatch):
 
 
 def test_flag_on_adds_lexicon_after_word_fixes():
-    raw = {"word_fixes": {"foo": "bar"}, "lexicon": {"enabled": True, "use_mined": False}}
+    raw = {
+        "word_fixes": {"foo": "bar"},
+        "lexicon": {"enabled": True, "use_mined": False},
+    }
     cfg = Config.from_dict({**raw, "contextual": {"vocabulary": ["Hyprland"]}})
     built = lexicon_live.build(cfg, mined=[])
     assert built.apply("foo and Hyperland") == "bar and Hyprland"
@@ -156,3 +159,11 @@ def test_spans_of_ordinary_words_are_left_alone():
     assert m.apply("we found nothing new and hit the rate limit") == (
         "we found nothing new and hit the rate limit"
     )
+
+
+def test_plural_of_lexicon_word_is_kept_and_misheard_plural_keeps_s():
+    m = LexiconMatcher(["harvestr", "kubernetes"], common=frozenset())
+    assert m.apply("two harvestrs ran") == "two harvestrs ran"
+    assert m.apply("two harvesters ran") == "two harvestrs ran"
+    assert m.apply("one harvester ran") == "one harvestr ran"
+    assert m.apply("kubernetes") == "kubernetes"
