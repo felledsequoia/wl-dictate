@@ -104,6 +104,8 @@ datas += collect_data_files("sounddevice")
 datas += [
     (os.path.join(ROOT, "mic-on.png"), "."),
     (os.path.join(ROOT, "mic-off.png"), "."),
+    # Lexicon: ordinary English words it must never "correct" (wldictate/lexicon.py).
+    (os.path.join(ROOT, "wldictate", "data", "common_words.txt"), "wldictate/data"),
     (os.path.join(ROOT, "wldictate", "assets"), "wldictate/assets"),
 ]
 for sub in QT_PLUGIN_DIRS:
