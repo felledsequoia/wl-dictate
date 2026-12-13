@@ -193,3 +193,12 @@ every generated input.
   parity (20 cases with fault injection), build ok, binary 83,766,064
   bytes. Smoke: service active, ready, wake word ready, native mapped in
   tray + worker. Next: step 4 (audio, vad, handsfree), smallest first.
+- 2026-12-13 (8): vad 4fbe008; repo-wide ruff format 8962d55 (formatting
+  only, ASTs identical; the format gate had been skipped before). Gates:
+  cargo fmt --check, clippy -D warnings, cargo test (68), full pytest,
+  ruff check + format --check, VAD parity (44 cases), build ok, binary
+  96,904,288 bytes. Smoke: service active, ready, wake word ready.
+  Pending owner decision (asked, no answer): move wl-dictate from GPU1 to
+  GPU0 (`gpu` in config.json) for HyperQwen; GPU0 was 23.5/24 GB used by
+  vLLM calibration, so left unchanged. Next: audio (step 4), then
+  handsfree (check sherpa keyword spotting from Rust first).
