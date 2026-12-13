@@ -22,60 +22,30 @@ thread. Two kinds of operations cross the boundary:
 All emitter/device state is touched only by the render thread, so the
 wrapped emitter needs no locking of its own. The proxy exposes the same
 surface as the emitters it wraps; ``wrapped`` unwraps for type checks.
+
+The queue, coalescing, ordering and the render thread are in Rust
+(``rust/wldictate-io/src/render.rs``); this class is the ``Emitter``-shaped
+front. Waiting for a barrier releases the GIL.
 """
 
 from __future__ import annotations
 
-import threading
-from collections import deque
 from typing import Callable
 
+from wldictate_native import RenderThread
+
 from .emitter import Emitter
-
-
-class _Job:
-    """One barrier operation: a callable plus its completion/result."""
-
-    __slots__ = ("fn", "result", "exc", "done", "wait_result")
-
-    def __init__(self, fn: Callable, wait_result: bool = True) -> None:
-        self.fn = fn
-        self.result = None
-        self.exc: BaseException | None = None
-        self.done = threading.Event()
-        self.wait_result = wait_result
-
-    def run(self) -> None:
-        try:
-            self.result = self.fn()
-        except BaseException as e:  # noqa: BLE001 - re-raised in wait()
-            self.exc = e
-        finally:
-            self.done.set()
-
-    def wait(self):
-        self.done.wait()
-        if self.exc is not None:
-            raise self.exc
-        return self.result
 
 
 class RenderProxy(Emitter):
     """Emitter proxy executing all device I/O on a private render thread."""
 
-    def __init__(self, emitter: Emitter, on_error: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self, emitter: Emitter, on_error: Callable[[str], None] | None = None
+    ) -> None:
         self._wrapped = emitter
         self._on_error = on_error
-        self._cv = threading.Condition()
-        # Newest published (desired_text, max_backspaces); latest wins.
-        self._pending: tuple[str, int | None] | None = None
-        self._jobs: deque[_Job] = deque()
-        self._closed = False
-        self._publish_failing = False  # dedupe publish-failure reports
-        self._thread = threading.Thread(
-            target=self._loop, daemon=True, name="render"
-        )
-        self._thread.start()
+        self._thread = RenderThread(emitter, on_error)
 
     # ── Introspection ────────────────────────────────────────────────────
 
@@ -97,11 +67,7 @@ class RenderProxy(Emitter):
         observes the frozen state and returns False, so callers that need
         certainty (finalize, transforms) still get it.
         """
-        with self._cv:
-            if self._closed:
-                return
-            self._pending = (desired, max_backspaces)
-            self._cv.notify()
+        self._thread.publish(desired, max_backspaces)
 
     def flush(self) -> None:
         """Barrier no-op: returns once all prior work has been applied."""
@@ -115,20 +81,10 @@ class RenderProxy(Emitter):
         ``supersede``: the operation writes authoritative screen state (a
         finalize/transform sync), so a not-yet-rendered tentative hypothesis
         is discarded instead of being typed first. Non-superseding barriers
-        (flush, reads, region ops) let the pending publish render first;
-        the loop applies pending publishes before jobs, which is safe
-        because every barrier blocks the one publishing thread: a publish
-        can never be *newer* than a queued barrier.
+        (flush, reads, region ops) let the pending publish render first.
+        Raises RuntimeError after ``close``.
         """
-        job = _Job(fn)
-        with self._cv:
-            if self._closed:
-                raise RuntimeError("render thread is closed")
-            if supersede:
-                self._pending = None
-            self._jobs.append(job)
-            self._cv.notify()
-        return job.wait()
+        return self._thread.call(fn, supersede)
 
     def _post(self, fn: Callable) -> None:
         """Queue ``fn`` in order without waiting (append-only commit path).
@@ -136,47 +92,7 @@ class RenderProxy(Emitter):
         Unlike publishes these are never coalesced; every append must land.
         Errors are reported via ``on_error`` by the job itself.
         """
-        job = _Job(fn, wait_result=False)
-        with self._cv:
-            if self._closed:
-                return
-            self._jobs.append(job)
-            self._cv.notify()
-
-    # ── Render thread ────────────────────────────────────────────────────
-
-    def _loop(self) -> None:
-        while True:
-            with self._cv:
-                while not (
-                    self._jobs or self._pending is not None or self._closed
-                ):
-                    self._cv.wait()
-                # Pending publish first: any job still queued alongside it is
-                # a non-superseding barrier that arrived after the publish.
-                if self._pending is not None:
-                    job, pending = None, self._pending
-                    self._pending = None
-                elif self._jobs:
-                    job, pending = self._jobs.popleft(), None
-                else:  # closed, queue drained
-                    return
-            if job is not None:
-                job.run()
-            else:
-                self._do_publish(*pending)
-
-    def _do_publish(self, desired: str, max_backspaces: int | None = None) -> None:
-        try:
-            ok = bool(self._wrapped.sync(desired, max_backspaces=max_backspaces))
-        except Exception as e:  # defensive: a device bug must not kill the thread
-            ok = False
-            self._error(f"render failed: {e}")
-        if ok:
-            self._publish_failing = False
-        elif not self._publish_failing:
-            self._publish_failing = True
-            self._error("emitter failed to sync tentative text")
+        self._thread.post(fn)
 
     def _error(self, msg: str) -> None:
         if self._on_error is not None:
@@ -255,13 +171,8 @@ class RenderProxy(Emitter):
 
     def close(self) -> None:
         """Drain queued work, stop the thread, close the wrapped emitter."""
-        with self._cv:
-            if self._closed:
-                return
-            self._closed = True
-            self._pending = None
-            self._cv.notify()
-        self._thread.join(timeout=10.0)
+        if not self._thread.close(10.0):
+            return
         try:
             self._wrapped.close()
         except Exception:

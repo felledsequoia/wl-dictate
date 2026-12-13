@@ -28,6 +28,7 @@ this and `git log --oneline -20` at the start of every session.
 | trimcut.py, coverage.py | wldictate-core::{trimcut,coverage,npcompat} | done | 96cb408 | parity: 2 replay recordings (305 real decode windows: every coverage value, mask and gap_cut identical) + 1,500 generated windows × coverage, 2,000 × gap_cut, 3,000 candidate_indices, 1,000 verify_cut; lost_speech 178→156 µs, gap_cut 10.9→4.6 µs on a 10 s window (zero-copy buffer, core at opt-level 3) |
 | streaming.py (StreamingSession) | wldictate-core::streaming | done | 6ac9f2e | replay parity: both recordings byte-identical to the reference (208 + 163 output events); full pytest unchanged and passing; 46 Rust tests; replay wall time 0.097 vs 0.103 s (commit_rollover), 0.084 vs 0.067 s (correcting_trim; Python callbacks dominate, not measured further). Decode thread is native (GIL released while waiting); formatter, emitter, transcriber still Python |
 | hypr.py | wldictate-io::hypr | done | 17a8f2e | test_hypr unchanged and passing against the native tracker over real Unix sockets (seed from socket1, events, disconnect); 5 Rust tests; serde_json added (binary +26 KB: 83,685,128 → 83,711,248); reader thread native, no GIL |
+| render.py (RenderProxy) | wldictate-io::render | done | TBD | replay parity (tests/test_render_replay.py): both recordings' emitter-op streams through native vs reference RenderProxy over the real CorrectingEmitter: device ops (100 each) and returns byte-identical and equal to the recording; coalesced (unflushed) runs reach the same screen; stable over 3 runs. test_render unchanged and passing. Binary 83,718,320 bytes (+7 KB) |
 
 ## Deviations from the harness
 
@@ -72,6 +73,15 @@ this and `git log --oneline -20` at the start of every session.
   `ThreadPoolExecutor`/`time` (recorder). Private attributes the unchanged
   tests reach into (`_inflight`, `_speculative`, `_buffer`, `_trimmed_raw`,
   `_transcriber`, `_emitter`, `_on_error`, `_split_context`) are exposed.
+
+- render: queue, coalescing and the thread are Rust; `RenderProxy` stays
+  a Python `Emitter` subclass forwarding to `wldictate_native.RenderThread`
+  (it must subclass the ABC while Python callers type-check it). A
+  `BaseException` (not `Exception`) raised by the wrapped `sync` during a
+  publish killed the Python render thread (later barriers then hung); the
+  Rust thread reports it as "render failed: ..." and keeps running. Not a
+  reachable path in the app (no code raises SystemExit/KeyboardInterrupt
+  from an emitter); logged as the one deliberate difference.
 
 - config: Python ints beyond i128 travel as decimal text (`Raw::BigInt`).
   An int above ~1.8e308 in a float field made Python's `float()` raise

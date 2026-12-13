@@ -3,3 +3,4 @@
 
 pub mod hypr;
 pub mod notify;
+pub mod render;
