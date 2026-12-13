@@ -1010,6 +1010,7 @@ dependencies = [
 name = "wldictate-io"
 version = "1.8.0"
 dependencies = [
+ "libloading",
  "notify-rust",
  "ort",
  "rustix",

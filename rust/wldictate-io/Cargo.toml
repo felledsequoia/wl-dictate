@@ -12,3 +12,4 @@ serde_json.workspace = true
 rustix.workspace = true
 wldictate-core.workspace = true
 ort.workspace = true
+libloading.workspace = true

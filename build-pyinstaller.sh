@@ -77,6 +77,8 @@ if ort_lib not in toc:
 stale = sorted(n for n in toc if "libonnxruntime.so.1." in n and n != ort_lib)
 if stale:
     sys.exit(f"ERROR: stale ONNX Runtime libraries bundled: {stale}")
+if "libportaudio.so.2" not in toc:
+    sys.exit("ERROR: libportaudio.so.2 missing (the Rust audio capture loads it)")
 if "wldictate/assets/silero_vad_v6.onnx" not in toc:
     sys.exit("ERROR: silero VAD model missing from the bundle")
 # Rust core (rust/, module wldictate_native). Missing means the Python

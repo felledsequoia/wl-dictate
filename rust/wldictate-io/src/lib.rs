@@ -1,6 +1,7 @@
 //! wl-dictate system I/O. No PyO3: `wldictate-py` wraps it for Python and
 //! the final `wl-dictate` binary uses it directly.
 
+pub mod audio;
 pub mod hypr;
 pub mod notify;
 pub mod render;
