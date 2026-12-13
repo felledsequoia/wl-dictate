@@ -306,6 +306,21 @@ PAGES: tuple[Page, ...] = (
                         live=True,
                     ),
                     Setting(
+                        "lexicon.enabled",
+                        "Fix words that sound like my words",
+                        "bool",
+                        help="Corrects near-misses of your names and jargon (from Word fixes, "
+                        "the vocabulary and the mined list). Off by default.",
+                        live=True,
+                    ),
+                    Setting(
+                        "lexicon.use_mined",
+                        "Include words mined from my own text",
+                        "bool",
+                        help="Reads ~/.local/share/wl-dictate/lexicon.txt (utils/mine_lexicon.py).",
+                        live=True,
+                    ),
+                    Setting(
                         "typing.sentence_trailing_space",
                         "Space after a finished sentence",
                         "bool",

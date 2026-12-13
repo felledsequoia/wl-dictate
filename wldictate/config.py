@@ -445,6 +445,15 @@ class CloudConfig:
 
 
 @dataclass
+class LexiconConfig:
+    """Personal lexicon: fix words that sound like yours (wldictate/lexicon.py)."""
+
+    enabled: bool = False
+    # Also use the list mined from your own text (utils/mine_lexicon.py).
+    use_mined: bool = True
+
+
+@dataclass
 class Config:
     # Live streaming (text appears while you talk): "parakeet" (default,
     # Parakeet TDT; 3-5x faster per decode than whisper, punctuates) or
@@ -483,6 +492,7 @@ class Config:
     ui: UiConfig = field(default_factory=UiConfig)
     hands_free: HandsFreeConfig = field(default_factory=HandsFreeConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
+    lexicon: LexiconConfig = field(default_factory=LexiconConfig)
     # Special-cased in to_dict/from_dict (owns its own round-trip).
     contextual: ContextualConfig = field(default_factory=ContextualConfig)
 
@@ -499,6 +509,7 @@ class Config:
         "ui": UiConfig,
         "hands_free": HandsFreeConfig,
         "cloud": CloudConfig,
+        "lexicon": LexiconConfig,
     }
 
     def to_dict(self) -> dict[str, Any]:
