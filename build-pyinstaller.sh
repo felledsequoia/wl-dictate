@@ -70,6 +70,13 @@ banned_mods = ("scipy", "faster_whisper", "ctranslate2", "cryptography", "pygmen
 mods = sorted({m.split(".")[0] for m in pyz.toc if m.split(".")[0] in banned_mods})
 if mods:
     sys.exit(f"ERROR: excluded Python packages bundled: {mods}")
+import onnxruntime
+ort_lib = f"onnxruntime/capi/libonnxruntime.so.{onnxruntime.__version__}"
+if ort_lib not in toc:
+    sys.exit(f"ERROR: {ort_lib} missing (the Rust VAD loads it)")
+stale = sorted(n for n in toc if "libonnxruntime.so.1." in n and n != ort_lib)
+if stale:
+    sys.exit(f"ERROR: stale ONNX Runtime libraries bundled: {stale}")
 if "wldictate/assets/silero_vad_v6.onnx" not in toc:
     sys.exit("ERROR: silero VAD model missing from the bundle")
 # Rust core (rust/, module wldictate_native). Missing means the Python

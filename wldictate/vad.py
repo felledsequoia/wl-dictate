@@ -9,6 +9,10 @@ rather than faster-whisper's batch helper.
 
 ``VadGate`` is the utterance state machine: onset debounce, pre-roll, offset
 hold, and forced finalization for very long utterances.
+
+Implemented in Rust (``wldictate-core::vad``, ``wldictate-io::vad``).
+Silero runs through ``ort`` on the ``libonnxruntime`` shipped with the
+onnxruntime package, the same runtime version as the Python binding.
 """
 
 from __future__ import annotations
@@ -16,19 +20,18 @@ from __future__ import annotations
 import glob
 import os
 import sys
-from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
+from wldictate_native import EnergyVad as _NativeEnergyVad
+from wldictate_native import SileroVad as _NativeSilero
+from wldictate_native import VadGateCore as _GateCore
+from wldictate_native import VadUnavailableError
 
 SAMPLE_RATE = 16000
 FRAME_SAMPLES = 512  # Silero v5/v6 frame size at 16 kHz
 FRAME_SECONDS = FRAME_SAMPLES / SAMPLE_RATE  # 0.032
 _CONTEXT_SAMPLES = 64
-
-
-class VadUnavailableError(RuntimeError):
-    pass
 
 
 #: Silero VAD v6 (MIT, github.com/snakers4/silero-vad), shipped with the
@@ -49,6 +52,12 @@ def _silero_model_path() -> str:
     return candidates[-1]
 
 
+def _ort_library(onnxruntime) -> str:
+    """The shared C library of the installed onnxruntime package."""
+    capi = os.path.join(os.path.dirname(onnxruntime.__file__), "capi")
+    return os.path.join(capi, f"libonnxruntime.so.{onnxruntime.__version__}")
+
+
 class StreamingSileroVAD:
     """Frame-by-frame Silero VAD with persistent recurrent state."""
 
@@ -59,34 +68,16 @@ class StreamingSileroVAD:
             raise VadUnavailableError(f"silero VAD unavailable: {e}") from e
 
         model_path = _silero_model_path()
-
-        opts = onnxruntime.SessionOptions()
-        opts.inter_op_num_threads = 1
-        opts.intra_op_num_threads = 1
-        opts.enable_cpu_mem_arena = False
-        opts.log_severity_level = 4
-        self._session = onnxruntime.InferenceSession(
-            model_path,
-            providers=["CPUExecutionProvider"],
-            sess_options=opts,
-        )
-        self.reset()
+        self._native = _NativeSilero(_ort_library(onnxruntime), model_path)
 
     def reset(self) -> None:
-        self._h = np.zeros((1, 1, 128), dtype=np.float32)
-        self._c = np.zeros((1, 1, 128), dtype=np.float32)
-        self._context = np.zeros(_CONTEXT_SAMPLES, dtype=np.float32)
+        self._native.reset()
 
     def prob(self, frame: np.ndarray) -> float:
         """Speech probability for one 512-sample float32 frame."""
         if frame.shape != (FRAME_SAMPLES,):
             raise ValueError(f"expected ({FRAME_SAMPLES},) frame, got {frame.shape}")
-        inp = np.concatenate([self._context, frame]).reshape(1, -1).astype(np.float32)
-        out, self._h, self._c = self._session.run(
-            None, {"input": inp, "h": self._h, "c": self._c}
-        )
-        self._context = frame[-_CONTEXT_SAMPLES:].copy()
-        return float(out.reshape(-1)[0])
+        return self._native.prob(np.ascontiguousarray(frame, dtype=np.float32))
 
 
 class EnergyVAD:
@@ -95,37 +86,14 @@ class EnergyVAD:
     Thresholds are the old int16-scale values converted to float32 scale.
     """
 
-    _ALPHA = 0.3
-    _SPEECH_THRESHOLD = 200.0 / 32767.0
-    _SILENCE_RATIO = 0.25
-    _SILENCE_FLOOR = 100.0 / 32767.0
-
     def __init__(self) -> None:
-        self.reset()
+        self._native = _NativeEnergyVad()
 
     def reset(self) -> None:
-        self._ema = 0.0
-        self._peak = 0.0
-        self._in_speech = False
+        self._native.reset()
 
     def prob(self, frame: np.ndarray) -> float:
-        rms = float(np.sqrt(np.mean(np.square(frame, dtype=np.float64))))
-        self._ema = self._ALPHA * rms + (1.0 - self._ALPHA) * self._ema
-        if not self._in_speech:
-            # Onset from *instantaneous* RMS: a decaying EMA after speech must
-            # not re-trigger (the VadGate's onset debounce handles noise spikes).
-            if rms >= self._SPEECH_THRESHOLD:
-                self._in_speech = True
-                self._peak = self._ema
-                return 1.0
-            return 0.0
-        self._peak = max(self._peak, self._ema)
-        effective_floor = max(self._SILENCE_FLOOR, self._peak * self._SILENCE_RATIO)
-        if self._ema < effective_floor and rms < self._SPEECH_THRESHOLD:
-            self._in_speech = False
-            self._peak = 0.0
-            return 0.0
-        return 1.0
+        return self._native.prob(np.ascontiguousarray(frame, dtype=np.float32))
 
 
 def make_vad(backend: str = "auto"):
@@ -187,109 +155,42 @@ class VadGate:
         speculative_silence_ms: int = 200,
     ) -> None:
         self._vad = vad
-        self._onset = onset
-        self._offset = offset
-        self._onset_frames = max(1, onset_frames)
-        self._silence_frames_needed = max(1, round(min_silence_ms / 1000 / FRAME_SECONDS))
-        # Speculative finalize point (0 disables). Clamped below the real
-        # silence threshold so "maybe ended" always precedes "ended".
-        if speculative_silence_ms and speculative_silence_ms < min_silence_ms:
-            self._spec_frames_needed = max(
-                1, round(speculative_silence_ms / 1000 / FRAME_SECONDS)
-            )
-        else:
-            self._spec_frames_needed = 0
-        self._spec_fired = False
-        self._pre_roll_frames = max(0, round(pre_roll_ms / 1000 / FRAME_SECONDS))
-        self._max_utterance_frames = max(1, round(max_utterance_s / FRAME_SECONDS))
-
-        self._pre_roll: deque[np.ndarray] = deque(maxlen=max(1, self._pre_roll_frames))
+        self._core = _GateCore(
+            onset,
+            offset,
+            onset_frames,
+            min_silence_ms,
+            pre_roll_ms,
+            max_utterance_s,
+            speculative_silence_ms,
+        )
         self.reset()
 
     @property
     def in_speech(self) -> bool:
-        return self._in_speech
+        return self._core.in_speech
 
     def reset(self) -> None:
-        self._in_speech = False
-        self._onset_run = 0
-        self._silence_run = 0
-        self._utterance_frames = 0
-        self._spec_fired = False
-        self._pre_roll.clear()
+        self._core.reset()
         if hasattr(self._vad, "reset"):
             self._vad.reset()
 
     def process(self, frame: np.ndarray) -> GateResult:
-        result = GateResult()
-        p = self._vad.prob(frame)
-
-        if not self._in_speech:
-            if p >= self._onset:
-                self._onset_run += 1
-            else:
-                self._onset_run = 0
-            if self._onset_run >= self._onset_frames:
-                # Utterance begins: pre-roll (which already contains the onset
-                # run frames) + current frame.
-                self._in_speech = True
-                self._silence_run = 0
-                result.utterance_started = True
-                result.speech_frames = list(self._pre_roll) + [frame]
-                self._utterance_frames = len(result.speech_frames)
-                self._pre_roll.clear()
-                self._onset_run = 0
-            else:
-                if self._pre_roll_frames:
-                    self._pre_roll.append(frame)
-            return result
-
-        # In speech: frame always belongs to the utterance.
-        result.speech_frames = [frame]
-        self._utterance_frames += 1
-
-        if p < self._offset:
-            self._silence_run += 1
-        else:
-            self._silence_run = 0
-            if self._spec_fired:
-                # Speech resumed after the speculative point.
-                self._spec_fired = False
-                result.speculation_cancelled = True
-
-        if (
-            self._spec_frames_needed
-            and not self._spec_fired
-            and self._silence_run >= self._spec_frames_needed
-        ):
-            self._spec_fired = True
-            result.utterance_maybe_ended = True
-
-        if self._silence_run >= self._silence_frames_needed:
-            self._end_utterance(result, forced=False)
-        elif self._utterance_frames >= self._max_utterance_frames:
-            # Length cap hit while the user is STILL TALKING: end this
-            # utterance (bounds decode/typing state) but roll straight into a
-            # new one; no onset re-detection gap, no chopped message.
-            self._end_utterance(result, forced=True)
-            self._in_speech = True
-            self._silence_run = 0
-            self._utterance_frames = 0
-            result.utterance_restarted = True
-        return result
+        return _result(self._core.process(frame, self._vad.prob(frame)))
 
     def flush(self) -> GateResult:
         """Force-end any in-flight utterance (session stop)."""
-        result = GateResult()
-        if self._in_speech:
-            self._end_utterance(result, forced=True)
-        return result
+        return _result(self._core.flush())
 
-    def _end_utterance(self, result: GateResult, *, forced: bool) -> None:
-        self._in_speech = False
-        self._onset_run = 0
-        self._silence_run = 0
-        self._utterance_frames = 0
-        self._spec_fired = False
-        result.utterance_ended = True
-        result.forced = forced
+
+def _result(out: tuple) -> GateResult:
+    frames, started, ended, forced, maybe, cancelled, restarted = out
+    return GateResult(
+        speech_frames=frames,
+        utterance_started=started,
+        utterance_ended=ended,
+        forced=forced,
+        utterance_maybe_ended=maybe,
+        speculation_cancelled=cancelled,
+        utterance_restarted=restarted,
+    )

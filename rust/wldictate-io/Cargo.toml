@@ -10,3 +10,5 @@ publish.workspace = true
 notify-rust.workspace = true
 serde_json.workspace = true
 rustix.workspace = true
+wldictate-core.workspace = true
+ort.workspace = true
