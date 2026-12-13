@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from wldictate.vad import EnergyVAD, FRAME_SAMPLES, VadGate
 

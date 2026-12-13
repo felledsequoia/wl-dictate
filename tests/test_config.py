@@ -1,6 +1,5 @@
 import json
 
-import pytest
 
 from wldictate.config import Config
 

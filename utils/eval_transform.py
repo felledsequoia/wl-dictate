@@ -18,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wldictate.config import Config  # noqa: E402
 from wldictate.transform import ScreenContext, Transformer  # noqa: E402
-import wldictate.transform as tm  # noqa: E402
 
 # (name, context, history, transcript)
 CASES = [
