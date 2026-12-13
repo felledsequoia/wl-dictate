@@ -123,7 +123,8 @@ every generated input.
   `wayland-1-awww-daemon.sock` (wallpaper daemon), so the handshake
   failed with "Connection reset by peer" (reproduced with the Python
   reference and the port). Only reachable when the worker's environment
-  lacks WAYLAND_DISPLAY. Ported as is; fixed after the switch (see git log).
+  lacks WAYLAND_DISPLAY. Ported as is; fixed in both places: only
+  `wayland-<N>` names, lowest first (Rust test + test_vkbd case).
 
 ## Sessions
 

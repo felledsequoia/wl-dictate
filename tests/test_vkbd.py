@@ -260,3 +260,16 @@ def test_bulk_paste_uses_vkbd_chord(fake_vkbd, monkeypatch):
     assert written[0] == text
     assert ("backspaces", 3) in fake_vkbd.calls
     assert ("ctrl", "v") in fake_vkbd.calls
+
+
+def test_display_discovery_skips_foreign_sockets(tmp_path):
+    # Other programs put sockets beside the compositor's
+    # (wayland-1-awww-daemon.sock); only wayland-<N> is a display.
+    from wldictate.emitter import _guess_wayland_env
+
+    for name in ("wayland-1-awww-daemon.sock", "wayland-1.lock", "wayland-1"):
+        (tmp_path / name).write_text("")
+    env = {"XDG_RUNTIME_DIR": str(tmp_path)}
+    assert vkbd_mod._socket_path(env) == str(tmp_path / "wayland-1")
+    _guess_wayland_env(env)
+    assert env["WAYLAND_DISPLAY"] == "wayland-1"

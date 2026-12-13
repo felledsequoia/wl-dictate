@@ -107,3 +107,25 @@ fn unavailable_without_socket() {
         other => panic!("{:?}", other.map(|_| ())),
     }
 }
+
+#[test]
+fn discovery_skips_foreign_sockets() {
+    assert!(is_display_name("wayland-1"));
+    assert!(!is_display_name("wayland-1-awww-daemon.sock"));
+    assert!(!is_display_name("wayland-1.lock"));
+    assert!(!is_display_name("wayland-"));
+    let dir = std::env::temp_dir().join(format!("vkbd-disc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in ["wayland-1-awww-daemon.sock", "wayland-1.lock", "wayland-1"] {
+        std::fs::write(dir.join(n), b"").unwrap();
+    }
+    let env = HashMap::from([(
+        "XDG_RUNTIME_DIR".to_string(),
+        dir.to_string_lossy().into_owned(),
+    )]);
+    assert_eq!(
+        socket_path(&env),
+        Ok(dir.join("wayland-1").to_string_lossy().into_owned())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

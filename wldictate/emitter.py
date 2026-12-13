@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -87,6 +88,9 @@ class StdoutEmitter(Emitter):
         return text
 
 
+_DISPLAY_NAME = re.compile(r"wayland-[0-9]+")
+
+
 def _guess_wayland_env(env: dict[str, str]) -> None:
     """Best-effort fill of WAYLAND_DISPLAY/XDG_RUNTIME_DIR from runtime dirs."""
     if env.get("WAYLAND_DISPLAY") and env.get("XDG_RUNTIME_DIR"):
@@ -104,7 +108,11 @@ def _guess_wayland_env(env: dict[str, str]) -> None:
             sockets = glob.glob(os.path.join(candidate, "wayland-*"))
         except OSError:
             continue
-        sockets = [s for s in sockets if not s.endswith(".lock")]
+        # Only compositor sockets (`wayland-<N>`): other programs put their
+        # own sockets next to them (`wayland-1-awww-daemon.sock`).
+        sockets = sorted(
+            s for s in sockets if _DISPLAY_NAME.fullmatch(os.path.basename(s))
+        )
         if sockets:
             env["XDG_RUNTIME_DIR"] = candidate
             env["WAYLAND_DISPLAY"] = os.path.basename(sockets[0])
@@ -338,10 +346,23 @@ class WtypeEmitter(Emitter):
                 if self._delay_ms > 0:
                     cmd += ["-s", str(self._delay_ms)]
                 cmd += ["-k", "BackSpace"]
-            cmd += ["-s", str(max(10, self._delay_ms)), "-M", "ctrl", "-k", "v", "-m", "ctrl"]
+            cmd += [
+                "-s",
+                str(max(10, self._delay_ms)),
+                "-M",
+                "ctrl",
+                "-k",
+                "v",
+                "-m",
+                "ctrl",
+            ]
             try:
                 result = subprocess.run(
-                    cmd, env=self._env, timeout=self._timeout, capture_output=True, text=True
+                    cmd,
+                    env=self._env,
+                    timeout=self._timeout,
+                    capture_output=True,
+                    text=True,
                 )
                 ok = result.returncode == 0
             except Exception as e:
@@ -374,7 +395,11 @@ class WtypeEmitter(Emitter):
         cmd += ["-k", keysym]
         try:
             result = subprocess.run(
-                cmd, env=self._env, timeout=self._timeout, capture_output=True, text=True
+                cmd,
+                env=self._env,
+                timeout=self._timeout,
+                capture_output=True,
+                text=True,
             )
             return result.returncode == 0
         except Exception as e:
@@ -401,7 +426,11 @@ class WtypeEmitter(Emitter):
     def _write_clipboard(self, text: str) -> bool:
         try:
             result = subprocess.run(
-                ["wl-copy"], input=text, env=self._env, timeout=1.0, capture_output=True,
+                ["wl-copy"],
+                input=text,
+                env=self._env,
+                timeout=1.0,
+                capture_output=True,
                 text=True,
             )
             return result.returncode == 0

@@ -37,16 +37,27 @@ pub fn py_oserror(e: &std::io::Error) -> String {
     }
 }
 
-/// `wayland-*` sockets (not `.lock` files) in `dir`, in directory order
-/// (Python `glob.glob`'s order).
+/// True for a compositor socket name: `wayland-<N>` exactly. Other
+/// programs put their own sockets next to it (`wayland-1-awww-daemon.sock`)
+/// and the `.lock` files share the prefix.
+pub fn is_display_name(name: &str) -> bool {
+    name.strip_prefix("wayland-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Compositor sockets in `dir`, lowest display name first.
 fn wayland_sockets(dir: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    entries
+    let mut names: Vec<String> = entries
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
+        .filter(|n| is_display_name(n))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
         .map(|n| Path::new(dir).join(n).to_string_lossy().into_owned())
         .collect()
 }
@@ -59,7 +70,7 @@ fn uid() -> u32 {
 }
 
 /// The compositor socket for `env` (WAYLAND_DISPLAY, XDG_RUNTIME_DIR), or
-/// the first `wayland-*` socket found when WAYLAND_DISPLAY is unset.
+/// the lowest `wayland-<N>` socket found when WAYLAND_DISPLAY is unset.
 pub fn socket_path(env: &HashMap<String, String>) -> Result<String, Error> {
     let get = |k: &str| env.get(k).map(String::as_str).unwrap_or("");
     let (display, runtime) = (get("WAYLAND_DISPLAY"), get("XDG_RUNTIME_DIR"));
