@@ -7,6 +7,7 @@ pub mod lexicon;
 pub mod npcompat;
 pub mod phonetic;
 pub mod pycompat;
+pub mod regions;
 pub mod streaming;
 pub mod textproc;
 pub mod trimcut;

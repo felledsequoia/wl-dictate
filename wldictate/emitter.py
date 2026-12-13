@@ -5,6 +5,12 @@
 tentative text in place (backspace + retype) for the live self-correcting
 ``typing.mode = "correcting"``. Alternative sinks (stdout for debugging,
 null for benchmarks) swap in without touching the streaming engine.
+
+The correcting diff (``Regions``) and the wtype device logic are
+implemented in Rust (``wldictate-core::regions``, ``wldictate-io::wtype``).
+The device's side effects call back into this module (``subprocess.run``
+and the clipboard/focus/vkbd hooks on ``WtypeEmitter``), looked up per
+call, so they stay patchable.
 """
 
 from __future__ import annotations
@@ -17,20 +23,10 @@ import sys
 import threading
 from abc import ABC, abstractmethod
 
-#: Safety cap on backspaces per sync: a pathological diff rewrites at most the
-#: last N physical characters instead of machine-gunning the whole utterance.
-_MAX_BACKSPACES = 500
-
-#: Bulk rewrites at/above this many typed characters go through the clipboard
-#: paste fast-path (where the focused app supports Ctrl+V paste): ~6ms/char
-#: keystroking turns a 200-char LLM replacement into >1s of visible churn;
-#: paste is one keystroke.
-_PASTE_MIN_CHARS = 120
-
-#: How long after Ctrl+V before the previous clipboard is restored. Paste
-#: consumers read the clipboard when handling the paste event; restoring too
-#: early races them.
-_CLIPBOARD_RESTORE_DELAY_S = 0.4
+from wldictate_native import CLIPBOARD_RESTORE_DELAY_S as _CLIPBOARD_RESTORE_DELAY_S  # noqa: F401
+from wldictate_native import MAX_BACKSPACES as _MAX_BACKSPACES
+from wldictate_native import PASTE_MIN_CHARS as _PASTE_MIN_CHARS  # noqa: F401
+from wldictate_native import Regions, wtype_press_key, wtype_rewrite, wtype_rewrite_bulk
 
 
 class Emitter(ABC):
@@ -248,163 +244,17 @@ class WtypeEmitter(Emitter):
         return self.rewrite(0, text) is not None
 
     def rewrite(self, backspaces: int, text: str) -> str | None:
-        """Delete ``backspaces`` chars then type ``text`` in ONE wtype call.
-
-        wtype processes argv sequentially, so the BackSpace keys land before
-        the stdin text (the trailing ``-``). ``-d`` paces only *text* typing;
-        keys are paced by interleaving ``-s`` before each BackSpace (Electron
-        drops keys that arrive too fast). Returns the typed string or None
-        on error.
-        """
-        backspaces = max(0, backspaces)
-        if backspaces == 0 and not text:
-            return ""
-        vk = self._vkbd()
-        if vk is not None:
-            sent_before = vk.keys_sent
-            try:
-                vk.type_backspaces(backspaces, self._delay_ms)
-                vk.type_text(text, self._delay_ms)
-                return text
-            except Exception as e:
-                self._vkbd_failed(e)
-                if vk.keys_sent != sent_before:
-                    return None  # keys may have landed: screen state unknown
-                # Nothing was delivered; safe to retry via the subprocess.
-        # Pass text on stdin via wtype's "-" placeholder rather than as an
-        # argv word: text that begins with "-" (e.g. a spoken dash) would
-        # otherwise be misparsed as a flag ("Missing argument to -foo").
-        cmd = ["wtype"]
-        if self._press_delay_ms > 0:
-            cmd += ["-s", str(self._press_delay_ms)]
-        if self._delay_ms > 0:
-            cmd += ["-d", str(self._delay_ms)]
-        for _ in range(backspaces):
-            if self._delay_ms > 0:
-                cmd += ["-s", str(self._delay_ms)]
-            cmd += ["-k", "BackSpace"]
-        if text:
-            cmd.append("-")
-        try:
-            result = subprocess.run(
-                cmd,
-                input=text,
-                env=self._env,
-                timeout=self._timeout,
-                capture_output=True,
-                text=True,
-            )
-        except subprocess.TimeoutExpired:
-            print("wtype timed out", file=sys.stderr)
-            return None
-        except FileNotFoundError:
-            print("wtype is not installed", file=sys.stderr)
-            return None
-        except OSError as e:
-            print(f"wtype failed to launch: {e}", file=sys.stderr)
-            return None
-        if result.returncode != 0:
-            detail = (result.stderr or "").strip() or f"exit code {result.returncode}"
-            print(f"wtype failed: {detail}", file=sys.stderr)
-            return None
-        return text
+        """Delete ``backspaces`` chars then type ``text``: the virtual
+        keyboard, else ONE wtype call. Returns the typed string or None."""
+        return wtype_rewrite(self, backspaces, text)
 
     def rewrite_bulk(self, backspaces: int, text: str) -> str | None:
-        """Large replacement: clipboard + Ctrl+V where the app supports it.
-
-        Only used for Electron/Chromium apps (slowest to keystroke into AND
-        reliably Ctrl+V-pasteable). Terminals/editors keep plain keystroking:
-        Ctrl+V is not paste there. The previous clipboard is restored shortly
-        after the paste lands. Falls back to plain rewrite on any failure.
-        """
-        if len(text) < _PASTE_MIN_CHARS or not self._electron_workaround:
-            return self.rewrite(backspaces, text)
-        focused = self._focused_window_class().lower()
-        if not focused or not any(cls in focused for cls in self._electron_classes):
-            return self.rewrite(backspaces, text)
-
-        previous = self._read_clipboard()
-        if not self._write_clipboard(text):
-            return self.rewrite(backspaces, text)
-        ok = False
-        partial = False  # some keys delivered on a failed vkbd attempt
-        vk = self._vkbd()
-        if vk is not None:
-            sent_before = vk.keys_sent
-            try:
-                vk.type_backspaces(max(0, backspaces), self._delay_ms)
-                vk.ctrl_tap("v")
-                ok = True
-            except Exception as e:
-                self._vkbd_failed(e)
-                partial = vk.keys_sent != sent_before
-        if not ok and not partial:
-            cmd = ["wtype"]
-            if self._press_delay_ms > 0:
-                cmd += ["-s", str(self._press_delay_ms)]
-            for _ in range(max(0, backspaces)):
-                if self._delay_ms > 0:
-                    cmd += ["-s", str(self._delay_ms)]
-                cmd += ["-k", "BackSpace"]
-            cmd += [
-                "-s",
-                str(max(10, self._delay_ms)),
-                "-M",
-                "ctrl",
-                "-k",
-                "v",
-                "-m",
-                "ctrl",
-            ]
-            try:
-                result = subprocess.run(
-                    cmd,
-                    env=self._env,
-                    timeout=self._timeout,
-                    capture_output=True,
-                    text=True,
-                )
-                ok = result.returncode == 0
-            except Exception as e:
-                print(f"wtype paste failed: {e}", file=sys.stderr)
-                ok = False
-        if previous is not None:
-            timer = threading.Timer(
-                _CLIPBOARD_RESTORE_DELAY_S, self._write_clipboard, args=(previous,)
-            )
-            timer.daemon = True
-            timer.start()
-        if not ok:
-            return None  # backspaces may have landed: caller treats as failure
-        return text
+        """Large replacement: clipboard + Ctrl+V in Electron/Chromium apps
+        (terminals/editors keep keystroking: Ctrl+V is not paste there)."""
+        return wtype_rewrite_bulk(self, backspaces, text)
 
     def press_key(self, keysym: str) -> bool:
-        vk = self._vkbd()
-        if vk is not None:
-            sent_before = vk.keys_sent
-            try:
-                vk.press_named(keysym)
-                return True
-            except Exception as e:
-                self._vkbd_failed(e)
-                if vk.keys_sent != sent_before:
-                    return False  # may have landed: don't risk a double press
-        cmd = ["wtype"]
-        if self._press_delay_ms > 0:
-            cmd += ["-s", str(self._press_delay_ms)]
-        cmd += ["-k", keysym]
-        try:
-            result = subprocess.run(
-                cmd,
-                env=self._env,
-                timeout=self._timeout,
-                capture_output=True,
-                text=True,
-            )
-            return result.returncode == 0
-        except Exception as e:
-            print(f"wtype key press failed: {e}", file=sys.stderr)
-            return False
+        return wtype_press_key(self, keysym)
 
     def set_clipboard(self, text: str) -> bool:
         return self._write_clipboard(text)
@@ -450,49 +300,28 @@ class CorrectingEmitter(Emitter):
 
     def __init__(self, device: Emitter) -> None:
         self._device = device
-        self._screen = ""  # chars typed this utterance
-        # Physical text of the PREVIOUS utterance (one level of history);
-        # enables revise-in-place and "scratch that" to reach back across the
-        # baseline. Cleared whenever screen state becomes unknown.
-        self._prev_screen = ""
-        self._frozen = False  # device failure: screen state unknown
+        self._regions = Regions()
 
     def begin_utterance(self, carry: bool = False) -> None:
         """Advance the typing baseline; the previous utterance's region is
-        kept (revisable/deletable), anything older is immutable.
-
-        ``carry``: this utterance seamlessly continues the previous one (a
-        long-speech rollover); the previous region ACCUMULATES instead of
-        being replaced, so a later combined transform can rewrite the whole
-        chain as one message."""
-        if self._frozen:
-            self._prev_screen = ""
-        elif carry:
-            self._prev_screen = self._prev_screen + self._screen
-        else:
-            self._prev_screen = self._screen
-        self._screen = ""
-        self._frozen = False
+        kept (revisable/deletable), anything older is immutable. ``carry``:
+        a long-speech rollover; the previous region accumulates."""
+        self._regions.begin_utterance(carry)
 
     @property
     def previous_len(self) -> int:
         """Physical length of the previous utterance's region (0 = none)."""
-        return len(self._prev_screen)
+        return self._regions.previous_len
 
     def merge_previous(self) -> bool:
-        """Fold the previous utterance's region into the current mutable
-        region, so the next ``sync`` can rewrite or delete across both.
-        Returns False when there is no previous region to reach."""
-        if self._frozen or not self._prev_screen:
-            return False
-        self._screen = self._prev_screen + self._screen
-        self._prev_screen = ""
-        return True
+        """Fold the previous region into the current mutable one, so the
+        next ``sync`` can rewrite or delete across both."""
+        return self._regions.merge_previous()
 
     @property
     def logical(self) -> str:
         """Text of the current mutable region."""
-        return self._screen
+        return self._regions.logical
 
     def sync(
         self,
@@ -503,46 +332,31 @@ class CorrectingEmitter(Emitter):
     ) -> bool:
         """Make the screen show ``desired`` (for this utterance's region).
 
-        ``max_backspaces`` overrides the default safety cap; the contextual
-        transform passes a large budget so a full-utterance replacement is
-        never truncated (live decodes keep the tight default: a pathological
-        mid-stream diff is recoverable by the next decode). ``bulk`` marks a
-        one-shot replacement eligible for the device's paste fast-path.
+        ``max_backspaces`` overrides the default safety cap (the contextual
+        transform passes a large budget so a full replacement is never
+        truncated). ``bulk`` marks a one-shot replacement eligible for the
+        device's paste fast-path.
         """
-        if self._frozen:
-            return False
         cap = _MAX_BACKSPACES if max_backspaces is None else max_backspaces
-        # Longest common prefix.
-        p = 0
-        for a, b in zip(self._screen, desired):
-            if a != b:
-                break
-            p += 1
-        backspaces = len(self._screen) - p
-        suffix = desired[p:]
-        if backspaces > cap:
-            # Pathological rewrite: keep the (possibly wrong) older prefix and
-            # rewrite only the last ``cap`` chars.
-            p = len(self._screen) - cap
-            backspaces = cap
-            suffix = desired[p:]
+        plan = self._regions.plan(desired, cap)
+        if plan is None:
+            return False  # frozen
+        keep, backspaces, suffix = plan
         if backspaces == 0 and not suffix:
             return True
-        if bulk:
-            typed = self._device.rewrite_bulk(backspaces, suffix)
-        else:
-            typed = self._device.rewrite(backspaces, suffix)
+        rewrite = self._device.rewrite_bulk if bulk else self._device.rewrite
+        typed = rewrite(backspaces, suffix)
         if typed is None:
-            self._frozen = True  # some keys may have landed: state unknown
+            self._regions.freeze()  # some keys may have landed: state unknown
             return False
-        self._screen = self._screen[:p] + typed
+        self._regions.commit(keep, typed)
         return True
 
     def emit(self, text: str) -> bool:
         """Append-only compatibility path (tracked so later syncs can fix it)."""
         if not text:
             return True
-        return self.sync(self._screen + text)
+        return self.sync(self._regions.logical + text)
 
     def press_key(self, keysym: str) -> bool:
         return self._device.press_key(keysym)
@@ -553,13 +367,11 @@ class CorrectingEmitter(Emitter):
     @property
     def previous_logical(self) -> str:
         """Text of the previous utterance's region."""
-        return self._prev_screen
+        return self._regions.previous_logical
 
     def reset_regions(self) -> None:
-        """Screen ownership ended (e.g. Return sent a chat message): nothing
-        on screen belongs to us anymore."""
-        self._screen = ""
-        self._prev_screen = ""
+        """Screen ownership ended (e.g. Return sent a chat message)."""
+        self._regions.reset_regions()
 
     def close(self) -> None:
         self._device.close()
