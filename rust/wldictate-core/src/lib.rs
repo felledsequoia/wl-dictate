@@ -2,3 +2,5 @@
 
 pub mod commands;
 pub mod phonetic;
+pub mod pycompat;
+pub mod wordfix;

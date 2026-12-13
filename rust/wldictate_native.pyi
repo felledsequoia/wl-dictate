@@ -1,8 +1,12 @@
 """wl-dictate Rust core (rust/), built as wldictate_native. One section per ported module."""
 
+from collections.abc import Mapping
+
 # wldictate/notify.py
 
-def notify(message: str, *, title: str = "Dictation Tool", timeout_ms: int = 3000) -> None:
+def notify(
+    message: str, *, title: str = "Dictation Tool", timeout_ms: int = 3000
+) -> None:
     """Show a desktop notification over D-Bus. Returns at once; best effort."""
 
 def flush(timeout_ms: int = 1000) -> bool:
@@ -24,3 +28,21 @@ def edit_distance(a: str, b: str, limit: int | None = None) -> int:
 
 def similarity(a: str, b: str) -> float:
     """Spelling similarity in [0, 1]: 1 - edit distance / longer length."""
+
+# wldictate/wordfix.py
+RULE_SEP: str
+
+class WordFixer:
+    """Compiled set of rules. Immutable; cheap to apply."""
+
+    def __init__(self, rules: Mapping[object, object]) -> None: ...
+    @property
+    def rules(self) -> dict[str, str]: ...
+    def __bool__(self) -> bool: ...
+    def apply(self, text: str) -> str: ...
+
+def parse_rules(text: str) -> dict[str, str]:
+    """heard -> wanted lines to a dict. Blank or invalid lines are skipped."""
+
+def format_rules(rules: Mapping[object, object]) -> str:
+    """A mapping to heard -> wanted lines."""

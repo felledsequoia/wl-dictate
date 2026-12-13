@@ -5,6 +5,8 @@
 //! transformed. Deliberately exact-match: fuzzy matching would eat real
 //! dictation.
 
+use crate::pycompat::{is_space as is_py_space, is_word as is_py_word};
+
 /// normalized phrase -> action id
 const PHRASES: &[(&str, &str)] = &[
     ("scratch that", "scratch"),
@@ -37,17 +39,6 @@ pub fn match_command(text: &str) -> Option<&'static str> {
         .iter()
         .find(|(phrase, _)| *phrase == normalized)
         .map(|(_, action)| *action)
-}
-
-/// Python's `\s` for str patterns: Unicode whitespace plus the ASCII
-/// separators 0x1c-0x1f.
-fn is_py_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
-/// Python's `\w`: alphanumeric or underscore.
-fn is_py_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// Verbatim escape: an utterance starting with "literally" bypasses the
@@ -112,6 +103,12 @@ mod tests {
         assert_eq!(strip_literal("literally"), None);
         assert_eq!(strip_literal("LITERALLY x"), None);
         assert_eq!(strip_literal("Literally.\n\nnext").as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn combining_mark_is_not_a_word_char() {
+        // Python's \w excludes combining marks (Rust's is_alphanumeric does not).
+        assert_eq!(strip_literal("Literally \u{301}"), None);
     }
 
     #[test]

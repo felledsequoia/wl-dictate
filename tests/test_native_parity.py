@@ -9,6 +9,7 @@ native = pytest.importorskip("wldictate_native")
 
 from tests.py_reference import commands as py_commands  # noqa: E402
 from tests.py_reference import phonetic as py_phonetic  # noqa: E402
+from tests.py_reference import wordfix as py_wordfix  # noqa: E402
 
 SEED = 1729
 N_RANDOM = 20_000
@@ -156,3 +157,122 @@ def test_phonetic_module_uses_native():
     from wldictate import phonetic
 
     assert phonetic.phonetic_key is native.phonetic_key
+
+
+#: Rule and text material: case variants, endings, joiners, whitespace
+#: kinds, and characters with special IGNORECASE / casing behaviour
+#: (long s, Kelvin sign, dotted I, final sigma, titlecase dz, ligatures).
+WF_WORDS = [
+    "harvester",
+    "Harvester",
+    "HARVESTER",
+    "wild",
+    "dictate",
+    "new",
+    "york",
+    "nasa",
+    "s",
+    "es",
+    "ss",
+    "sigma",
+    "\u03c3\u03bf\u03c6\u03bf\u03c2",
+    "\u03a3\u039f\u03a6\u039f\u03a3",
+    "\u017fun",
+    "\u212aelvin",
+    "\u0130stanbul",
+    "istanbul",
+    "\u01c5ungla",
+    "\ufb05op",
+    "\u00e9t\u00e9",
+    "na\u0301ive",
+    "x2",
+    "_x",
+    "\u2460",
+]
+WF_JOIN = [
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\u00a0",
+    "\x1c",
+    "-",
+    "'",
+    "\u2019",
+    "'s ",
+    "es ",
+    "s ",
+    ", ",
+    ". ",
+    "",
+]
+
+
+def _wf_text(rng: random.Random, n: int) -> str:
+    return "".join(rng.choice(WF_WORDS) + rng.choice(WF_JOIN) for _ in range(n))
+
+
+def _wf_rules(rng: random.Random) -> dict:
+    rules = {}
+    for _ in range(rng.randint(0, 5)):
+        heard = _wf_text(rng, rng.randint(1, 2)) if rng.random() < 0.8 else " "
+        wanted = rng.choice(
+            [
+                "harvestr",
+                "wl-dictate",
+                "New York",
+                "NASA",
+                "knew",
+                "x",
+                " ",
+                "\u00dfeta",
+                "\u01c6x",
+            ]
+        )
+        rules[heard] = wanted
+    return rules
+
+
+def test_wordfixer_parity():
+    rng = random.Random(SEED + 3)
+    bad = []
+    for _ in range(3000):
+        rules = _wf_rules(rng)
+        rust, py = native.WordFixer(rules), py_wordfix.WordFixer(rules)
+        if rust.rules != py.rules or bool(rust) != bool(py):
+            bad.append(("rules", rules))
+        for _ in range(5):
+            text = _wf_text(rng, rng.randint(0, 8))
+            try:
+                expected = py.apply(text)
+            except KeyError:  # Python bug, see docs/rust-port-log.md
+                continue
+            if rust.apply(text) != expected:
+                bad.append((rules, text, rust.apply(text), expected))
+    assert not bad, bad[:5]
+
+
+def test_wordfix_rule_text_parity():
+    rng = random.Random(SEED + 4)
+    bad = []
+    for _ in range(5000):
+        lines = [
+            rng.choice(["", " ", "a", "wild  dictate", "x->y", "\u00a0b"])
+            + rng.choice(["->", " -> ", "-", ""])
+            + rng.choice(["", " c ", "d->e", "wl-dictate"])
+            for _ in range(rng.randint(0, 5))
+        ]
+        text = rng.choice(["\n", "\r\n", "\r", "\x1c", "\u2028"]).join(lines)
+        if native.parse_rules(text) != py_wordfix.parse_rules(text):
+            bad.append(text)
+        rules = py_wordfix.parse_rules(text)
+        if native.format_rules(rules) != py_wordfix.format_rules(rules):
+            bad.append(("fmt", rules))
+    assert not bad, bad[:5]
+
+
+def test_wordfix_module_uses_native():
+    from wldictate import wordfix
+
+    assert wordfix.WordFixer is native.WordFixer
+    assert isinstance(wordfix.EMPTY, native.WordFixer) and not wordfix.EMPTY

@@ -20,9 +20,15 @@ this and `git log --oneline -20` at the start of every session.
 | toggle.py | wl-dictate-toggle (binary) | done | 1e76adc | 1.0 ms vs 55 ms per key press |
 | notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
 | commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
-| phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | see git log | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
+| phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
+| wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | see git log | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
 
 ## Deviations from the harness
+
+- `rust/wldictate-core/src/pycompat.rs` reproduces Python `str`/`re`
+  character classes (\s, \w, isupper, splitlines, IGNORECASE incl. CPython's
+  `_casefix` table). Hand-written matchers replace regexes with lookaround,
+  so no regex engine dependency yet.
 
 - Parity for pure logic: the pre-port Python is kept in
   `tests/py_reference/` and `tests/test_native_parity.py` compares it with
@@ -35,6 +41,12 @@ this and `git log --oneline -20` at the start of every session.
 
 ## Bugs found
 
+- wordfix.WordFixer._replace looks the replacement up by the lowercased
+  matched text, not by the rule that matched. Under IGNORECASE they differ
+  for "İ", "ſ", Kelvin sign etc.: Python then used another rule's
+  replacement or raised KeyError (28 of 15,000 generated texts) inside the
+  formatter. Rust keeps the lookup but uses the matched rule instead of
+  raising. Fix after step 1: always use the matched rule.
 - phonetic.phonetic_key: at i == 0, `word[i - 1]` is the LAST letter, so a
   word whose first and last letters match loses its first letter ("bob" →
   "B", "anna" unaffected via the vowel path). Ported as is; fix after step 1.

@@ -15,6 +15,11 @@ draft in live mode, before the re-type diff, so a wrong word never flashes.
 :func:`current` re-reads the rules when the config file changes, so a rule
 added in Settings or the tray applies to the next utterance without a
 worker restart.
+
+``WordFixer``, ``parse_rules`` and ``format_rules`` are implemented in Rust
+(``rust/wldictate-core/src/wordfix.rs``). The Python versions below are the
+fallback for source runs without the native module; they are deleted when
+port step 1 is complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -78,9 +83,6 @@ class WordFixer:
         return wanted + ending
 
 
-EMPTY = WordFixer({})
-
-
 def parse_rules(text: str) -> dict[str, str]:
     """``heard -> wanted`` lines to a dict. Blank or invalid lines are skipped."""
     out: dict[str, str] = {}
@@ -94,6 +96,14 @@ def parse_rules(text: str) -> dict[str, str]:
 
 def format_rules(rules: Mapping[str, str]) -> str:
     return "\n".join(f"{heard} {RULE_SEP} {wanted}" for heard, wanted in rules.items())
+
+
+try:
+    from wldictate_native import WordFixer, format_rules, parse_rules  # noqa: F401, F811
+except ImportError:  # native module not built: Python versions above
+    pass
+
+EMPTY = WordFixer({})
 
 
 class _Live:
