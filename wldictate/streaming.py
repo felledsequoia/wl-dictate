@@ -7,16 +7,16 @@ two consecutive hypotheses agree.
 Two typing modes share the engine:
 
 - **commit** (append-only): committed text is emitted immediately and never
-  revised — words appear roughly a second behind speech.
+  revised; words appear roughly a second behind speech.
 - **correcting** (live rewrite): after every decode the *full* current
   hypothesis (stable prefix + tentative tail) is rendered and synced to the
-  screen through a ``CorrectingEmitter`` — raw words appear instantly and are
+  screen through a ``CorrectingEmitter``; raw words appear instantly and are
   visibly fixed in place as the hypothesis refines; the final decode replaces
   the tail once more and the utterance becomes immutable.
 
 Decodes run on a single background thread (CTranslate2 models must not be
 called concurrently); if a decode is still in flight when the next tick
-arrives, the tick is skipped — natural backpressure with no queue growth.
+arrives, the tick is skipped; natural backpressure with no queue growth.
 
 All engine logic is synchronous and injectable (transcriber, emitter, clock),
 so it is fully unit-testable without a GPU, model, or microphone.
@@ -51,7 +51,7 @@ _CONTEXT_JOIN_SAMPLES = int(0.3 * SAMPLE_RATE)
 _RE_HELD_STOP = re.compile(r"(?:\.|…)+\s*$")
 #: Budget for one final decode. The decode window is bounded by
 #: streaming.max_buffer_s (≤ 30 s of audio); a machine that can't decode
-#: that in 10 s can't run this pipeline in real time anyway — waiting
+#: that in 10 s can't run this pipeline in real time anyway; waiting
 #: longer would only wedge finalize(). Public because the worker derives
 #: its session-thread join timeout from it: finalize() can wait for at most
 #: TWO of these back-to-back (a timed-out speculative decode followed by a
@@ -148,7 +148,7 @@ class StreamingSession:
         # Raw text of this session's finalized utterances. Fed to the decoder
         # prompt so a fragment after a pause continues the running sentence;
         # without it Whisper decodes each pause-split fragment as a fresh
-        # sentence — capitalized first word, spurious trailing full stop.
+        # sentence; capitalized first word, spurious trailing full stop.
         self._session_context = ""
         self._reset_utterance_state()
 
@@ -238,7 +238,7 @@ class StreamingSession:
         now = self._clock()
         # First-paint fast path: perceived responsiveness is set by the FIRST
         # hypothesis, so the first decode of an utterance fires the moment
-        # min_speech is buffered — skipping the cadence interval and the
+        # min_speech is buffered; skipping the cadence interval and the
         # min_new_audio accumulation gate (together ~0.55 s of dead wait).
         # Note the pre-roll ring means min_speech is often already buffered
         # at utterance start. Subsequent decodes keep the normal pacing.
@@ -364,7 +364,7 @@ class StreamingSession:
         """End the current utterance: final decode, commit everything.
 
         In correcting mode, returns the utterance's final emitted text
-        (including trailer) when it was successfully synced to the screen —
+        (including trailer) when it was successfully synced to the screen;
         the input for a contextual transform. Returns None in commit mode and
         on every path where the screen state is unknown or nothing was typed.
         """
@@ -380,7 +380,7 @@ class StreamingSession:
 
         # Prefer the speculative final decode: it was started at the "maybe
         # ended" silence point and covers all speech (the tail added since is
-        # silence by construction — speech would have cancelled it).
+        # silence by construction; speech would have cancelled it).
         spec = self._speculative
         self._speculative = None
         words: list[Word] | None = None
@@ -426,7 +426,7 @@ class StreamingSession:
         """Replace the tentative tail with the final decode + trailer.
 
         Returns the synced final text, or None when the screen wasn't (or
-        couldn't be) updated — callers must not build on unknown screen state.
+        couldn't be) updated; callers must not build on unknown screen state.
         """
         raw = self._trimmed_raw + "".join(w.text for w in words)
         held = False
@@ -503,7 +503,7 @@ class StreamingSession:
     def _gate_tail(self, words: list[Word], agree: int) -> list[Word]:
         """Trim trailing low-confidence words that no second decode has
         confirmed yet (index >= the agreed prefix). Only a contiguous tail
-        is trimmed — words can't be hidden mid-hypothesis. The final decode
+        is trimmed; words can't be hidden mid-hypothesis. The final decode
         renders everything, so nothing is ever lost."""
         if self._tail_confidence_min <= 0.0:
             return words
@@ -525,7 +525,7 @@ class StreamingSession:
             # Latest-wins async render: never blocks the session loop, and a
             # hypothesis superseded before it was typed is skipped entirely.
             # Failures freeze the emitter (reported by the render thread);
-            # the finalize-time sync — a barrier — still observes them.
+            # the finalize-time sync; a barrier; still observes them.
             publish(desired)
             return
         if not self._emitter.sync(desired):

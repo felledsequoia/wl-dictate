@@ -121,7 +121,7 @@ def _download(dest_dir: Path) -> Path:
 
 
 def _extract(archive: Path, target: Path) -> None:
-    """Copy only the needed files (by exact name — no path traversal)."""
+    """Copy only the needed files (by exact name; no path traversal)."""
     staging = Path(tempfile.mkdtemp(dir=target.parent))
     try:
         with tarfile.open(archive, "r:bz2") as tar:
@@ -327,7 +327,7 @@ WAKE_KEEP_AUDIO_S = 3.0
 
 
 class HandsFreeController:
-    """Worker-side owner of the spotter (built in the background — the first
+    """Worker-side owner of the spotter (built in the background; the first
     use downloads the model) and of the wake listener between sessions."""
 
     def __init__(

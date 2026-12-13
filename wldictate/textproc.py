@@ -90,7 +90,7 @@ def _capitalize_first_alpha(text: str) -> str:
     """Upper-case the first alphabetic character, leaving leading spaces/quotes.
 
     " and then" -> " And then";  '"stop' -> '"Stop';  "42 apples" left as-is
-    (leading char is a digit, not alphabetic — nothing to capitalize until a
+    (leading char is a digit, not alphabetic; nothing to capitalize until a
     letter, so we uppercase the first letter we find).
     """
     for i, ch in enumerate(text):
@@ -104,9 +104,9 @@ def _capitalize_first_alpha(text: str) -> str:
 def _joins_words(prev: str, curr: str) -> bool:
     """Would placing ``curr`` right after ``prev`` fuse two separate words?
 
-    True when both sides are word-forming (letter/digit) — "talkAnd" — or when
+    True when both sides are word-forming (letter/digit); "talkAnd"; or when
     ``prev`` is sentence/clause punctuation immediately followed by a
-    word-forming ``curr`` — "talk.And". Used as a defensive separator when
+    word-forming ``curr``; "talk.And". Used as a defensive separator when
     Whisper's leading-space hint on a delta was lost upstream.
     """
     if not curr.isalnum():
@@ -197,7 +197,7 @@ class TextFormatter:
             needs_separator = False  # nothing emitted yet, or already spaced
         elif starts_new_word:
             # The token carried its own leading space: it starts a new word
-            # (or an opening quote) — always separate.
+            # (or an opening quote); always separate.
             needs_separator = True
         elif first_of_utterance:
             # New utterance whose first token lacks a leading space: separate
@@ -207,7 +207,7 @@ class TextFormatter:
             self._tail[-1], text[0]
         ):
             # Safety net: the delta lacks a leading space (Whisper's hint was
-            # lost — common on fast speech / distil models, and across commit
+            # lost; common on fast speech / distil models, and across commit
             # boundaries), but gluing here would fuse two words like
             # "talk.And" or "thissucks". If the boundary sits between two
             # word-forming characters (or right after sentence punctuation),

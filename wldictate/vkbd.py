@@ -1,16 +1,16 @@
 """Persistent Wayland virtual keyboard (zwp_virtual_keyboard_v1).
 
 Every wtype invocation pays fork+exec, a fresh Wayland connect, and the
-virtual-keyboard handshake — dozens of times per utterance in correcting
+virtual-keyboard handshake; dozens of times per utterance in correcting
 mode. This module speaks the Wayland wire protocol directly (no
 dependencies) and keeps ONE virtual keyboard alive for the worker's
-lifetime — the same first-principles move as ``persistent_capture`` for
+lifetime; the same first-principles move as ``persistent_capture`` for
 the microphone: negotiate once, never again. Typing a rewrite becomes a
 handful of small socket writes instead of a process spawn.
 
 Keymap strategy (unlike wtype, which invents keycodes): every key that
 exists on a physical US keyboard sits at its REAL evdev scancode, with
-shifted characters as a second shift level on their base key — because
+shifted characters as a second shift level on their base key; because
 Chromium derives DOM ``event.code`` from the scancode (not the keymap) and
 apps break on synthetic input at made-up codes (Discord dropped every
 space), while scancode-matching consumers (compositor media binds, logind)
@@ -44,7 +44,7 @@ MOD_CONTROL = 4
 
 #: Real evdev scancodes (wire codes) for keysyms that exist on a physical US
 #: keyboard, plus the named keys. Chromium derives DOM ``event.code`` from
-#: the evdev scancode — NOT from the uploaded keymap — and apps that check
+#: the evdev scancode; NOT from the uploaded keymap; and apps that check
 #: it break on synthetic input at made-up scancodes: Discord's editor
 #: silently ignores a space whose scancode isn't KEY_SPACE, so EVERY
 #: synthetic space vanished (ZWSP gate or not, vkbd and wtype alike).
@@ -64,10 +64,10 @@ del _chars, _base, _i, _ch
 
 #: Shifted ASCII -> its unshifted US base key. These are typed as
 #: Shift + base scancode (exactly like a real keyboard: correct scancode,
-#: correct DOM code, correct shiftKey) via the two-level keymap below —
+#: correct DOM code, correct shiftKey) via the two-level keymap below;
 #: NEVER via made-up scancodes. The first scancode fix allocated shifted
 #: chars sequentially from 90, which put capital 'I' on KEY_MUTE (113),
-#: 'J'/'K' on volume, and 'L' on KEY_POWER — dictating "I" muted the
+#: 'J'/'K' on volume, and 'L' on KEY_POWER; dictating "I" muted the
 #: user's audio, because parts of the stack act on SCANCODES regardless of
 #: the uploaded keymap.
 _SHIFT_BASE: dict[str, str] = {}
@@ -95,7 +95,7 @@ del _sym, _code, _shifted, _cp
 #: Wire codes for exotic keysyms (unicode with no physical key: é, emoji,
 #: CJK from transforms). ONLY scancodes that are undefined in
 #: linux/input-event-codes.h (84, 195-199) plus the inert KEY_F13..F24
-#: block — any *real* key's scancode risks scancode-matching consumers
+#: block; any *real* key's scancode risks scancode-matching consumers
 #: (compositor media binds, logind's power-key handling). LRU-evicted when
 #: full; each new sym re-uploads the keymap.
 _DYN_CODES: tuple[int, ...] = (84, 195, 196, 197, 198, 199) + tuple(range(183, 195))
@@ -324,7 +324,7 @@ class WaylandVirtualKeyboard:
         The xkb keymap grammar does NOT accept the ``U+XXXX`` unicode form
         (that's only valid for ``xkb_keysym_from_name``); numeric ``0x…``
         literals compile everywhere. Latin-1 printables map to themselves,
-        everything else to the standard unicode keysym 0x0100_0000 | cp —
+        everything else to the standard unicode keysym 0x0100_0000 | cp;
         the same values ``xkb_utf32_to_keysym`` produces for wtype.
         """
         if ch == "\n":

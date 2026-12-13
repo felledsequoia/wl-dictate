@@ -2,7 +2,7 @@
 
 Long utterances are trimmed: committed audio is cut off the front of the
 buffer so decode cost stays bounded. A cut in the wrong place loses or
-duplicates a word for good — the word is half on each side, or wholly on
+duplicates a word for good; the word is half on each side, or wholly on
 the kept side after its text was already counted as trimmed.
 
 Decoder timestamps cannot place the cut alone: Parakeet TDT emits a token

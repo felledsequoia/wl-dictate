@@ -4,7 +4,7 @@ The worker keeps the ASR model resident for instant dictation, which pins
 ~3.6 GB of GPU memory (Parakeet on CUDA) even when nobody dictates for
 hours. With ``model_idle_unload_s`` set, the model is dropped after that much
 idle time and reloaded when dictation next starts. The reload happens after
-the microphone is already capturing (30 s queue), so no speech is lost — the
+the microphone is already capturing (30 s queue), so no speech is lost; the
 first words just appear a moment later.
 """
 

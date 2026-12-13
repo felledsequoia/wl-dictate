@@ -3,7 +3,7 @@
 Strategy (fixes the old code, which opened the stream at the device default
 rate while sizing blocks for 16 kHz and resampling with stateless np.interp):
 
-1. Ask PortAudio for 16 kHz directly — on modern PipeWire/Pulse setups this
+1. Ask PortAudio for 16 kHz directly; on modern PipeWire/Pulse setups this
    almost always works and no resampling is needed.
 2. Otherwise open at an integer multiple (48/32 kHz) and decimate with a
    stateful FIR low-pass (scipy.signal.lfilter with carried filter state, so
@@ -29,10 +29,10 @@ SAMPLE_RATE = 16000
 FRAME_SAMPLES = 512
 #: Seconds of audio the queue can absorb while the consumer stalls (final
 #: decodes, transform applies). Sized by DURATION at the actual device rate:
-#: a fixed chunk count silently shrank with the rate — 256 × 512-sample
+#: a fixed chunk count silently shrank with the rate; 256 × 512-sample
 #: chunks was 8.2 s at 16 kHz but only 2.7 s at 48 kHz, so a multi-second
 #: stall dropped live speech and the transcript lost words mid-utterance.
-#: 30 s @ 48 kHz ≈ 2 812 chunks × 2 KB ≈ 5.6 MB — still bounded.
+#: 30 s @ 48 kHz ≈ 2 812 chunks × 2 KB ≈ 5.6 MB; still bounded.
 _QUEUE_MAX_SECONDS = 30.0
 
 

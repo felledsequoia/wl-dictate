@@ -1,4 +1,4 @@
-"""Text emitters — deliver committed text to the focused window.
+"""Text emitters: deliver committed text to the focused window.
 
 ``WtypeEmitter`` is the production device emitter (typing via wtype).
 ``CorrectingEmitter`` wraps a device emitter and rewrites already-typed
@@ -123,7 +123,7 @@ def focused_window(env: dict[str, str]) -> tuple[str, str]:
     """(class, title) of the focused window; ("", "") if unknown/not Hyprland.
 
     Served from the Hyprland event-socket cache (one persistent
-    subscription, zero subprocesses — see ``wldictate.hypr``); the hyprctl
+    subscription, zero subprocesses; see ``wldictate.hypr``); the hyprctl
     subprocess remains as a TTL-cached fallback for sessions where the
     event socket is unavailable.
     """
@@ -262,7 +262,7 @@ class WtypeEmitter(Emitter):
                 self._vkbd_failed(e)
                 if vk.keys_sent != sent_before:
                     return None  # keys may have landed: screen state unknown
-                # Nothing was delivered — safe to retry via the subprocess.
+                # Nothing was delivered; safe to retry via the subprocess.
         # Pass text on stdin via wtype's "-" placeholder rather than as an
         # argv word: text that begins with "-" (e.g. a spoken dash) would
         # otherwise be misparsed as a flag ("Missing argument to -foo").
@@ -422,7 +422,7 @@ class CorrectingEmitter(Emitter):
     def __init__(self, device: Emitter) -> None:
         self._device = device
         self._screen = ""  # chars typed this utterance
-        # Physical text of the PREVIOUS utterance (one level of history) —
+        # Physical text of the PREVIOUS utterance (one level of history);
         # enables revise-in-place and "scratch that" to reach back across the
         # baseline. Cleared whenever screen state becomes unknown.
         self._prev_screen = ""
@@ -433,7 +433,7 @@ class CorrectingEmitter(Emitter):
         kept (revisable/deletable), anything older is immutable.
 
         ``carry``: this utterance seamlessly continues the previous one (a
-        long-speech rollover) — the previous region ACCUMULATES instead of
+        long-speech rollover); the previous region ACCUMULATES instead of
         being replaced, so a later combined transform can rewrite the whole
         chain as one message."""
         if self._frozen:
@@ -474,7 +474,7 @@ class CorrectingEmitter(Emitter):
     ) -> bool:
         """Make the screen show ``desired`` (for this utterance's region).
 
-        ``max_backspaces`` overrides the default safety cap — the contextual
+        ``max_backspaces`` overrides the default safety cap; the contextual
         transform passes a large budget so a full-utterance replacement is
         never truncated (live decodes keep the tight default: a pathological
         mid-stream diff is recoverable by the next decode). ``bulk`` marks a
@@ -550,7 +550,7 @@ def make_emitter(
 
     The env override selects the *device* (useful for debugging: with
     ``WL_DICTATE_EMIT=stdout`` correcting mode prints its rewrite ops); the
-    ``mode`` stays orthogonal — ``"correcting"`` wraps the device in a
+    ``mode`` stays orthogonal; ``"correcting"`` wraps the device in a
     :class:`CorrectingEmitter`, anything else returns the bare device.
     """
     override = os.environ.get("WL_DICTATE_EMIT", "").strip().lower()

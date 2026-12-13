@@ -42,7 +42,7 @@ class Command:
     # appear/disappear, so the worker re-resolves by name at start time.
     device_name: str | None = None
     # Dictation mode for "start"; unknown/absent values parse as "standard"
-    # (old workers ignore the key entirely — forward/backward compatible).
+    # (old workers ignore the key entirely; forward/backward compatible).
     mode: str = "standard"
 
 

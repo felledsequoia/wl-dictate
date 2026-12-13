@@ -1,7 +1,7 @@
 """Hardware capability detection and contextual-model selection.
 
 The contextual-dictation transform runs an LLM. The default ``local`` profile
-serves Qwen3.5-9B via ``scripts/llama-contextual.sh`` — great on a desktop GPU,
+serves Qwen3.5-9B via ``scripts/llama-contextual.sh``; great on a desktop GPU,
 but a laptop with 8 GB RAM and no discrete GPU can't run it and the transform
 either fails to connect or thrashes.
 
@@ -9,14 +9,14 @@ This module probes the machine (GPU VRAM via ``nvidia-smi``/``rocm-smi``, then
 system RAM via ``/proc/meminfo``) and answers two questions:
 
 - **Which local GGUF should the server load?** ``recommend_local_model`` picks
-  the largest tier that fits — used by the launch script (``--pick-model``).
+  the largest tier that fits; used by the launch script (``--pick-model``).
 - **Which contextual profile should the app use?** ``autoselect_profile``
   keeps the configured profile if the hardware can run it, otherwise falls back
   down the local tiers and finally to a cloud profile.
 
 Detection is best-effort and never raises: a missing ``nvidia-smi`` just means
 "no GPU detected" (VRAM 0), and selection falls back to CPU-RAM checks. Results
-are cached for the process — probing shells out and the answer can't change
+are cached for the process; probing shells out and the answer can't change
 mid-run.
 """
 
@@ -120,7 +120,7 @@ def _detect_ram_mb() -> int:
 
 
 def probe_resources() -> SystemResources:
-    """Detect GPU VRAM + system RAM (uncached — prefer ``detect_resources``)."""
+    """Detect GPU VRAM + system RAM (uncached; prefer ``detect_resources``)."""
     vram_mb, gpu_name = _detect_nvidia()
     if vram_mb == 0:
         vram_mb, gpu_name = _detect_amd()
@@ -152,7 +152,7 @@ class ModelTier:
 
     ``min_vram_mb`` runs the model fully on the GPU (weights + q8 KV cache at
     the profile's context). ``min_ram_mb`` is the (higher) floor to run it on
-    CPU — much slower, but the only option on a laptop with no discrete GPU.
+    CPU; much slower, but the only option on a laptop with no discrete GPU.
     """
 
     key: str  # short id, e.g. "9b"
@@ -215,7 +215,7 @@ WHISPER_AUTO = "auto"
 
 #: GPU tiers for the transcription model, largest first: (min VRAM MB, name).
 #: The float16 weights are small next to an LLM (large-v3 ~3 GB), so these
-#: floors are modest — they mostly separate "big GPU -> best accuracy" from
+#: floors are modest; they mostly separate "big GPU -> best accuracy" from
 #: "small GPU -> lighter model". The last entry (threshold 0) is the default
 #: for any working CUDA device whose VRAM we couldn't size.
 WHISPER_GPU_TIERS: tuple[tuple[int, str], ...] = (
@@ -232,7 +232,7 @@ WHISPER_CPU_MODEL = "base.en"
 def cuda_available() -> bool:
     """Whether CTranslate2 (faster-whisper's backend) can actually use a GPU.
 
-    Mirrors ``FasterWhisperTranscriber._cuda_available`` — VRAM alone isn't
+    Mirrors ``FasterWhisperTranscriber._cuda_available``; VRAM alone isn't
     enough (the driver can be present without a usable CUDA runtime), so the
     Whisper picker gates the GPU tiers on this, not just ``res.vram_mb``.
     """
@@ -293,7 +293,7 @@ def _is_local_url(base_url: str) -> bool:
 
 
 def is_cloud_profile(profile) -> bool:
-    """A profile served off-machine — always 'runnable' regardless of hardware
+    """A profile served off-machine; always 'runnable' regardless of hardware
     (it needs network + a key instead, validated elsewhere)."""
     if profile.backend == "anthropic":
         return True
@@ -350,7 +350,7 @@ def select_profile(
     configured profile is kept, or a human-readable explanation when it is
     swapped. Preference: keep the configured profile if it fits; else the
     largest *local* profile that fits; else a cloud profile; else keep the
-    configured one (nothing better available — let the normal error surface).
+    configured one (nothing better available; let the normal error surface).
     """
     current = cfg.profiles.get(cfg.profile)
     if current is not None and profile_fits(cfg.profile, current, res):

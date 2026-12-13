@@ -8,7 +8,7 @@ is exactly the kind of per-keystroke cost this pipeline avoids elsewhere.
 ``FocusTracker`` subscribes ONCE to Hyprland's event socket (socket2) and
 keeps the active window cached; reads are a lock-guarded tuple copy. The
 initial state (and a refresh after every reconnect) comes from the request
-socket (socket1, the same IPC ``hyprctl`` uses) — still no subprocess.
+socket (socket1, the same IPC ``hyprctl`` uses); still no subprocess.
 
 Non-Hyprland sessions get ``None`` from :func:`get_focus_tracker`; callers
 fall back to their previous behavior (a TTL-cached ``hyprctl`` call, see
@@ -39,7 +39,7 @@ def instance_dir(env: dict[str, str]) -> str | None:
 def parse_activewindow_event(line: str) -> tuple[str, str] | None:
     """``activewindow>>CLASS,TITLE`` -> (class, title); None for other events.
 
-    The class never contains a comma; the title may — split once. An empty
+    The class never contains a comma; the title may; split once. An empty
     payload (``activewindow>>,``) means nothing is focused.
     """
     if not line.startswith("activewindow>>"):

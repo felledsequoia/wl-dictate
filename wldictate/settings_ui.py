@@ -220,7 +220,7 @@ class SettingsWindow(QWidget):
         if setting.kind == "profile":
             profiles = self._original["contextual"]["profiles"]
             return [
-                (name, f"{name} — {p.get('model') or p.get('base_url')}")
+                (name, f"{name}: {p.get('model') or p.get('base_url')}")
                 for name, p in profiles.items()
             ]
         return None

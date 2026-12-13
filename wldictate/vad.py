@@ -2,7 +2,7 @@
 
 ``StreamingSileroVAD`` runs the Silero VAD ONNX model bundled with
 faster-whisper one 512-sample (32 ms @ 16 kHz) frame at a time, holding the
-LSTM state and 64-sample audio context across calls — i.e. true streaming use
+LSTM state and 64-sample audio context across calls; i.e. true streaming use
 rather than faster-whisper's batch helper.
 
 ``EnergyVAD`` is a dependency-free fallback (port of the old EMA-RMS logic).
@@ -139,7 +139,7 @@ class GateResult:
     utterance_started: bool = False
     utterance_ended: bool = False
     forced: bool = False
-    # Speculative finalize: silence has lasted ``speculative_silence_ms`` —
+    # Speculative finalize: silence has lasted ``speculative_silence_ms``;
     # the utterance will *probably* end. The engine can start the final decode
     # now so the result is ready when (if) the gate closes.
     utterance_maybe_ended: bool = False
@@ -147,7 +147,7 @@ class GateResult:
     speculation_cancelled: bool = False
     # Seamless rollover: the utterance hit max_utterance_s while speech was
     # STILL ACTIVE. It was force-ended (utterance_ended+forced) and a new one
-    # begins immediately — no onset re-detection, no dropped audio, and the
+    # begins immediately; no onset re-detection, no dropped audio, and the
     # caller should treat the two as one logical message (carry).
     utterance_restarted: bool = False
 
@@ -260,7 +260,7 @@ class VadGate:
         elif self._utterance_frames >= self._max_utterance_frames:
             # Length cap hit while the user is STILL TALKING: end this
             # utterance (bounds decode/typing state) but roll straight into a
-            # new one — no onset re-detection gap, no chopped message.
+            # new one; no onset re-detection gap, no chopped message.
             self._end_utterance(result, forced=True)
             self._in_speech = True
             self._silence_run = 0

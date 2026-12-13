@@ -1,6 +1,6 @@
 """Render thread: typing off the session loop, with latest-wins coalescing.
 
-The session loop is the pipeline's real-time core — it must service 32 ms
+The session loop is the pipeline's real-time core; it must service 32 ms
 audio frames (VAD, decode dispatch, transform polling). But delivering text
 to the screen costs a process spawn plus ~6 ms per keystroke, so a long
 rewrite executed inline blocks the loop for over a second: audio backs up,
@@ -9,9 +9,9 @@ decodes are delayed, and tail latency spikes.
 :class:`RenderProxy` wraps the session's emitter and owns a dedicated render
 thread. Two kinds of operations cross the boundary:
 
-- ``publish(desired)`` — non-blocking, **latest-wins**: the render thread
+- ``publish(desired)``; non-blocking, **latest-wins**: the render thread
   syncs the screen to the newest published hypothesis. If decode N+1 lands
-  while N is still being typed, N is skipped entirely — never typed and then
+  while N is still being typed, N is skipped entirely; never typed and then
   backspaced away. Fewer keystrokes, less visible churn, and the session
   loop never waits.
 - everything else (finalize syncs, voice commands, transform applies,
@@ -67,7 +67,7 @@ class RenderProxy(Emitter):
         self._wrapped = emitter
         self._on_error = on_error
         self._cv = threading.Condition()
-        # Newest published (desired_text, max_backspaces) — latest wins.
+        # Newest published (desired_text, max_backspaces); latest wins.
         self._pending: tuple[str, int | None] | None = None
         self._jobs: deque[_Job] = deque()
         self._closed = False
@@ -115,7 +115,7 @@ class RenderProxy(Emitter):
         ``supersede``: the operation writes authoritative screen state (a
         finalize/transform sync), so a not-yet-rendered tentative hypothesis
         is discarded instead of being typed first. Non-superseding barriers
-        (flush, reads, region ops) let the pending publish render first —
+        (flush, reads, region ops) let the pending publish render first;
         the loop applies pending publishes before jobs, which is safe
         because every barrier blocks the one publishing thread: a publish
         can never be *newer* than a queued barrier.
@@ -133,7 +133,7 @@ class RenderProxy(Emitter):
     def _post(self, fn: Callable) -> None:
         """Queue ``fn`` in order without waiting (append-only commit path).
 
-        Unlike publishes these are never coalesced — every append must land.
+        Unlike publishes these are never coalesced; every append must land.
         Errors are reported via ``on_error`` by the job itself.
         """
         job = _Job(fn, wait_result=False)

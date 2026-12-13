@@ -5,7 +5,7 @@ run on the CPU and are slow. Default provider is Groq (whisper-large-v3-turbo,
 fast and cheap); OpenAI (``whisper-1`` / ``gpt-4o-transcribe``) or a self-
 hosted server work the same way via ``cloud.base_url`` / ``cloud.model``.
 
-Cloud decoding is one request per finished utterance — no live re-decodes
+Cloud decoding is one request per finished utterance; no live re-decodes
 (they would cost one request every half second). Audio leaves the machine,
 so this only activates when an API key is configured (see ``cloud`` in the
 config) and is logged and announced when it does.

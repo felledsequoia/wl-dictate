@@ -3,8 +3,8 @@
 Parakeet TDT occasionally collapses: for some inputs greedy decoding emits
 blanks for the whole window, or for a multi-second stretch of it (measured:
 ~1.5 % of live-sized windows, independent of padding). The collapse is
-input-specific — the same speech at a slightly different length or offset
-decodes fine — so the fix is detect-and-retry. Detection compares word
+input-specific; the same speech at a slightly different length or offset
+decodes fine; so the fix is detect-and-retry. Detection compares word
 timestamps with where the audio actually has speech-level energy.
 """
 

@@ -2,7 +2,7 @@
 entry to the full settings window.
 
 The menu reads state from the tray app and sends every change through
-``app.apply_change(path, value)`` — the same path the settings window uses —
+``app.apply_change(path, value)``; the same path the settings window uses;
 so a quick toggle and the window can never disagree.
 """
 

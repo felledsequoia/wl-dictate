@@ -64,7 +64,7 @@ def _c(*pairs: str) -> tuple[tuple[str, str], ...]:
 
 ENGINE_CHOICES = _c(
     "parakeet",
-    "Parakeet (live, fastest — recommended)",
+    "Parakeet (live, fastest, recommended)",
     "whisper",
     "Whisper (live, supports vocabulary biasing)",
     "parakeet-batch",

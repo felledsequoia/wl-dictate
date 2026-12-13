@@ -144,7 +144,7 @@ class ParakeetTranscriber(Transcriber):
 
 def _decode_variants(audio: np.ndarray):
     """(input, lead seconds) to try in order: the bucketed input, then
-    shapes the collapse is not tied to — one more bucket of tail silence, or
+    shapes the collapse is not tied to; one more bucket of tail silence, or
     a short silent lead (shifts every frame boundary). All bucketed: an
     unwarmed input shape costs ~0.5 s on the CUDA EP."""
     yield pad_to_bucket(audio), 0.0

@@ -1,23 +1,23 @@
 """Contextual dictation: LLM transform of finalized utterances.
 
-The contextual mode (Ctrl+Alt+D) runs the normal correcting engine — raw words
-appear instantly and self-correct — and, when an utterance finalizes, sends the
+The contextual mode (Ctrl+Alt+D) runs the normal correcting engine; raw words
+appear instantly and self-correct; and, when an utterance finalizes, sends the
 transcript plus lightweight screen context (focused window class/title, primary
 selection, clipboard) to an LLM. The LLM's output replaces the utterance in
 place via the CorrectingEmitter.
 
 Two backends:
 
-- ``openai``   — any OpenAI-compatible server (local llama.cpp ``llama-server``,
+- ``openai``  ; any OpenAI-compatible server (local llama.cpp ``llama-server``,
                  OpenRouter, ...), via the official ``openai`` SDK.
-- ``anthropic`` — the Anthropic API via the official ``anthropic`` SDK (never
+- ``anthropic``; the Anthropic API via the official ``anthropic`` SDK (never
                  through an OpenAI-compatible shim).
 
 Threading model: the LLM call (and context capture) run on a private
 single-worker executor; only strings cross the boundary. All emitter/formatter
 access happens on the session-loop thread via ``TransformCoordinator.poll()`` /
 ``drain()``, and a pending transform is cancelled before the next utterance
-starts — so the emitter is only ever touched between ``finalize()`` and the
+starts; so the emitter is only ever touched between ``finalize()`` and the
 next ``begin_utterance()``. No locks needed.
 """
 
@@ -160,7 +160,7 @@ def capture_context(
     include_screenshot: bool = False,
 ) -> ScreenContext:
     """Best-effort screen context; every source degrades to ""/None on
-    failure. Runs on the transform worker thread — never the session loop.
+    failure. Runs on the transform worker thread; never the session loop.
     """
     if env is None:
         env = os.environ.copy()
@@ -195,7 +195,7 @@ Rules:
   and voice. Do not expand, summarize, or embellish plain dictation.
 - If the transcript is an instruction about text (e.g. "reply to this saying I
   can't make it", "rewrite that more formally", "translate this to Spanish",
-  "make it a bullet list"), execute the instruction and output only the result —
+  "make it a bullet list"), execute the instruction and output only the result;
   never type the instruction itself.
 - Match the register of the focused application: terse and technical in a
   terminal or editor; casual in chat apps like Discord; clear prose in
@@ -215,17 +215,17 @@ Rules:
   unless the content clearly requires line breaks.
 - If the transcript is empty or pure noise, output nothing.
 - If the transcript asks you to change YOUR PREVIOUS OUTPUT (shown as your
-  last reply in this conversation) — "make it shorter", "actually sign it
-  'cheers'", "add an emoji to that" — begin your reply with the exact marker
+  last reply in this conversation); "make it shorter", "actually sign it
+  'cheers'", "add an emoji to that"; begin your reply with the exact marker
   @@REVISE@@ followed by the full replacement text. The previous output will
   be replaced on screen. Only use @@REVISE@@ for revisions of your own
   previous output, never for new content, and never on the first exchange of
   a conversation.
 
 Deciding dictation vs instruction: ask "is the user telling ME to produce
-something, or are these words the message itself?" Requests aimed at you —
+something, or are these words the message itself?" Requests aimed at you;
 "give me…", "write…", "reply to this…", "translate…", "say X in Spanish",
-"make that shorter" — are instructions: output the requested artifact, never
+"make that shorter"; are instructions: output the requested artifact, never
 the request. Everything else is dictation to clean up.
 
 Examples (transcript -> output):
@@ -242,7 +242,7 @@ Examples (transcript -> output):
   -> "The meeting has been moved to Thursday at 3 p.m."
 - (your previous output: "I can do it after lunch.")
   "make that sound more enthusiastic"
-  -> "@@REVISE@@Absolutely — I'll get on it right after lunch!"
+  -> "@@REVISE@@Absolutely, I'll get on it right after lunch!"
 """
 
 #: Output prefix marking a revision of the previous output (see SYSTEM_PROMPT).
@@ -261,7 +261,7 @@ CLIPBOARD:
 
 
 def _user_prefix(context: ScreenContext, hint: str = "") -> str:
-    """Everything before the transcript — including the app hint, which
+    """Everything before the transcript; including the app hint, which
     deliberately sits BEFORE ``TRANSCRIPT:`` so the whole prefix is
     byte-identical between the prewarm request (empty transcript) and the
     real one. Both prompt caches key on the longest common prefix (llama.cpp
@@ -288,7 +288,7 @@ def _clean_partial(raw: str) -> tuple[str, bool]:
     Returns (text_safe_to_show_so_far, is_revise). Conservative where the
     stream could still change meaning (partial marker, unclosed think block,
     unterminated fence header); the final authoritative sync with
-    ``_clean_output`` fixes anything this lets through — the correcting
+    ``_clean_output`` fixes anything this lets through; the correcting
     emitter absorbs the difference with backspaces.
     """
     text = raw.lstrip()
@@ -371,7 +371,7 @@ class OpenAICompatBackend:
         """Speculative prefill: process system+history+context into the
         server's KV cache (llama.cpp ``--cache-prompt``/``--cache-reuse``)
         while the user is still speaking, so the real request only pays for
-        the transcript. Local servers only — remote calls would cost money.
+        the transcript. Local servers only; remote calls would cost money.
         """
         if not self.is_local:
             return
@@ -444,8 +444,8 @@ class AnthropicBackend:
 
     Caching parity with the llama.cpp path: the (session-stable) system
     prompt and the per-utterance context prefix carry ``cache_control``
-    breakpoints, and :meth:`prewarm` runs a ``max_tokens: 0`` prefill —
-    the documented cache pre-warm pattern — while the user is still
+    breakpoints, and :meth:`prewarm` runs a ``max_tokens: 0`` prefill;
+    the documented cache pre-warm pattern; while the user is still
     speaking, so the real request reads the just-written cache and only
     pays prefill for the transcript. Verify with
     ``usage.cache_read_input_tokens``; note prefixes below the model's
@@ -576,7 +576,7 @@ def make_backend(profile: ContextualProfile, timeout_s: float) -> TransformBacke
     local = profile.base_url.startswith(("http://127.", "http://localhost"))
     if not key and key_source_configured and not local:
         # A key source is configured but resolves empty and the endpoint is
-        # remote — fail up-front with a clear message instead of a 401 later.
+        # remote; fail up-front with a clear message instead of a 401 later.
         # Local servers need no key.
         raise TransformUnavailable(
             f"no API key for endpoint {profile.base_url}: set"
@@ -610,7 +610,7 @@ class Transformer:
             self._system += f"\nABOUT THE SPEAKER:\n{cfg.persona.strip()}\n"
         if cfg.vocabulary:
             self._system += (
-                "\nSPEAKER VOCABULARY (names/terms that may be misheard — "
+                "\nSPEAKER VOCABULARY (names/terms that may be misheard; "
                 "prefer these spellings): " + ", ".join(cfg.vocabulary) + "\n"
             )
         self._app_hints = {k.lower(): v for k, v in cfg.app_hints.items()}
@@ -647,7 +647,7 @@ class Transformer:
         history: tuple[tuple[str, str], ...] = (),
     ) -> None:
         """Best-effort speculative prefill of the LLM with system+history+
-        context — everything the real request will contain except the
+        context; everything the real request will contain except the
         transcript."""
         prewarm = getattr(self._backend, "prewarm", None)
         if prewarm is None:
@@ -664,7 +664,7 @@ class Transformer:
     def _user_content(self, context: ScreenContext, transcript: str):
         # The prefix (window/selection/clipboard/app hint, ending at
         # "TRANSCRIPT:\n") is byte-identical between the prewarm request and
-        # the real one — the transcript is the only difference — so backend
+        # the real one; the transcript is the only difference; so backend
         # prompt caches (llama.cpp KV reuse, Anthropic cache_control) cover
         # everything but the words actually spoken.
         prefix = _user_prefix(context, self._app_hint(context.window_class))
@@ -760,7 +760,7 @@ class TransformCoordinator:
       session-loop thread.
     - The LLM thread only runs ``Transformer.transform`` (pure I/O → string).
     - The emitter/formatter are touched only between an utterance's
-      ``finalize()`` and the next ``begin_utterance()`` — guaranteed because
+      ``finalize()`` and the next ``begin_utterance()``; guaranteed because
       the loop calls ``cancel_pending()`` before ``session.start_utterance()``.
     """
 
@@ -816,7 +816,7 @@ class TransformCoordinator:
     def submit(self, final_text: str, merge_all: bool = False) -> None:
         """Queue the finalized utterance text for transformation.
 
-        ``merge_all``: the text spans a long-speech rollover chain — the
+        ``merge_all``: the text spans a long-speech rollover chain; the
         emitter's accumulated previous region is part of this message, so the
         replacement rewrites the whole chain."""
         if not final_text.strip():
@@ -895,7 +895,7 @@ class TransformCoordinator:
             return
         self._pending = None
         if generation != self._generation:
-            return  # stale — cancelled between completion and poll
+            return  # stale; cancelled between completion and poll
         self._finish(future, original, merge_all)
 
     def drain(self, timeout_s: float | None = None) -> None:
@@ -1045,7 +1045,7 @@ class TransformCoordinator:
         reply = transformed  # recorded in history verbatim (marker included)
         if merge_all and self._emitter.merge_previous():
             # Rollover chain: the accumulated previous region + the current
-            # one are ONE message — replace the whole thing.
+            # one are ONE message; replace the whole thing.
             if transformed.startswith(REVISE_MARKER):
                 transformed = transformed[len(REVISE_MARKER) :].strip() or transformed
             logical = self._emitter.logical
@@ -1056,7 +1056,7 @@ class TransformCoordinator:
             replacement = transformed[len(REVISE_MARKER) :].strip()
             # Revise the PREVIOUS output: fold its region into the mutable
             # region (the spoken revision command is consumed with it).
-            # Guard: small models sometimes emit the marker spuriously —
+            # Guard: small models sometimes emit the marker spuriously;
             # honor it only when a previous exchange actually exists.
             if replacement and self._history and self._emitter.merge_previous():
                 logical = self._emitter.logical
@@ -1103,7 +1103,7 @@ class TransformCoordinator:
         self._error(f"transform failed (keeping dictated text): {msg}")
         if self._notify_enabled and not self._notified_failure:
             self._notified_failure = True
-            notify("Contextual transform failed — keeping dictated text")
+            notify("Contextual rewrite failed. Your dictated text is kept.")
 
     def _error(self, msg: str) -> None:
         if self._on_error is not None:

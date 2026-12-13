@@ -3,7 +3,7 @@
 * :class:`ProfileCard` edits the contextual LLM endpoints (a dict of
   profiles) one profile at a time.
 * :class:`CloudKeyCard` stores the cloud transcription API key in its key
-  file (mode 0600) — the key itself never enters config.json.
+  file (mode 0600); the key itself never enters config.json.
 """
 
 from __future__ import annotations

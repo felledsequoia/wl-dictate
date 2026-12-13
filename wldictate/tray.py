@@ -1,4 +1,4 @@
-"""PyQt5 system tray app — worker lifecycle, device menu, toggle socket.
+"""PyQt5 system tray app; worker lifecycle, device menu, toggle socket.
 
 Hardened vs. the old tray_app.py:
 - JSON event protocol with the worker (no stdout string matching)
@@ -71,12 +71,12 @@ def _qt_argv() -> list[str]:
 
 
 class _StatusOsd(QWidget):
-    """Frameless on-screen status pill — an unmissable listening indicator.
+    """Frameless on-screen status pill; an unmissable listening indicator.
 
     On Wayland a parentless Qt.ToolTip never maps, so this is a real
     frameless toplevel; Hyprland window rules (installed at tray startup,
     keyed on the window title) make it float, pin to all workspaces, take no
-    focus, and sit bottom-center — it never disturbs tiling or steals keys
+    focus, and sit bottom-center; it never disturbs tiling or steals keys
     from the app being dictated into.
     """
 
@@ -379,8 +379,8 @@ class DictationTrayApp:
         except Exception:
             return
         # Standard dictation: Ctrl+Alt+F; contextual: Ctrl+Alt+D. An existing
-        # bind on either combo — ours (any interpreter path) or the user's own
-        # — is left untouched: installing on top of our own produces a
+        # bind on either combo; ours (any interpreter path) or the user's own
+        #; is left untouched: installing on top of our own produces a
         # DUPLICATE bind (every keypress fires twice: start then stop), and a
         # foreign bind must not be clobbered.
         self._ensure_bind(
@@ -417,7 +417,7 @@ class DictationTrayApp:
         workspace, focus-proof, bottom-center.
 
         Runtime ``hyprctl keyword windowrule`` additions are accepted but NOT
-        applied to new windows on current Hyprland — window rules only work
+        applied to new windows on current Hyprland; window rules only work
         from the config. So the tray maintains a small sourced rules file and
         adds one ``source =`` line to hyprland.conf (marker-guarded, once).
         """
@@ -430,12 +430,12 @@ class DictationTrayApp:
                 os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
             ) / "wl-dictate" / "hyprland-osd.conf"
             # NOTE: fields are space-separated ("match:title <regex>, float
-            # yes") — an "=" inside the field is silently treated as part of
+            # yes"); an "=" inside the field is silently treated as part of
             # the value and the rule matches nothing.
             # no_focus would also block the mouse (no drag): the pill takes
             # no focus on map or hover instead, and hands back click focus.
             rules = (
-                "# Managed by wl-dictate — status pill (OSD) window rules.\n"
+                "# Managed by wl-dictate: status pill (OSD) window rules.\n"
                 f"windowrule = match:title ^({OSD_TITLE})$,"
                 " float yes, pin yes, no_initial_focus yes, no_follow_mouse yes\n"
                 f"windowrule = match:title ^({OSD_TITLE})$,"
@@ -566,11 +566,11 @@ class DictationTrayApp:
                 self._restart_attempts = 0
                 if self._announce_ready:
                     self._announce_ready = False
-                    notify("Settings applied — dictation ready")
+                    notify("Settings applied. Dictation is ready.")
             elif event.ev == "listening":
                 if self.is_dictating and not self._listening_notified:
                     self._listening_notified = True
-                    notify("Dictation ready — speak now")
+                    notify("Dictation is ready. Speak now.")
             elif event.ev == "stopped":
                 pass  # informational; is_dictating is tray-driven
             elif event.ev == "wake":
@@ -777,8 +777,8 @@ class DictationTrayApp:
 
     def apply_settings(self, before: dict, after: dict) -> None:
         """Merge the paths that changed between ``before`` and ``after`` into
-        the live config (other changes made meanwhile — a dragged OSD, a
-        device pick — survive), save, and apply: live where possible, else
+        the live config (other changes made meanwhile; a dragged OSD, a
+        device pick; survive), save, and apply: live where possible, else
         by restarting the worker."""
         old = self.config.to_dict()
         merged = self.config.to_dict()
@@ -828,7 +828,7 @@ class DictationTrayApp:
             return
         self._settings_restart = True
         self._announce_ready = True
-        notify("Applying settings — restarting the dictation engine…")
+        notify("Applying settings. The dictation engine is restarting.")
         try:
             self._send_worker_command("quit")
         except RuntimeError:
@@ -837,14 +837,14 @@ class DictationTrayApp:
 
     def status_text(self) -> str:
         if not self._worker_ready:
-            return "wl-dictate — starting…"
+            return "wl-dictate: starting"
         if self._active_mode == "contextual":
-            return "wl-dictate — dictating (contextual)"
+            return "wl-dictate: dictating (contextual)"
         if self._active_mode:
-            return "wl-dictate — dictating"
+            return "wl-dictate: dictating"
         if self.config.hands_free.wake_word:
-            return f"wl-dictate — say \u201c{self.config.hands_free.wake_phrase}\u201d"
-        return "wl-dictate — idle"
+            return f"wl-dictate: say \u201c{self.config.hands_free.wake_phrase}\u201d"
+        return "wl-dictate: idle"
 
     def _save_config(self) -> None:
         try:
@@ -891,7 +891,7 @@ class DictationTrayApp:
         self._hold_session = self.is_dictating
 
     def hold_stop(self) -> None:
-        """Push-to-talk release: stop; the worker finalizes immediately —
+        """Push-to-talk release: stop; the worker finalizes immediately;
         no 500ms silence wait, releasing the key IS the end signal."""
         if getattr(self, "_hold_session", False):
             self._hold_session = False

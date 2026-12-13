@@ -3,7 +3,7 @@
 Long-lived subprocess owned by the tray app. Loads the model once, then
 starts/stops audio sessions on JSON commands from stdin and reports JSON
 events on stdout (see ``wldictate.ipc``). All human-oriented text goes to
-stderr or ``log`` events — stdout is exclusively the protocol channel.
+stderr or ``log`` events; stdout is exclusively the protocol channel.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def _handle_final(
             return None
         literal = strip_literal(final) if correcting else None
         if literal is not None:
-            # "literally ..." — type verbatim: remove the guard word from the
+            # "literally ..."; type verbatim: remove the guard word from the
             # screen and never send this utterance to the LLM.
             emitter.sync(literal)
             formatter.reseed(literal)
@@ -119,13 +119,13 @@ def _execute_voice_command(action: str, emitter: CorrectingEmitter, formatter) -
     elif action == "enter":
         emitter.sync("")  # remove the command text first
         emitter.press_key("Return")
-        # Return typically submits (chat send) — the text is no longer ours.
+        # Return typically submits (chat send); the text is no longer ours.
         emitter.reset_regions()
         formatter.reseed("")
     elif action == "tab":
         emitter.sync("")
         emitter.press_key("Tab")
-        # Tab may move focus — screen ownership is unknown afterwards.
+        # Tab may move focus; screen ownership is unknown afterwards.
         emitter.reset_regions()
         formatter.reseed("")
     elif action == "escape":
@@ -152,7 +152,7 @@ def session_join_timeout(cfg: Config) -> float:
     in time" errors and orphaned threads holding the mic and emitter):
 
     - finalize(): worst case waits a timed-out speculative final decode
-      plus a fresh one — 2 × FINAL_DECODE_TIMEOUT_S;
+      plus a fresh one; 2 × FINAL_DECODE_TIMEOUT_S;
     - coordinator.drain(): the in-flight transform's full LLM budget,
       cfg.contextual.timeout_s (config-validated ≤ 60);
     - margin for typing the final sync/replacement and teardown.
@@ -233,7 +233,7 @@ def _run_session(
     keep_buffer: bool = False,
 ) -> None:
     # Contextual mode replaces utterances in place, which REQUIRES the
-    # correcting emitter — force it regardless of typing.mode.
+    # correcting emitter; force it regardless of typing.mode.
     contextual = mode == "contextual" and transformer is not None
     typing_mode = "correcting" if contextual else cfg.typing.mode
     # RenderProxy moves all typing I/O onto a dedicated render thread with
@@ -274,7 +274,7 @@ def _run_session(
         speculative_silence_ms=cfg.vad.speculative_silence_ms,
     )
     # Final-only backends (cloud): no interim decodes, trims or audio
-    # context — each would be another paid request with no gain.
+    # context; each would be another paid request with no gain.
     live = transcriber.live_decodes
     session = StreamingSession(
         transcriber,
@@ -315,7 +315,7 @@ def _run_session(
     voice_stop: str | None = None  # "kws" (spotter) | "command" (ASR text)
 
     try:
-        # keep_buffer: started by the wake phrase — the queued audio is the
+        # keep_buffer: started by the wake phrase; the queued audio is the
         # user's first words, not stale idle audio.
         capture = captures.acquire(device, device_name, flush=not keep_buffer)
         try:
@@ -577,7 +577,7 @@ def run() -> int:
             _log(f"contextual: {note}")
 
     # Resolve model="auto" to a concrete Whisper model for THIS machine's GPU/
-    # CPU (large-v3 on a big GPU, base.en on a CPU laptop) — so one config is
+    # CPU (large-v3 on a big GPU, base.en on a CPU laptop); so one config is
     # portable across machines.
     loaded, engine = _load_engine(cfg)
     if loaded is None:

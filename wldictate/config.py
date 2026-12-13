@@ -84,7 +84,7 @@ class StreamingConfig:
     # trim never drops or duplicates the word at the cut.
     verify_trims: bool = True
     # Correcting mode: trailing hypothesis words with probability below this
-    # are held off the screen until a second decode confirms them — the
+    # are held off the screen until a second decode confirms them; the
     # words that visibly flicker are exactly the low-confidence ones, and
     # holding them one round costs no real latency. 0 disables.
     tail_confidence_min: float = 0.3
@@ -127,25 +127,25 @@ class VadConfig:
 class TypingConfig:
     mode: str = "correcting"  # correcting (live rewrite) | commit (append-only)
     # Keystroke device: "auto" prefers a persistent in-process virtual
-    # keyboard (one Wayland connection for the worker lifetime — no
+    # keyboard (one Wayland connection for the worker lifetime; no
     # per-rewrite process spawn, no fresh-connection Electron space drop)
     # and falls back to the wtype subprocess when unavailable. "wtype"
     # forces the subprocess path; "vkbd" forces the persistent device.
     backend: str = "auto"  # auto | vkbd | wtype
     wtype_timeout_s: float = 10.0
     # Per-keystroke delay (ms) passed to `wtype -d`. Electron/Chromium apps
-    # (Vesktop, Discord, VSCode, Slack) drop characters — usually spaces and
-    # punctuation — when keystrokes arrive too fast; a small delay fixes it.
+    # (Vesktop, Discord, VSCode, Slack) drop characters; usually spaces and
+    # punctuation; when keystrokes arrive too fast; a small delay fixes it.
     # 0 = no delay (fastest; fine for native GTK/Qt fields).
     wtype_delay_ms: int = 6
     # Settle delay (ms) BEFORE the first keystroke of each wtype call, passed
     # as `wtype -s`. Empirically this does NOT fix Electron's leading-space
-    # drop (see electron_workaround below) — kept as a knob for other slow
+    # drop (see electron_workaround below); kept as a knob for other slow
     # compositor paths. 0 = disabled.
     wtype_press_delay_ms: int = 0
     # When the focused window is one of electron_app_classes, large one-shot
     # replacements (contextual transforms) are delivered as a clipboard
-    # paste (Ctrl+V) instead of keystroked — Electron apps are the slowest
+    # paste (Ctrl+V) instead of keystroked; Electron apps are the slowest
     # to keystroke into AND reliably paste-capable. Terminals/editors always
     # keystroke (Ctrl+V is not paste there).
     electron_workaround: bool = True
@@ -177,7 +177,7 @@ class ContextualProfile:
 
     backend "openai" is any OpenAI-compatible server (local llama.cpp
     llama-server, OpenRouter, ...); backend "anthropic" uses the official
-    Anthropic SDK. The API key is read from ``api_key_file`` (preferred —
+    Anthropic SDK. The API key is read from ``api_key_file`` (preferred;
     systemd-friendly; ``~`` is expanded) or the ``api_key_env`` environment
     variable. Both empty means no key (fine for a local server).
     """
@@ -229,7 +229,7 @@ class ContextualConfig:
     # the tray hides the menu entry, installs no Ctrl+Alt+D bind and ignores
     # contextual toggles; the worker skips LLM profile selection.
     enabled: bool = False
-    profile: str = "local"  # key into profiles — switching endpoints is one field
+    profile: str = "local"  # key into profiles; switching endpoints is one field
     # Auto-pick a runnable profile at worker startup: if the configured profile
     # is a local model this machine can't run (checked against detected VRAM/
     # RAM), fall back to the largest local model that fits, then to a cloud
@@ -250,7 +250,7 @@ class ContextualConfig:
     # message into separate transforms. 0 = use vad.min_silence_ms.
     min_silence_ms: int = 800
     notify: bool = True  # "Transforming…" / error toasts via notify-send
-    # Who is speaking: name, tone preferences, sign-offs — included in the
+    # Who is speaking: name, tone preferences, sign-offs; included in the
     # transform system prompt so replies sound like YOU.
     # e.g. "I'm Taz. Casual with friends, lowercase ok. Sign work emails 'T'."
     persona: str = ""
@@ -381,7 +381,7 @@ class ContextualConfig:
 
 @dataclass
 class UiConfig:
-    # On-screen status pill ("● Dictating…" / mode) — the tray icon alone is
+    # On-screen status pill ("● Dictating…" / mode); the tray icon alone is
     # easy to miss; this gives an unmissable are-we-listening indicator.
     osd: bool = True
     # Play freedesktop start/stop sounds on toggle (paplay).
@@ -429,7 +429,7 @@ class CloudConfig:
     # which is slow. With fallback on AND an API key present, such machines
     # send each finished utterance to this OpenAI-compatible endpoint
     # instead. engine "cloud" forces it on any machine. Audio leaves the
-    # machine — no key, no upload.
+    # machine; no key, no upload.
     fallback: bool = True
     base_url: str = "https://api.groq.com/openai/v1"
     model: str = "whisper-large-v3-turbo"
@@ -442,7 +442,7 @@ class CloudConfig:
 @dataclass
 class Config:
     # Live streaming (text appears while you talk): "parakeet" (default,
-    # Parakeet TDT — 3-5x faster per decode than whisper, punctuates) or
+    # Parakeet TDT; 3-5x faster per decode than whisper, punctuates) or
     # "whisper" (faster-whisper `model` below; needed for `vocabulary`
     # biasing). "parakeet-batch": record until stop, decode once. "cloud":
     # OpenAI-compatible API (see ``cloud``), final decodes only.
