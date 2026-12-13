@@ -52,6 +52,14 @@ pub fn strip_literal(text: &str) -> Option<String> {
         .strip_prefix('L')
         .or_else(|| rest.strip_prefix('l'))?
         .strip_prefix(LITERAL_TAIL)?;
+    // The guard word ends at a separator: "Literallyfoo" is not a guard.
+    if !rest
+        .chars()
+        .next()
+        .is_none_or(|c| c == ',' || c == '.' || is_py_space(c))
+    {
+        return None;
+    }
     let rest = rest
         .strip_prefix(',')
         .or_else(|| rest.strip_prefix('.'))
@@ -102,6 +110,8 @@ mod tests {
         assert_eq!(strip_literal("Literally. "), None);
         assert_eq!(strip_literal("literally"), None);
         assert_eq!(strip_literal("LITERALLY x"), None);
+        assert_eq!(strip_literal("Literallyfoo bar"), None);
+        assert_eq!(strip_literal("Literally.foo").as_deref(), Some("foo"));
         assert_eq!(strip_literal("Literally.\n\nnext").as_deref(), Some("next"));
     }
 
@@ -109,11 +119,5 @@ mod tests {
     fn combining_mark_is_not_a_word_char() {
         // Python's \w excludes combining marks (Rust's is_alphanumeric does not).
         assert_eq!(strip_literal("Literally \u{301}"), None);
-    }
-
-    #[test]
-    fn guard_word_needs_no_separator() {
-        // Faithful to the regex: "\s*" may match nothing.
-        assert_eq!(strip_literal("Literallyfoo").as_deref(), Some("foo"));
     }
 }

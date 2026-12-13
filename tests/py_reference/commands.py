@@ -44,7 +44,9 @@ def match_command(text: str) -> str | None:
     return _PHRASES.get(normalized)
 
 
-_RE_LITERAL = re.compile(r"^(\s*)[Ll]iterally[,.]?\s*(\S.*)$", re.DOTALL)
+# Fixed after the port (docs/rust-port-log.md): the guard word must end at a
+# separator, so "Literallyfoo" is not "literally" + "foo".
+_RE_LITERAL = re.compile(r"^(\s*)[Ll]iterally(?=[,.\s]|$)[,.]?\s*(\S.*)$", re.DOTALL)
 
 
 def strip_literal(text: str) -> str | None:

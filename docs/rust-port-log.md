@@ -53,17 +53,23 @@ this and `git log --oneline -20` at the start of every session.
 
 ## Bugs found
 
-- wordfix.WordFixer._replace looks the replacement up by the lowercased
-  matched text, not by the rule that matched. Under IGNORECASE they differ
-  for "İ", "ſ", Kelvin sign etc.: Python then used another rule's
-  replacement or raised KeyError (28 of 15,000 generated texts) inside the
-  formatter. Rust keeps the lookup but uses the matched rule instead of
-  raising. Fix after step 1: always use the matched rule.
-- phonetic.phonetic_key: at i == 0, `word[i - 1]` is the LAST letter, so a
-  word whose first and last letters match loses its first letter ("bob" →
-  "B", "anna" unaffected via the vowel path). Ported as is; fix after step 1.
-- commands.strip_literal: "Literallyfoo" returns "foo" (the regex allows no
-  separator after the guard word). Ported as is; fix after step 1.
+All three were ported as is, then fixed in Rust after step 1 (one commit
+each). The parity oracle carries the same fix, so parity still covers
+every generated input.
+
+- wordfix.WordFixer._replace looked the replacement up by the lowercased
+  matched text, not by the rule that matched. Under IGNORECASE these
+  differ for "İ", "ſ", the Kelvin sign: another rule's replacement, or
+  KeyError (28 of 15,000 generated texts) inside the formatter. Fixed
+  eb67c82: the matched rule's replacement (oracle: `_FixedPyWordFixer`
+  in the parity test).
+- phonetic.phonetic_key: at i == 0, `word[i - 1]` was the LAST letter, so
+  a word whose first and last letters match lost its first letter ("bob"
+  → "B", "kayak" → "YK"). Fixed 479d8ae: "BB", "KYK". Lexicon eval unchanged
+  (jargon WER 6.85→4.93, terms 66.3→85.9 %; libri 0 words changed).
+- commands.strip_literal: "Literallyfoo" returned "foo" (no separator
+  needed after the guard word). Fixed: the guard word must end at a
+  space, "," or "." or the end of the text.
 
 ## Sessions
 
