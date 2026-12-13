@@ -9,3 +9,4 @@ publish.workspace = true
 [dependencies]
 fancy-regex = "0.21.0"
 unicode-general-category = "1.1.0"
+unicode-normalization = "0.1.26"

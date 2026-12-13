@@ -11,6 +11,8 @@ mod convert;
 mod lexicon;
 mod notify;
 mod phonetic;
+mod streaming;
+mod streaming_host;
 mod textproc;
 mod wordfix;
 
@@ -22,6 +24,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     lexicon::register(m)?;
     notify::register(m)?;
     phonetic::register(m)?;
+    streaming::register(m)?;
     textproc::register(m)?;
     wordfix::register(m)?;
     Ok(())

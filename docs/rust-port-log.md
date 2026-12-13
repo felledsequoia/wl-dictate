@@ -26,6 +26,7 @@ this and `git log --oneline -20` at the start of every session.
 | textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | done | 2bb80f5 | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
 | config.py (from_dict: type checks, merge, validation) | wldictate-core::config | done (dataclasses, paths, load/save stay Python until step 7) | 4b8d4e0 | parity: 20,000 generated raw configs (17,406 with warnings, 181 warning kinds) + real config.json: dict, value types and warnings identical; from_dict 123→93 µs |
 | trimcut.py, coverage.py | wldictate-core::{trimcut,coverage,npcompat} | done | 96cb408 | parity: 2 replay recordings (305 real decode windows: every coverage value, mask and gap_cut identical) + 1,500 generated windows × coverage, 2,000 × gap_cut, 3,000 candidate_indices, 1,000 verify_cut; lost_speech 178→156 µs, gap_cut 10.9→4.6 µs on a 10 s window (zero-copy buffer, core at opt-level 3) |
+| streaming.py (StreamingSession) | wldictate-core::streaming | done | TBD | replay parity: both recordings byte-identical to the reference (208 + 163 output events); full pytest unchanged and passing; 46 Rust tests; replay wall time 0.097 vs 0.103 s (commit_rollover), 0.084 vs 0.067 s (correcting_trim; Python callbacks dominate, not measured further). Decode thread is native (GIL released while waiting); formatter, emitter, transcriber still Python |
 
 ## Deviations from the harness
 
@@ -61,6 +62,15 @@ this and `git log --oneline -20` at the start of every session.
   behind CorrectingEmitter + RenderProxy) played in real time. Replay is
   deterministic: decodes run when the recording says they finished, the
   pool's `done()`/`result()` answers and the decode timer are replayed.
+
+- streaming: `_normalize` uses `unicode-normalization` NFKC plus a
+  casefold table generated from Python (`utils/gen_casefold.py`, Unicode
+  16, 1,557 entries); regenerate when Python's Unicode version changes.
+  The session is generic over `Host`/`Executor`; the PyO3 wrapper accepts
+  `_pool`/`_timer` (replay) or honours a patched module
+  `ThreadPoolExecutor`/`time` (recorder). Private attributes the unchanged
+  tests reach into (`_inflight`, `_speculative`, `_buffer`, `_trimmed_raw`,
+  `_transcriber`, `_emitter`, `_on_error`, `_split_context`) are exposed.
 
 - config: Python ints beyond i128 travel as decimal text (`Raw::BigInt`).
   An int above ~1.8e308 in a float field made Python's `float()` raise
@@ -109,3 +119,10 @@ every generated input.
   active, `{"ev": "ready"}`, `wake word ready`, native mapped in both
   processes. Step 1 complete. Next: the three logged bug fixes (separate
   commits), then step 2.
+- 2026-12-13 (4): trimcut/coverage (see table), streaming. Gates:
+  cargo fmt --check, clippy -D warnings, cargo test (46 Rust tests), full
+  pytest, ruff check (ruff format --check: 49 files pre-existing at HEAD,
+  new files formatted), replay parity on both recordings,
+  `./build-pyinstaller.sh` ok, guards pass, binary 83,685,128 bytes.
+  Smoke: service active, `{"ev": "ready"}`, `wake word ready`,
+  `wldictate_native` mapped in tray and worker. Next: emitter/render.

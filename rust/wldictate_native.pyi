@@ -1,7 +1,7 @@
 """wl-dictate Rust core (rust/), built as wldictate_native. One section per ported module."""
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Protocol
+from typing import Any, Protocol
 
 # wldictate/notify.py
 
@@ -133,3 +133,49 @@ def verify_cut(
     normalize: Callable[[str], str],
 ) -> bool:
     """True if decode hears left_word last before cut and right_word first after it."""
+
+# wldictate/streaming.py
+
+FINAL_DECODE_TIMEOUT_S: float
+
+def streaming_normalize(text: str) -> str:
+    """Normalization for word agreement: compare by content, not rendering."""
+
+class DecodeFuture:
+    """A native decode job (``concurrent.futures.Future`` subset)."""
+    def done(self) -> bool: ...
+    def result(self, timeout: float | None = None) -> list[Any]: ...
+
+class StreamingSession:
+    """One engine instance per audio session; handles many utterances."""
+    def __init__(
+        self,
+        transcriber: Any,
+        formatter: Any,
+        emitter: Any,
+        *,
+        infer_interval_s: float = 0.5,
+        min_infer_interval_s: float | None = None,
+        min_new_audio_s: float = 0.3,
+        max_buffer_s: float = 12.0,
+        min_speech_s: float = 0.3,
+        streaming_enabled: bool = True,
+        correcting: bool = False,
+        tail_confidence_min: float = 0.3,
+        verify_trims: bool = False,
+        audio_context_s: float = 0.0,
+        hold_period_s: float = 0.0,
+        on_commit: Callable[[str], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
+        clock: Callable[[], float] | None = None,
+        _pool: Callable[..., Any] | None = None,
+        _timer: Any = None,
+    ) -> None: ...
+    def start_utterance(self, carry: bool = False) -> None: ...
+    def feed(self, frames: Iterable[object]) -> None: ...
+    def tick(self) -> None: ...
+    def speculate_final(self) -> None: ...
+    def cancel_speculation(self) -> None: ...
+    def finalize(self) -> str | None: ...
+    def discard_pending_period(self) -> None: ...
+    def stop(self) -> None: ...
