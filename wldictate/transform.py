@@ -9,9 +9,9 @@ place via the CorrectingEmitter.
 Two backends:
 
 - ``openai``  ; any OpenAI-compatible server (local llama.cpp ``llama-server``,
-                 OpenRouter, ...), via the official ``openai`` SDK.
-- ``anthropic``; the Anthropic API via the official ``anthropic`` SDK (never
-                 through an OpenAI-compatible shim).
+                 OpenRouter, ...), via ``/chat/completions`` over plain HTTP.
+- ``anthropic``; the Anthropic Messages API over plain HTTP (never through
+                 an OpenAI-compatible shim).
 
 Threading model: the LLM call (and context capture) run on a private
 single-worker executor; only strings cross the boundary. All emitter/formatter
@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclasses_field
 from typing import Callable, Protocol
 
+from . import httpclient
 from .config import ContextualConfig, ContextualProfile
 from .emitter import CorrectingEmitter, _guess_wayland_env, focused_window
 from .notify import notify
@@ -353,19 +354,37 @@ class OpenAICompatBackend:
     """OpenAI-compatible chat completions: llama.cpp llama-server, OpenRouter."""
 
     def __init__(self, base_url: str, api_key: str, timeout_s: float) -> None:
-        from openai import OpenAI  # lazy: standard mode never imports this
-
         self._is_openrouter = "openrouter.ai" in base_url
         # Prewarm only makes sense (and is free) against a local server; the
         # screenshot privacy default ("local") also keys off this.
         self.is_local = base_url.startswith(("http://127.", "http://localhost"))
-        # The SDK requires a non-empty key; local llama-server ignores it.
-        self._client = OpenAI(
-            base_url=base_url,
-            api_key=api_key or "none",
-            timeout=timeout_s,
-            max_retries=0,
+        self._url = base_url.rstrip("/") + "/chat/completions"
+        # Local llama-server needs no key; send none rather than a dummy.
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._timeout_s = timeout_s
+
+    def _post(self, body: dict) -> dict:
+        return httpclient.post_json(
+            self._url, body, headers=self._headers, timeout_s=self._timeout_s
         )
+
+    def _stream(self, body: dict):
+        for _event, data in httpclient.stream_sse(
+            self._url, body, headers=self._headers, timeout_s=self._timeout_s
+        ):
+            yield data
+
+    def _body(self, system: str, messages: list[dict], model: str, max_tokens: int) -> dict:
+        body = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system}, *messages],
+        }
+        if self._is_openrouter:
+            # Reasoning models (e.g. nemotron ...:reasoning) must not leak
+            # their chain of thought into the typed text.
+            body["reasoning"] = {"exclude": True}
+        return body
 
     def prewarm(self, system: str, messages: list[dict], *, model: str) -> None:
         """Speculative prefill: process system+history+context into the
@@ -375,54 +394,38 @@ class OpenAICompatBackend:
         """
         if not self.is_local:
             return
-        self._client.chat.completions.create(
-            model=model,
-            max_tokens=1,
-            messages=[{"role": "system", "content": system}, *messages],
-        )
+        self._post(self._body(system, messages, model, 1))
 
     def complete(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ) -> str:
-        extra_body = {}
-        if self._is_openrouter:
-            # Reasoning models (e.g. nemotron ...:reasoning) must not leak
-            # their chain of thought into the typed text.
-            extra_body["reasoning"] = {"exclude": True}
-        response = self._client.chat.completions.create(
-            model=model,
-            max_tokens=max_tokens,
-            messages=[{"role": "system", "content": system}, *messages],
-            extra_body=extra_body or None,
-        )
-        choice = response.choices[0] if response.choices else None
-        if choice is not None and getattr(choice, "finish_reason", None) == "length":
+        reply = self._post(self._body(system, messages, model, max_tokens))
+        choices = reply.get("choices") or []
+        choice = choices[0] if choices else None
+        if choice is None:
+            return ""
+        if choice.get("finish_reason") == "length":
             raise TransformTruncated("output hit max_output_tokens mid-rewrite")
-        return (choice.message.content or "") if choice else ""
+        return (choice.get("message") or {}).get("content") or ""
 
     def complete_stream(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ):
-        extra_body = {}
-        if self._is_openrouter:
-            extra_body["reasoning"] = {"exclude": True}
-        stream = self._client.chat.completions.create(
-            model=model,
-            max_tokens=max_tokens,
-            messages=[{"role": "system", "content": system}, *messages],
-            extra_body=extra_body or None,
-            stream=True,
-        )
+        body = self._body(system, messages, model, max_tokens)
+        body["stream"] = True
         finish_reason = None
-        for chunk in stream:
-            if not chunk.choices:
+        for chunk in self._stream(body):
+            if chunk.get("error"):
+                raise httpclient.HttpError(f"stream error: {chunk['error']}")
+            choices = chunk.get("choices") or []
+            if not choices:
                 continue
-            choice = chunk.choices[0]
-            if getattr(choice, "finish_reason", None):
-                finish_reason = choice.finish_reason
-            delta = getattr(choice, "delta", None)
-            if delta is not None and delta.content:
-                yield delta.content
+            choice = choices[0]
+            if choice.get("finish_reason"):
+                finish_reason = choice["finish_reason"]
+            content = (choice.get("delta") or {}).get("content")
+            if content:
+                yield content
         if finish_reason == "length":
             raise TransformTruncated("output hit max_output_tokens mid-rewrite")
 
@@ -440,7 +443,7 @@ class OpenAICompatBackend:
 
 
 class AnthropicBackend:
-    """Anthropic API via the official SDK.
+    """Anthropic Messages API over plain HTTP.
 
     Caching parity with the llama.cpp path: the (session-stable) system
     prompt and the per-utterance context prefix carry ``cache_control``
@@ -454,12 +457,21 @@ class AnthropicBackend:
     """
 
     is_local = False
+    URL = "https://api.anthropic.com/v1/messages"
+    API_VERSION = "2023-06-01"
 
     def __init__(self, api_key: str, timeout_s: float) -> None:
-        import anthropic  # lazy
+        self._headers = {"x-api-key": api_key, "anthropic-version": self.API_VERSION}
+        self._timeout_s = timeout_s
 
-        self._client = anthropic.Anthropic(
-            api_key=api_key, timeout=timeout_s, max_retries=0
+    def _post(self, body: dict) -> dict:
+        return httpclient.post_json(
+            self.URL, body, headers=self._headers, timeout_s=self._timeout_s
+        )
+
+    def _stream(self, body: dict):
+        yield from httpclient.stream_sse(
+            self.URL, body, headers=self._headers, timeout_s=self._timeout_s
         )
 
     @staticmethod
@@ -474,6 +486,14 @@ class AnthropicBackend:
             }
         ]
 
+    def _body(self, system: str, messages: list[dict], model: str, max_tokens: int) -> dict:
+        return {
+            "model": model,
+            "max_tokens": max_tokens,
+            "system": self._system_blocks(system),
+            "messages": messages,
+        }
+
     def prewarm(
         self, system: str, messages: list[dict], *, model: str
     ) -> None:
@@ -482,40 +502,37 @@ class AnthropicBackend:
         immediately with no output tokens billed. Costs one cache write of
         system+history+context per utterance, repaid by the real request's
         cache read and its lower time-to-first-token."""
-        self._client.messages.create(
-            model=model,
-            max_tokens=0,
-            system=self._system_blocks(system),
-            messages=messages,
-        )
+        self._post(self._body(system, messages, model, 0))
 
     def complete(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ) -> str:
-        response = self._client.messages.create(
-            model=model,
-            max_tokens=max_tokens,
-            system=self._system_blocks(system),
-            messages=messages,
-        )
-        if getattr(response, "stop_reason", None) == "max_tokens":
+        reply = self._post(self._body(system, messages, model, max_tokens))
+        if reply.get("stop_reason") == "max_tokens":
             raise TransformTruncated("output hit max_output_tokens mid-rewrite")
-        return "".join(b.text for b in response.content if b.type == "text")
+        return "".join(
+            b.get("text", "") for b in reply.get("content") or [] if b.get("type") == "text"
+        )
 
     def complete_stream(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ):
-        with self._client.messages.stream(
-            model=model,
-            max_tokens=max_tokens,
-            system=self._system_blocks(system),
-            messages=messages,
-        ) as stream:
-            for text in stream.text_stream:
-                yield text
-            final = stream.get_final_message()
-            if getattr(final, "stop_reason", None) == "max_tokens":
-                raise TransformTruncated("output hit max_output_tokens mid-rewrite")
+        body = self._body(system, messages, model, max_tokens)
+        body["stream"] = True
+        stop_reason = None
+        for event, data in self._stream(body):
+            kind = data.get("type", event)
+            if kind == "error":
+                err = data.get("error") or {}
+                raise httpclient.HttpError(f"stream error: {err.get('message', err)}")
+            if kind == "content_block_delta":
+                delta = data.get("delta") or {}
+                if delta.get("type") == "text_delta" and delta.get("text"):
+                    yield delta["text"]
+            elif kind == "message_delta":
+                stop_reason = (data.get("delta") or {}).get("stop_reason") or stop_reason
+        if stop_reason == "max_tokens":
+            raise TransformTruncated("output hit max_output_tokens mid-rewrite")
 
     @staticmethod
     def user_content(prefix: str, transcript: str, screenshot: bytes | None):
@@ -704,7 +721,7 @@ class Transformer:
             )
         except TransformError:
             raise  # already precise (e.g. TransformTruncated)
-        except Exception as e:  # SDK errors, timeouts, network
+        except Exception as e:  # HTTP errors, timeouts, network
             raise TransformError(f"{type(e).__name__}: {e}") from e
         text = _clean_output(raw)
         if not text:
@@ -745,7 +762,7 @@ class Transformer:
             )
         except TransformError:
             raise  # already precise (e.g. TransformTruncated)
-        except Exception as e:  # SDK errors, timeouts, network
+        except Exception as e:  # HTTP errors, timeouts, network
             raise TransformError(f"{type(e).__name__}: {e}") from e
 
 

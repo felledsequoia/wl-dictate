@@ -8,9 +8,6 @@ dependencies = [
     "sounddevice>=0.5",
     "numpy>=2.0",
     "faster-whisper>=1.2",
-    # Contextual dictation backends (lazily imported; worker cold-start unaffected)
-    "openai>=1.60",
-    "anthropic>=0.45",
     "onnxruntime-gpu>=1.32",
     "onnx-asr[hub]>=0.13",
     "sherpa-onnx>=1.12",

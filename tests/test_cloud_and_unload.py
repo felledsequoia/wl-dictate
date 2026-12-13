@@ -21,20 +21,16 @@ SR = 16000
 # ── Cloud transcriber ────────────────────────────────────────────────────────
 
 
-class FakeTranscriptions:
+class FakeSender:
+    """Stands in for the multipart POST: records (fields, wav) per call."""
+
     def __init__(self, reply="Hello, world."):
         self.reply = reply
         self.calls = []
 
-    def create(self, **kwargs):
-        self.calls.append(kwargs)
-        return type("R", (), {"text": self.reply})()
-
-
-class FakeClient:
-    def __init__(self, reply="Hello, world."):
-        self.audio = type("A", (), {})()
-        self.audio.transcriptions = FakeTranscriptions(reply)
+    def __call__(self, fields, wav):
+        self.calls.append((fields, wav))
+        return {"text": self.reply}
 
 
 def test_encode_wav_roundtrip():
@@ -52,24 +48,23 @@ def test_text_to_words_keeps_punctuation_and_spans_audio():
 
 
 def test_cloud_transcribe_sends_one_wav_request():
-    client = FakeClient()
+    sender = FakeSender()
     t = CloudTranscriber("https://x/v1", "whisper-large-v3-turbo", "k", language="en",
-                         client=client)
+                         sender=sender)
     words = t.transcribe(np.zeros(SR, np.float32), final=True, prompt="ctx")
-    call = client.audio.transcriptions.calls[0]
-    assert call["model"] == "whisper-large-v3-turbo"
-    assert call["language"] == "en" and call["prompt"] == "ctx"
-    assert call["file"][0] == "audio.wav" and call["file"][1][:4] == b"RIFF"
+    fields, wav = sender.calls[0]
+    assert fields["model"] == "whisper-large-v3-turbo"
+    assert fields["language"] == "en" and fields["prompt"] == "ctx"
+    assert fields["response_format"] == "json" and wav[:4] == b"RIFF"
     assert "".join(w.text for w in words) == " Hello, world."
     assert t.live_decodes is False
     assert t.transcribe(np.zeros(0, np.float32)) == []  # no request for nothing
-    assert len(client.audio.transcriptions.calls) == 1
+    assert len(sender.calls) == 1
 
 
 def test_cloud_recognize_chunks_long_audio(monkeypatch):
     monkeypatch.setattr("wldictate.cloud.CLOUD_CHUNK_S", 1.0)
-    client = FakeClient("part")
-    t = CloudTranscriber("u", "m", "k", client=client)
+    t = CloudTranscriber("u", "m", "k", sender=FakeSender("part"))
     assert t.recognize(np.zeros(int(2.5 * SR), np.float32)) == "part part part"
 
 

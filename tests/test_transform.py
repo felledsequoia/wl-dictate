@@ -237,27 +237,24 @@ def test_openrouter_gets_reasoning_exclude(monkeypatch):
 
     captured = {}
 
-    class FakeCompletions:
-        def create(self, **kwargs):
-            captured.update(kwargs)
-            msg = SimpleNamespace(content="out")
-            return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+    def fake_post(self, body):
+        captured.clear()
+        captured.update(body)
+        return {"choices": [{"message": {"content": "out"}, "finish_reason": "stop"}]}
 
-    def fake_client(self, base_url, api_key, timeout_s):
-        self._is_openrouter = "openrouter.ai" in base_url
-        self._client = SimpleNamespace(
-            chat=SimpleNamespace(completions=FakeCompletions())
-        )
-
-    monkeypatch.setattr(OpenAICompatBackend, "__init__", fake_client)
+    monkeypatch.setattr(OpenAICompatBackend, "_post", fake_post)
     b = OpenAICompatBackend("https://openrouter.ai/api/v1", "k", 5.0)
-    assert b.complete("s", "u", model="m", max_tokens=10) == "out"
-    assert captured["extra_body"] == {"reasoning": {"exclude": True}}
+    assert b.complete("s", [], model="m", max_tokens=10) == "out"
+    assert captured["reasoning"] == {"exclude": True}
+    assert b._url == "https://openrouter.ai/api/v1/chat/completions"
+    assert b._headers == {"Authorization": "Bearer k"}
 
-    captured.clear()
-    b = OpenAICompatBackend("http://127.0.0.1:8890/v1", "", 5.0)
-    b.complete("s", "u", model="m", max_tokens=10)
-    assert captured["extra_body"] is None
+    b = OpenAICompatBackend("http://127.0.0.1:8890/v1/", "", 5.0)
+    b.complete("s", [], model="m", max_tokens=10)
+    assert "reasoning" not in captured
+    assert b._url == "http://127.0.0.1:8890/v1/chat/completions"
+    assert b._headers == {}  # local server: no key sent
+    assert captured["messages"][0] == {"role": "system", "content": "s"}
 
 
 # ── preamble/label stripping ─────────────────────────────────────────────────
@@ -325,28 +322,54 @@ def test_anthropic_user_content_splits_prefix_and_transcript():
 def test_anthropic_prewarm_sends_zero_max_tokens(monkeypatch):
     from wldictate.transform import AnthropicBackend
 
-    backend = AnthropicBackend.__new__(AnthropicBackend)
-
-    class Messages:
-        def __init__(self):
-            self.kw = None
-
-        def create(self, **kw):
-            self.kw = kw
-            return SimpleNamespace(content=[])
-
-    class Client:
-        def __init__(self):
-            self.messages = Messages()
-
-    from types import SimpleNamespace
-
-    backend._client = Client()
+    sent = []
+    monkeypatch.setattr(AnthropicBackend, "_post", lambda self, body: sent.append(body) or {})
+    backend = AnthropicBackend("key", 5.0)
     backend.prewarm("SYS", [{"role": "user", "content": "ctx"}], model="claude-x")
-    kw = backend._client.messages.kw
+    kw = sent[0]
     assert kw["max_tokens"] == 0  # prefill-only: writes the cache, no output
     assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert kw["model"] == "claude-x"
+    assert backend._headers["anthropic-version"] == AnthropicBackend.API_VERSION
+
+
+def test_anthropic_complete_and_stream_parse_replies(monkeypatch):
+    from wldictate.httpclient import HttpError
+    from wldictate.transform import AnthropicBackend, TransformTruncated
+
+    reply = {
+        "content": [{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "Hi."}],
+        "stop_reason": "end_turn",
+    }
+    monkeypatch.setattr(AnthropicBackend, "_post", lambda self, body: reply)
+    backend = AnthropicBackend("key", 5.0)
+    assert backend.complete("s", [], model="m", max_tokens=5) == "Hi."
+    reply["stop_reason"] = "max_tokens"
+    with pytest.raises(TransformTruncated):
+        backend.complete("s", [], model="m", max_tokens=5)
+
+    def delta(text):
+        return ("content_block_delta", {"type": "content_block_delta",
+                                        "delta": {"type": "text_delta", "text": text}})
+
+    events = [
+        ("message_start", {"type": "message_start"}),
+        delta("Hel"),
+        ("ping", {"type": "ping"}),
+        delta("lo"),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+    ]
+    monkeypatch.setattr(AnthropicBackend, "_stream", lambda self, body: iter(events))
+    assert list(backend.complete_stream("s", [], model="m", max_tokens=5)) == ["Hel", "lo"]
+
+    events[-1] = ("message_delta", {"type": "message_delta",
+                                    "delta": {"stop_reason": "max_tokens"}})
+    with pytest.raises(TransformTruncated):
+        list(backend.complete_stream("s", [], model="m", max_tokens=5))
+
+    events[:] = [("error", {"type": "error", "error": {"message": "overloaded"}})]
+    with pytest.raises(HttpError, match="overloaded"):
+        list(backend.complete_stream("s", [], model="m", max_tokens=5))
 
 
 def test_prewarm_and_real_request_share_identical_prefix(monkeypatch):
@@ -392,30 +415,27 @@ def test_prewarm_and_real_request_share_identical_prefix(monkeypatch):
 # ── max_tokens truncation must fail loudly, never apply a cut-off rewrite ────
 
 
-def _fake_openai_backend(monkeypatch, completions):
+def _fake_openai_backend(monkeypatch, reply=None, chunks=None):
     from wldictate.transform import OpenAICompatBackend
 
-    def fake_init(self, base_url, api_key, timeout_s):
-        self._is_openrouter = False
-        self._client = SimpleNamespace(
-            chat=SimpleNamespace(completions=completions)
-        )
+    def fake_stream(self, body):
+        assert body.get("stream") is True
+        return iter(chunks or [])
 
-    monkeypatch.setattr(OpenAICompatBackend, "__init__", fake_init)
+    monkeypatch.setattr(OpenAICompatBackend, "_post", lambda self, body: reply)
+    monkeypatch.setattr(OpenAICompatBackend, "_stream", fake_stream)
     return OpenAICompatBackend("http://127.0.0.1:8890/v1", "", 5.0)
+
+
+def _chunk(content=None, finish=None):
+    return {"choices": [{"delta": {"content": content}, "finish_reason": finish}]}
 
 
 def test_openai_complete_raises_on_length_finish(monkeypatch):
     from wldictate.transform import TransformTruncated
 
-    class Completions:
-        def create(self, **kwargs):
-            msg = SimpleNamespace(content="cut off mid-")
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=msg, finish_reason="length")]
-            )
-
-    b = _fake_openai_backend(monkeypatch, Completions())
+    reply = {"choices": [{"message": {"content": "cut off mid-"}, "finish_reason": "length"}]}
+    b = _fake_openai_backend(monkeypatch, reply=reply)
     with pytest.raises(TransformTruncated):
         b.complete("s", [], model="m", max_tokens=10)
 
@@ -423,18 +443,8 @@ def test_openai_complete_raises_on_length_finish(monkeypatch):
 def test_openai_stream_raises_on_length_finish(monkeypatch):
     from wldictate.transform import TransformTruncated
 
-    def chunk(content=None, finish=None):
-        delta = SimpleNamespace(content=content)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(delta=delta, finish_reason=finish)]
-        )
-
-    class Completions:
-        def create(self, **kwargs):
-            assert kwargs.get("stream") is True
-            return iter([chunk("Hello "), chunk("wor"), chunk(finish="length")])
-
-    b = _fake_openai_backend(monkeypatch, Completions())
+    chunks = [_chunk("Hello "), _chunk("wor"), _chunk(finish="length")]
+    b = _fake_openai_backend(monkeypatch, chunks=chunks)
     got = []
     with pytest.raises(TransformTruncated):
         for delta in b.complete_stream("s", [], model="m", max_tokens=10):
@@ -443,17 +453,8 @@ def test_openai_stream_raises_on_length_finish(monkeypatch):
 
 
 def test_openai_stream_ok_on_stop_finish(monkeypatch):
-    def chunk(content=None, finish=None):
-        delta = SimpleNamespace(content=content)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(delta=delta, finish_reason=finish)]
-        )
-
-    class Completions:
-        def create(self, **kwargs):
-            return iter([chunk("Complete."), chunk(finish="stop")])
-
-    b = _fake_openai_backend(monkeypatch, Completions())
+    chunks = [{"choices": []}, _chunk("Complete."), _chunk(finish="stop")]
+    b = _fake_openai_backend(monkeypatch, chunks=chunks)
     assert list(b.complete_stream("s", [], model="m", max_tokens=10)) == [
         "Complete."
     ]

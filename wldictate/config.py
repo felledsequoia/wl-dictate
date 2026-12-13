@@ -181,8 +181,8 @@ class ContextualProfile:
     """One LLM endpoint for contextual dictation.
 
     backend "openai" is any OpenAI-compatible server (local llama.cpp
-    llama-server, OpenRouter, ...); backend "anthropic" uses the official
-    Anthropic SDK. The API key is read from ``api_key_file`` (preferred;
+    llama-server, OpenRouter, ...); backend "anthropic" uses the
+    Anthropic Messages API. The API key is read from ``api_key_file`` (preferred;
     systemd-friendly; ``~`` is expanded) or the ``api_key_env`` environment
     variable. Both empty means no key (fine for a local server).
     """

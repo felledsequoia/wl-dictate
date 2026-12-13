@@ -15,16 +15,20 @@ from __future__ import annotations
 
 import io
 import wave
-from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 
+from . import httpclient
 from .transcriber import SAMPLE_RATE, Transcriber, Word
 
 #: Upload chunk length for long batch recordings (25 MB request limits:
 #: 300 s of 16 kHz 16-bit mono is ~9.6 MB).
 CLOUD_CHUNK_S = 300.0
-_MAX_RETRIES = 1  # one retry (the SDK backs off with jitter)
+_MAX_RETRIES = 1  # one retry, with jittered backoff (httpclient.with_retries)
+
+#: ``(form fields, wav bytes) -> reply JSON``: one transcription request.
+Sender = Callable[[dict[str, str], bytes], dict]
 
 
 def encode_wav(audio: np.ndarray) -> bytes:
@@ -50,9 +54,7 @@ def text_to_words(text: str, duration_s: float) -> list[Word]:
     if not tokens:
         return []
     step = duration_s / len(tokens)
-    return [
-        Word(f" {tok}", i * step, (i + 1) * step) for i, tok in enumerate(tokens)
-    ]
+    return [Word(f" {tok}", i * step, (i + 1) * step) for i, tok in enumerate(tokens)]
 
 
 class CloudTranscriber(Transcriber):
@@ -69,45 +71,45 @@ class CloudTranscriber(Transcriber):
         *,
         timeout_s: float = 10.0,
         language: str = "",
-        client: Any = None,
+        sender: Sender | None = None,
     ) -> None:
         self._model_name = model
         self._language = language
         self._timeout_s = timeout_s
-        self._base_url = base_url
+        self._url = base_url.rstrip("/") + "/audio/transcriptions"
         self._api_key = api_key
-        self._client = client  # tests inject a fake
+        self._sender = sender  # tests inject a fake
         self.device = "cloud"
 
     def load(self) -> None:
-        if self._client is None:
-            from openai import OpenAI
-
-            self._client = OpenAI(
-                base_url=self._base_url,
-                api_key=self._api_key,
-                timeout=self._timeout_s,
-                max_retries=_MAX_RETRIES,
-            )
+        if self._sender is None:
+            self._sender = self._post
 
     def warmup(self) -> float:
         return 0.0  # nothing local to warm; a probe request would cost money
 
+    def _post(self, fields: dict[str, str], wav: bytes) -> dict:
+        return httpclient.with_retries(
+            lambda: httpclient.post_multipart(
+                self._url,
+                fields,
+                {"file": ("audio.wav", wav, "audio/wav")},
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                timeout_s=self._timeout_s,
+            ),
+            _MAX_RETRIES,
+        )
+
     def _request(self, audio: np.ndarray, prompt: str | None) -> str:
-        if self._client is None:
+        if self._sender is None:
             raise RuntimeError("cloud client not loaded")
-        kwargs: dict[str, Any] = {
-            "model": self._model_name,
-            "file": ("audio.wav", encode_wav(audio), "audio/wav"),
-            "response_format": "json",
-        }
+        fields = {"model": self._model_name, "response_format": "json"}
         if self._language:
-            kwargs["language"] = self._language
+            fields["language"] = self._language
         if prompt:
-            kwargs["prompt"] = prompt
-        result = self._client.audio.transcriptions.create(**kwargs)
-        text = result if isinstance(result, str) else getattr(result, "text", "")
-        return (text or "").strip()
+            fields["prompt"] = prompt
+        text = self._sender(fields, encode_wav(audio)).get("text")
+        return text.strip() if isinstance(text, str) else ""
 
     def transcribe(
         self, audio: np.ndarray, *, final: bool = False, prompt: str | None = None
@@ -119,7 +121,9 @@ class CloudTranscriber(Transcriber):
     def recognize(self, audio: np.ndarray) -> str:
         """Whole-recording decode (parakeet-batch engine on a CPU machine)."""
         step = int(CLOUD_CHUNK_S * SAMPLE_RATE)
-        parts = [self._request(audio[i : i + step], None) for i in range(0, len(audio), step)]
+        parts = [
+            self._request(audio[i : i + step], None) for i in range(0, len(audio), step)
+        ]
         return " ".join(p for p in parts if p)
 
 
