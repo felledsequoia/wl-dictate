@@ -1,6 +1,6 @@
 """wl-dictate Rust core (rust/), built as wldictate_native. One section per ported module."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 # wldictate/notify.py
 
@@ -46,3 +46,19 @@ def parse_rules(text: str) -> dict[str, str]:
 
 def format_rules(rules: Mapping[object, object]) -> str:
     """A mapping to heard -> wanted lines."""
+
+# wldictate/lexicon.py
+
+class LexiconMatcher:
+    """Indexed lexicon; apply corrects text. Immutable once built."""
+
+    def __new__(
+        cls, entries: Iterable[object], common: Iterable[str], frequent: Iterable[str]
+    ): ...
+    @property
+    def size(self) -> int: ...
+    def __bool__(self) -> bool: ...
+    def apply(self, text: str) -> str: ...
+
+def letters(text: str) -> str:
+    """text lowercased, letters a-z only."""

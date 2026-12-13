@@ -8,6 +8,7 @@ import pytest
 native = pytest.importorskip("wldictate_native")
 
 from tests.py_reference import commands as py_commands  # noqa: E402
+from tests.py_reference import lexicon as py_lexicon  # noqa: E402
 from tests.py_reference import phonetic as py_phonetic  # noqa: E402
 from tests.py_reference import wordfix as py_wordfix  # noqa: E402
 
@@ -276,3 +277,97 @@ def test_wordfix_module_uses_native():
 
     assert wordfix.WordFixer is native.WordFixer
     assert isinstance(wordfix.EMPTY, native.WordFixer) and not wordfix.EMPTY
+
+
+LEX_ENTRIES = [
+    "harvestr",
+    "wl-dictate",
+    "Hyprland",
+    "vLLM",
+    "parakeet",
+    "Parakeets",
+    "kubernetes",
+    "harvestor",
+    "harvestar",
+    "Nothingnew",
+    "Ratelimit",
+    "ixud",
+    "Plexamp",
+    "swaync",
+    "felledsequoia",
+    "onnxruntime",
+    "  spaced   entry ",
+    "abc",
+    "O'Neill",
+    "wl dictate",
+]
+LEX_HEARD = [
+    "harvester",
+    "harvesters",
+    "Harvester's",
+    "wild",
+    "dictate",
+    "hyperland",
+    "Hyperland",
+    "the",
+    "only",
+    "rate",
+    "limit",
+    "nothing",
+    "new",
+    "parakeets",
+    "para",
+    "keet",
+    "cuban",
+    "eighties",
+    "plex",
+    "amp",
+    "sway",
+    "NC",
+    "felled",
+    "sequoia",
+    "o'neill",
+    "x-ray",
+    "market",
+    "a",
+    "harvestrs",
+    "harvestors",
+    "onyx",
+    "runtime",
+]
+LEX_GAPS = [" ", "  ", "\n", ", ", ". ", "-", "\u00a0", "\x1c", "' ", "\u2019"]
+
+
+def test_lexicon_parity():
+    rng = random.Random(SEED + 5)
+    common_sets = [frozenset(), frozenset({"market", "harvester", "the", "only"}), None]
+    bad = []
+    for _ in range(300):
+        entries = rng.sample(LEX_ENTRIES, rng.randint(0, 8))
+        common = rng.choice(common_sets)
+        rust = __import__("wldictate.lexicon", fromlist=["x"]).LexiconMatcher(
+            entries, common
+        )
+        py = py_lexicon.LexiconMatcher(entries, common)
+        if (rust.size, bool(rust)) != (py.size, bool(py)):
+            bad.append(("size", entries))
+        for _ in range(20):
+            text = "".join(
+                rng.choice(LEX_HEARD) + rng.choice(LEX_GAPS)
+                for _ in range(rng.randint(0, 6))
+            )
+            if rust.apply(text) != py.apply(text):
+                bad.append((entries, common, text, rust.apply(text), py.apply(text)))
+    assert not bad, bad[:3]
+
+
+def test_letters_parity():
+    for text in _phonetic_cases()[:5000]:
+        assert native.letters(text) == py_lexicon.letters(text), text
+
+
+def test_lexicon_module_uses_native():
+    from wldictate import lexicon
+
+    assert issubclass(lexicon.LexiconMatcher, native.LexiconMatcher)
+    assert lexicon.LexiconMatcher(["harvestr"]).apply("the harvester") == "the harvestr"

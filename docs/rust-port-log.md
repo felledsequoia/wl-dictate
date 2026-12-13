@@ -21,7 +21,8 @@ this and `git log --oneline -20` at the start of every session.
 | notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
 | commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
 | phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
-| wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | see git log | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
+| wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | 1c63177 | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
+| lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | switched (fallback until step 1 ends; load_common file read stays Python) | see git log | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
 
 ## Deviations from the harness
 

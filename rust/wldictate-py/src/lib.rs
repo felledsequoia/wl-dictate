@@ -5,6 +5,7 @@
 use pyo3::prelude::*;
 
 mod commands;
+mod lexicon;
 mod notify;
 mod phonetic;
 mod wordfix;
@@ -12,6 +13,7 @@ mod wordfix;
 #[pymodule]
 fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     commands::register(m)?;
+    lexicon::register(m)?;
     notify::register(m)?;
     phonetic::register(m)?;
     wordfix::register(m)?;

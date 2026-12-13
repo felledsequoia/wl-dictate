@@ -22,6 +22,12 @@ capitalises sentence starts afterwards, as it does for Word fixes).
 
 Pure and deterministic (same text in, same text out), as the live correcting
 mode re-renders the whole draft on every update.
+
+``LexiconMatcher`` and ``letters`` are implemented in Rust
+(``rust/wldictate-core/src/lexicon.rs``); this module still reads the
+common-words file. The Python versions below are the fallback for source
+runs without the native module; they are deleted when port step 1 is
+complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -201,3 +207,20 @@ class LexiconMatcher:
 
 def _plain_gap(gap: str) -> bool:
     return bool(gap) and gap.isspace()
+
+
+try:
+    import wldictate_native as _native
+except ImportError:  # native module not built: Python versions above
+    pass
+else:
+    letters = _native.letters  # noqa: F811
+
+    class LexiconMatcher(_native.LexiconMatcher):  # noqa: F811
+        """Indexed lexicon; :meth:`apply` corrects text. Immutable once built."""
+
+        __slots__ = ()
+
+        def __new__(cls, entries: Iterable[str], common: frozenset[str] | None = None):
+            common = load_common() if common is None else common
+            return super().__new__(cls, entries, common, load_common(SPAN_RANK))
