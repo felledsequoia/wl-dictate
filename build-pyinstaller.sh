@@ -72,6 +72,10 @@ if mods:
     sys.exit(f"ERROR: excluded Python packages bundled: {mods}")
 if "wldictate/assets/silero_vad_v6.onnx" not in toc:
     sys.exit("ERROR: silero VAD model missing from the bundle")
+# Rust module (rust/wldictate-io). Missing means notify.py silently fell
+# back to notify-send: build from a venv made with plain `uv sync`.
+if not any(n.startswith("wldictate_io/") and n.endswith(".so") for n in toc):
+    sys.exit("ERROR: wldictate_io (Rust) missing from the bundle: run uv sync with cargo installed")
 print(f"==> {path}: checks passed")
 EOF
 (cd dist && sha256sum "$NAME" > "$NAME.sha256")

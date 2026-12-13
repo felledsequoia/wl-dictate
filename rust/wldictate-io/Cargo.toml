@@ -1,0 +1,21 @@
+[package]
+name = "wldictate-io"
+version = "1.8.0"
+edition = "2024"
+description = "System I/O for wl-dictate, loaded from Python through PyO3"
+license = "MIT"
+publish = false
+
+[lib]
+name = "wldictate_io"
+crate-type = ["cdylib"]
+
+[dependencies]
+notify-rust = "4.19.0"
+pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

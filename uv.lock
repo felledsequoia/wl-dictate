@@ -744,6 +744,7 @@ wheels = [
 name = "wl-dictate"
 version = "1.8.0"
 source = { virtual = "." }
+default-groups = ["dev", "native"]
 dependencies = [
     { name = "faster-whisper" },
     { name = "numpy" },
@@ -758,6 +759,9 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+]
+native = [
+    { name = "wldictate-io" },
 ]
 
 [package.metadata]
@@ -774,3 +778,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]
+native = [{ name = "wldictate-io", directory = "rust/wldictate-io" }]
+
+[[package]]
+name = "wldictate-io"
+version = "1.8.0"
+source = { directory = "rust/wldictate-io" }

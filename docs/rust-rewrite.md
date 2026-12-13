@@ -1,8 +1,9 @@
 # Rewriting wl-dictate in Rust
 
 This is a plan, not a promise. It lists every Python module, what it does,
-and how it would be written in Rust. Only one part is done so far: the toggle
-client (`rust/wl-dictate-toggle`).
+and how it would be written in Rust. Done so far: the toggle
+client (`rust/wl-dictate-toggle`) and notifications (`rust/wldictate-io`,
+the first module loaded through PyO3).
 
 ## Why, and what it will not fix
 
@@ -52,7 +53,7 @@ Python and Rust versions. The typed output must match exactly.
 rust/
   wl-dictate-toggle/   done: the --toggle client
   wldictate-core/      pure logic (text, lexicon, streaming state)
-  wldictate-io/        typing, Hyprland, audio, notifications
+  wldictate-io/        started: notifications (PyO3); next typing, Hyprland, audio
   wldictate-engines/   Parakeet (ort), parakeet.cpp, Whisper, cloud, VAD, wake word
   wl-dictate/          tray, settings window, worker, CLI
 ```
@@ -90,7 +91,7 @@ Sizes are lines of code without blank lines and comments.
 | `toggle.py` | 45 | sends a verb to the tray socket | **Done:** `rust/wl-dictate-toggle`, 337 KB, std only, 1 ms. |
 | `single_instance.py` | 27 | one tray per session (file lock) | `flock` on the same lock file via `rustix`. |
 | `ipc.py` | 102 | JSON lines between tray and worker | Keep a separate worker process (crash isolation, idle unload frees GPU memory). Same JSON lines with `serde_json` over stdin/stdout, so a Rust tray can drive the Python worker during the move. |
-| `notify.py` | 18 | desktop notifications | `notify-rust`. |
+| `notify.py` | 18 | desktop notifications | **Done**: `rust/wldictate-io`, `notify-rust` over pure-Rust D-Bus (zbus). 0.05 ms per call instead of 0.9 ms for `notify-send`; +0.46 MB binary. `notify.py` is a wrapper with a `notify-send` fallback and flushes pending toasts at exit (≤1 s). |
 | `config.py` | 532 | config.json load, validate, migrate, XDG paths | `serde` structs with `#[serde(default)]`. Keep the "bad value: warn and use default" rule and the legacy migrations. Port its tests first; this file is the contract for everything else. |
 
 ### Text processing (pure logic, port first)

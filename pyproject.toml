@@ -18,6 +18,11 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+# Rust parts loaded through PyO3 (rust/wldictate-io). Needs cargo; without
+# it, `uv sync --no-group native` and the Python fallbacks are used.
+native = [
+    "wldictate-io",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -25,3 +30,7 @@ addopts = "-q"
 
 [tool.uv]
 package = false
+default-groups = ["dev", "native"]
+
+[tool.uv.sources]
+wldictate-io = { path = "rust/wldictate-io" }
