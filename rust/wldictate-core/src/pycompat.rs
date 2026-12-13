@@ -44,6 +44,11 @@ pub fn strip(s: &str) -> &str {
     s.trim_matches(is_space)
 }
 
+/// `str.rstrip()` with no argument.
+pub fn rstrip(s: &str) -> &str {
+    s.trim_end_matches(is_space)
+}
+
 /// `str.splitlines()` (separators dropped).
 pub fn splitlines(s: &str) -> Vec<&str> {
     const BREAKS: &[char] = &[

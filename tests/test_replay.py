@@ -26,8 +26,7 @@ def app_session(transcriber, formatter, emitter, pool_factory, timer, **kwargs):
         return streaming.StreamingSession(
             transcriber, formatter, emitter, _pool=pool_factory, _timer=timer, **kwargs
         )
-    streaming.ThreadPoolExecutor = pool_factory
-    streaming.time = timer
+    rh.patch_module(streaming, pool_factory, timer)
     return streaming.StreamingSession(transcriber, formatter, emitter, **kwargs)
 
 

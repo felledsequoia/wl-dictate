@@ -2,8 +2,12 @@
 
 pub mod commands;
 pub mod config;
+pub mod coverage;
 pub mod lexicon;
+pub mod npcompat;
 pub mod phonetic;
 pub mod pycompat;
 pub mod textproc;
+pub mod trimcut;
+pub mod word;
 pub mod wordfix;

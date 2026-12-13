@@ -23,3 +23,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+# Per-frame energy math runs on every decode window: speed over size.
+[profile.release.package.wldictate-core]
+opt-level = 3

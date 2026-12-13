@@ -19,7 +19,7 @@ dev = [
     "pytest>=8.0",
 ]
 # Rust core loaded through PyO3 (rust/, module wldictate_native). Needs
-# cargo; without it, `uv sync --no-group native` (Python fallbacks).
+# cargo: the pure-logic modules import it directly (only notify falls back).
 native = [
     "wldictate-native",
 ]

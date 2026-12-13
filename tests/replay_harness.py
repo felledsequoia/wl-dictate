@@ -341,6 +341,17 @@ class _ReplayTime:
         return self._timer.next()
 
 
+_RESTORE: list[tuple[Any, str, Any]] = []
+
+
+def patch_module(module, pool_factory, timer) -> None:
+    """Point ``module``'s pool and clock at the replay's; ``replay``
+    restores them when it returns."""
+    for attr, value in (("ThreadPoolExecutor", pool_factory), ("time", timer)):
+        _RESTORE.append((module, attr, getattr(module, attr)))
+        setattr(module, attr, value)
+
+
 def load(name: str) -> tuple[dict, np.ndarray]:
     base = FIXTURES / name
     data = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
@@ -365,19 +376,24 @@ def replay(
     out: list[list] = []
     clock = _Stream("clock", data["clock"])
     pool = ReplayPool(data)
-    session = make_session(
-        ReplayTranscriber(data, on_decode),
-        TextFormatter(**meta["formatter"]),
-        ReplayEmitter(data, out, meta["session"].get("correcting", False)),
-        lambda *a, **k: pool,
-        _ReplayTime(_Stream("timer", data["timer"])),
-        on_commit=lambda text: out.append(["commit", text]),
-        on_error=lambda msg: out.append(["error", msg]),
-        clock=clock.next,
-        **meta["session"],
-    )
-    for ev in data["events"]:
-        _apply(session, ev, pcm, out)
+    try:
+        session = make_session(
+            ReplayTranscriber(data, on_decode),
+            TextFormatter(**meta["formatter"]),
+            ReplayEmitter(data, out, meta["session"].get("correcting", False)),
+            lambda *a, **k: pool,
+            _ReplayTime(_Stream("timer", data["timer"])),
+            on_commit=lambda text: out.append(["commit", text]),
+            on_error=lambda msg: out.append(["error", msg]),
+            clock=clock.next,
+            **meta["session"],
+        )
+        for ev in data["events"]:
+            _apply(session, ev, pcm, out)
+    finally:
+        while _RESTORE:
+            module, attr, value = _RESTORE.pop()
+            setattr(module, attr, value)
     for name, stream in (
         ("clock", clock),
         ("done", pool.done),
@@ -404,6 +420,5 @@ def python_session(transcriber, formatter, emitter, pool_factory, timer, **kwarg
     """The Python ``StreamingSession`` with the replay pool and timer."""
     from tests.py_reference import streaming
 
-    streaming.ThreadPoolExecutor = pool_factory
-    streaming.time = timer
+    patch_module(streaming, pool_factory, timer)
     return streaming.StreamingSession(transcriber, formatter, emitter, **kwargs)

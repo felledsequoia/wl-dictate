@@ -25,6 +25,7 @@ this and `git log --oneline -20` at the start of every session.
 | lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | done (load_common file read stays Python) | 66a842d | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
 | textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | done | 2bb80f5 | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
 | config.py (from_dict: type checks, merge, validation) | wldictate-core::config | done (dataclasses, paths, load/save stay Python until step 7) | 4b8d4e0 | parity: 20,000 generated raw configs (17,406 with warnings, 181 warning kinds) + real config.json: dict, value types and warnings identical; from_dict 123→93 µs |
+| trimcut.py, coverage.py | wldictate-core::{trimcut,coverage,npcompat} | done | TBD | parity: 2 replay recordings (305 real decode windows: every coverage value, mask and gap_cut identical) + 1,500 generated windows × coverage, 2,000 × gap_cut, 3,000 candidate_indices, 1,000 verify_cut; lost_speech 178→156 µs, gap_cut 10.9→4.6 µs on a 10 s window (zero-copy buffer, core at opt-level 3) |
 
 ## Deviations from the harness
 
@@ -44,6 +45,22 @@ this and `git log --oneline -20` at the start of every session.
 - `ruff format --check` gates only the files a commit touches: 51 files
   were never ruff-formatted, and mass reformatting would hide the port's
   real diffs. `ruff check .` gates the whole repo.
+
+- Energy math matches numpy bit for bit (`npcompat.rs`): `np.mean`'s
+  pairwise sum (8 accumulators, halves on multiples of 8) in the array's
+  dtype, and `np.percentile`'s linear `_lerp`. A plain sequential sum
+  differs in the last bits and can move `gap_cut`'s argmin.
+- Audio crosses into Rust by the buffer protocol, read in place when
+  C-contiguous (no numpy crate). `verify_cut` hands `decode` slices of the
+  caller's own array, so slicing stays numpy's.
+- `wldictate-core` builds at opt-level 3 (workspace default "s"): the
+  energy loops run on every decode window.
+- Replay harness (`tests/replay_harness.py`, `utils/record_replay.py`,
+  `tests/fixtures/replay/`): recordings of the real live path (Silero
+  VadGate, StreamingSession, Parakeet on GPU 1, user config, NullEmitter
+  behind CorrectingEmitter + RenderProxy) played in real time. Replay is
+  deterministic: decodes run when the recording says they finished, the
+  pool's `done()`/`result()` answers and the decode timer are replayed.
 
 - config: Python ints beyond i128 travel as decimal text (`Raw::BigInt`).
   An int above ~1.8e308 in a float field made Python's `float()` raise

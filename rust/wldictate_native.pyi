@@ -95,3 +95,41 @@ def config_normalize(raw: object) -> tuple[dict[str, object], list[str]]:
 
 def normalize_phrase(phrase: str) -> str:
     """handsfree.normalize_phrase: lowercase words only; "" when none."""
+
+# wldictate/coverage.py, wldictate/trimcut.py (audio: float32 buffer)
+
+class _Word(Protocol):
+    text: str
+    start: float
+    end: float
+    prob: float
+
+MAX_UNCOVERED_S: float
+VERIFY_WINDOW_S: float
+MAX_CANDIDATES: int
+FORCE_TRIM_FACTOR: float
+
+def speech_frames(audio: object) -> list[bool]:
+    """Mask over 20 ms frames: True where the audio is speech-loud."""
+
+def uncovered_speech_s(audio: object, words: Iterable[_Word]) -> float:
+    """Seconds of speech-loud audio not within reach of any decoded word."""
+
+def lost_speech(audio: object, words: Iterable[_Word]) -> float:
+    """Seconds of speech the decode missed (all of it for an empty decode)."""
+
+def gap_cut(audio: object, word: _Word, nxt: _Word | None) -> int:
+    """Sample index of the quietest 20 ms between word and nxt."""
+
+def candidate_indices(texts: list[str], sentence_end: list[str]) -> list[int]:
+    """Committed-word indices to cut after, best first."""
+
+def verify_cut(
+    decode: Callable[[object], list[_Word]],
+    audio: object,
+    cut: int,
+    left_word: str,
+    right_word: str | None,
+    normalize: Callable[[str], str],
+) -> bool:
+    """True if decode hears left_word last before cut and right_word first after it."""

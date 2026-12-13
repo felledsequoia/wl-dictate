@@ -16,6 +16,8 @@ the cut must end with the last trimmed word, and the audio right of it must
 start with the next hypothesis word. Unverifiable candidates are skipped;
 the buffer keeps growing (more decode cost, no lost words) until a verified
 cut exists or a hard cap forces the best unverified one.
+
+Implemented in Rust (``rust/wldictate-core/src/trimcut.rs``).
 """
 
 from __future__ import annotations
@@ -23,19 +25,19 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
+import wldictate_native as _native
+from wldictate_native import FORCE_TRIM_FACTOR, MAX_CANDIDATES, VERIFY_WINDOW_S
 
-from .transcriber import SAMPLE_RATE, Word
+from .transcriber import Word
 
-#: Energy window and slack for the quietest-point search (see gap_cut).
-_CUT_WINDOW = SAMPLE_RATE // 50
-_CUT_SLACK_S = 0.08
-_CUT_TAIL_S = 0.3
-#: Audio decoded on each side of a candidate cut to verify it.
-VERIFY_WINDOW_S = 4.0
-#: Candidates verified per attempt (each costs two short decodes).
-MAX_CANDIDATES = 3
-#: Buffer length (x max_buffer) at which an unverified cut is forced.
-FORCE_TRIM_FACTOR = 2.0
+__all__ = [
+    "FORCE_TRIM_FACTOR",
+    "MAX_CANDIDATES",
+    "VERIFY_WINDOW_S",
+    "candidate_indices",
+    "gap_cut",
+    "verify_cut",
+]
 
 Decode = Callable[[np.ndarray], list[Word]]
 Normalize = Callable[[str], str]
@@ -44,18 +46,7 @@ Normalize = Callable[[str], str]
 def gap_cut(audio: np.ndarray, word: Word, nxt: Word | None) -> int:
     """Sample index of the quietest 20 ms between ``word``'s last frame and
     just past ``nxt``'s start (or a short tail when there is no next word)."""
-    lo = max(0, int((word.end - _CUT_SLACK_S) * SAMPLE_RATE))
-    if nxt is not None:
-        hi = int((nxt.start + _CUT_SLACK_S) * SAMPLE_RATE)
-    else:
-        hi = int((word.end + _CUT_TAIL_S) * SAMPLE_RATE)
-    hi = min(hi, len(audio))
-    n = (hi - lo) // _CUT_WINDOW
-    if n < 1:
-        return min(max(0, int(word.end * SAMPLE_RATE)), len(audio))
-    frames = audio[lo : lo + n * _CUT_WINDOW].reshape(n, _CUT_WINDOW)
-    best = int(np.argmin(np.mean(frames * frames, axis=1)))
-    return lo + best * _CUT_WINDOW + _CUT_WINDOW // 2
+    return _native.gap_cut(np.ascontiguousarray(audio, dtype=np.float32), word, nxt)
 
 
 def candidate_indices(
@@ -63,17 +54,7 @@ def candidate_indices(
 ) -> list[int]:
     """Committed-word indices to cut after, best first: the last sentence
     end, then the latest words (a later cut frees more buffer)."""
-    order: list[int] = []
-    for i in range(len(committed) - 1, -1, -1):
-        if committed[i].text.rstrip().endswith(sentence_end):
-            order.append(i)
-            break
-    for i in range(len(committed) - 1, -1, -1):
-        if i not in order:
-            order.append(i)
-        if len(order) >= MAX_CANDIDATES:
-            break
-    return order
+    return _native.candidate_indices([w.text for w in committed], list(sentence_end))
 
 
 def verify_cut(
@@ -86,12 +67,4 @@ def verify_cut(
 ) -> bool:
     """True if the decoder hears ``left_word`` last before ``cut`` and
     ``right_word`` (if any) first after it."""
-    span = int(VERIFY_WINDOW_S * SAMPLE_RATE)
-    left = decode(audio[max(0, cut - span) : cut])
-    if not left or normalize(left[-1].text) != left_word:
-        return False
-    right = decode(audio[cut : cut + span])
-    if right_word is None:
-        # Nothing expected yet: the kept audio must not re-say the last word.
-        return not right or normalize(right[0].text) != left_word
-    return bool(right) and normalize(right[0].text) == right_word
+    return _native.verify_cut(decode, audio, cut, left_word, right_word, normalize)
