@@ -159,8 +159,10 @@ engine, and it takes effect on your next sentence with no restart.
   your last 20 words). Type what it should be and press Save. Recent words are
   kept in memory only. They are never written to disk.
 
-Matching is by whole word or phrase and ignores capital letters. A capital at
-the start of a sentence is kept. In live typing the fix is applied before
+Matching is by whole word or phrase and ignores capital letters. Plural and
+possessive forms match too: a rule for `harvester` also turns "harvesters" into
+"harvestrs" and "harvester's" into "harvestr's". A capital at the start of a
+sentence is kept. In live typing the fix is applied before
 anything is typed, so the wrong word never shows on screen.
 
 wl-dictate cannot learn from words you correct by hand: on Wayland most apps

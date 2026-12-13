@@ -29,6 +29,9 @@ from pathlib import Path
 _WORD_EDGE_BEFORE = r"(?<![\w'’-])"
 _WORD_EDGE_AFTER = r"(?![\w'’-]|-\w)"
 RULE_SEP = "->"
+# Endings carried over to the replacement: plural and possessive forms of a
+# rule match too ("harvesters" -> "harvestrs", "harvester's" -> "harvestr's").
+_ENDING = r"(?P<ending>'s|’s|es|s)?"
 
 
 class WordFixer:
@@ -48,7 +51,12 @@ class WordFixer:
                 for key in sorted(clean, key=len, reverse=True)
             ]
             self._pattern = re.compile(
-                _WORD_EDGE_BEFORE + "(?:" + "|".join(alternatives) + ")" + _WORD_EDGE_AFTER,
+                _WORD_EDGE_BEFORE
+                + "(?P<core>"
+                + "|".join(alternatives)
+                + ")"
+                + _ENDING
+                + _WORD_EDGE_AFTER,
                 re.IGNORECASE,
             )
 
@@ -61,12 +69,13 @@ class WordFixer:
         return self._pattern.sub(self._replace, text)
 
     def _replace(self, m: re.Match[str]) -> str:
-        matched = m.group(0)
+        matched = m.group("core")
         wanted = self.rules[" ".join(matched.split()).lower()]
+        ending = (m.group("ending") or "").lower()
         shouting = len(matched) > 1 and matched.isupper()  # "HARVESTER": as written
         if matched[:1].isupper() and not shouting and wanted[:1].islower():
-            return wanted[0].upper() + wanted[1:]
-        return wanted
+            wanted = wanted[0].upper() + wanted[1:]
+        return wanted + ending
 
 
 EMPTY = WordFixer({})
