@@ -16,6 +16,7 @@ mod render;
 mod streaming;
 mod streaming_host;
 mod textproc;
+mod vkbd;
 mod wordfix;
 
 #[pymodule]
@@ -28,6 +29,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     hypr::register(m)?;
     phonetic::register(m)?;
     render::register(m)?;
+    vkbd::register(m)?;
     streaming::register(m)?;
     textproc::register(m)?;
     wordfix::register(m)?;

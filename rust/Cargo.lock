@@ -893,6 +893,7 @@ name = "wldictate-io"
 version = "1.8.0"
 dependencies = [
  "notify-rust",
+ "rustix",
  "serde_json",
 ]
 

@@ -143,7 +143,7 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `vkbd.py` | 416 | Wayland virtual keyboard over a raw socket | `wayland-client` + `wayland-protocols-misc`, keymap built with `xkbcommon`. Shorter than the Python, which speaks the wire protocol by hand. |
+| `vkbd.py` | 416 | Wayland virtual keyboard over a raw socket | **Done** (HASH): `wldictate-io::vkbd`, same hand-written wire protocol on `rustix` (memfd + SCM_RIGHTS); no xkbcommon needed. Wire bytes identical to Python; rewrite 1.99 → 0.70 ms. |
 | `emitter.py` | 477 | backspace/retype diffs, wtype fallback, clipboard paste for Electron | Port as is. `wl-copy`/`wl-paste` can stay external commands, or use `wl-clipboard-rs`. |
 | `hypr.py` | 158 | focused window from Hyprland's event socket | **Done** (17a8f2e): `wldictate-io::hypr`, `UnixStream` reader thread, `serde_json` for the socket1 reply. |
 
