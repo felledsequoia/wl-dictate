@@ -10,6 +10,10 @@ normalization), it is executed as an edit instead of being typed/transformed:
   (``hands_free.stop_phrase``; matched by :func:`match_command`'s caller)
 
 Deliberately exact-match: fuzzy matching would eat real dictation.
+
+Implemented in Rust (``rust/wldictate-core/src/commands.rs``). The Python
+below is the fallback for source runs without the native module; it is
+deleted when port step 1 is complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -52,3 +56,9 @@ def strip_literal(text: str) -> str | None:
     if not m or not re.search(r"\w", m.group(2)):
         return None  # no real content after the guard word
     return m.group(1) + m.group(2)
+
+
+try:
+    from wldictate_native import match_command, strip_literal  # noqa: F401, F811
+except ImportError:  # native module not built: Python versions above
+    pass

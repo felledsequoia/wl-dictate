@@ -4,10 +4,12 @@
 
 use pyo3::prelude::*;
 
+mod commands;
 mod notify;
 
 #[pymodule]
 fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    commands::register(m)?;
     notify::register(m)?;
     Ok(())
 }

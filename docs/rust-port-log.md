@@ -19,8 +19,13 @@ this and `git log --oneline -20` at the start of every session.
 |---|---|---|---|---|
 | toggle.py | wl-dictate-toggle (binary) | done | 1e76adc | 1.0 ms vs 55 ms per key press |
 | notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
+| commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | see git log | parity: 20,007 inputs vs tests/py_reference |
 
 ## Deviations from the harness
+
+- Parity for pure logic: the pre-port Python is kept in
+  `tests/py_reference/` and `tests/test_native_parity.py` compares it with
+  the Rust version on fixed + generated inputs (seeded, no Hypothesis dep).
 
 - `wl-dictate-toggle` not in the workspace (see Layout).
 - `ruff format --check` gates only the files a commit touches: 51 files
@@ -29,7 +34,8 @@ this and `git log --oneline -20` at the start of every session.
 
 ## Bugs found
 
-(none yet)
+- commands.strip_literal: "Literallyfoo" returns "foo" (the regex allows no
+  separator after the guard word). Ported as is; fix after step 1.
 
 ## Sessions
 
