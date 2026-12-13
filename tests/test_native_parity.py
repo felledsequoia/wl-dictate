@@ -2,6 +2,7 @@
 tests/py_reference/, on fixed cases and many generated inputs."""
 
 import random
+import re
 
 import pytest
 
@@ -236,23 +237,61 @@ def _wf_rules(rng: random.Random) -> dict:
     return rules
 
 
+class _FixedPyWordFixer(py_wordfix.WordFixer):
+    """The reference with the logged bug fixed: the replacement comes from
+    the rule that matched (one named group per rule), not from a lookup by
+    the lowercased matched text."""
+
+    def __init__(self, rules: dict) -> None:
+        super().__init__(rules)
+        if not self.rules:
+            return
+        self._keys = sorted(self.rules, key=len, reverse=True)
+        alts = [
+            f"(?P<r{i}>" + r"\s+".join(re.escape(w) for w in key.split()) + ")"
+            for i, key in enumerate(self._keys)
+        ]
+        src = self._pattern.pattern
+        start = src.index("(?P<core>") + len("(?P<core>")
+        end = src.index(")" + py_wordfix._ENDING)
+        self._pattern = re.compile(
+            src[:start] + "|".join(alts) + src[end:], re.IGNORECASE
+        )
+
+    def _replace(self, m: re.Match[str]) -> str:
+        i = next(i for i in range(len(self._keys)) if m.group(f"r{i}") is not None)
+        key = self._keys[i]
+        saved = self.rules
+        self.rules = {" ".join(m.group("core").split()).lower(): saved[key]}
+        try:
+            return super()._replace(m)
+        finally:
+            self.rules = saved
+
+
 def test_wordfixer_parity():
     rng = random.Random(SEED + 3)
     bad = []
     for _ in range(3000):
         rules = _wf_rules(rng)
-        rust, py = native.WordFixer(rules), py_wordfix.WordFixer(rules)
+        rust, py = native.WordFixer(rules), _FixedPyWordFixer(rules)
         if rust.rules != py.rules or bool(rust) != bool(py):
             bad.append(("rules", rules))
         for _ in range(5):
             text = _wf_text(rng, rng.randint(0, 8))
-            try:
-                expected = py.apply(text)
-            except KeyError:  # Python bug, see docs/rust-port-log.md
-                continue
+            expected = py.apply(text)
             if rust.apply(text) != expected:
                 bad.append((rules, text, rust.apply(text), expected))
     assert not bad, bad[:5]
+
+
+def test_wordfix_uses_matched_rule():
+    # "İ" lowercases to "i̇" (two chars): the Python lookup raised KeyError.
+    fix = native.WordFixer({"istanbul": "Constantinople"})
+    assert fix.apply("İstanbul now") == "Constantinople now"
+    # "ſun" matches "sun" (IGNORECASE); "sun" is also another rule's key.
+    fix = native.WordFixer({"\u017fun": "A", "sun": "B"})
+    assert fix.apply("sun") == "A"
 
 
 def test_wordfix_rule_text_parity():

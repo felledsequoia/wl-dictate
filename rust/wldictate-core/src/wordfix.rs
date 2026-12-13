@@ -133,17 +133,10 @@ impl WordFixer {
             .iter()
             .collect::<String>()
             .to_lowercase();
-        // Faithful to the Python: the replacement is looked up by the
-        // normalized matched text, which can differ from the rule that
-        // matched ("İstanbul" matches rule "istanbul" but lowercases to
-        // "i̇stanbul"). Python raised KeyError when no rule had that key;
-        // here the matched rule is used instead.
-        let key = collapse_spaces(&matched).to_lowercase();
-        let wanted = self
-            .rules
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map_or(&self.rules[m.rule].1, |(_, w)| w);
+        // The replacement of the rule that matched. (The Python looked it up
+        // by the lowercased matched text, which differs under IGNORECASE for
+        // "İ", "ſ", the Kelvin sign: wrong rule or KeyError. Fixed here.)
+        let wanted = &self.rules[m.rule].1;
         let shouting = matched.chars().count() > 1 && is_upper(&matched);
         let first_upper = matched.chars().next().is_some_and(char::is_uppercase);
         let mut wanted_chars = wanted.chars();
