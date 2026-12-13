@@ -11,7 +11,7 @@ sure of them: spelling, capitals and punctuation.
 
 ## Download
 
-Get a binary from [Releases](https://github.com/privacydied/wl-dictate/releases):
+Get a binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases):
 
 | file | size | for |
 |---|---|---|
