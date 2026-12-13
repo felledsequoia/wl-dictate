@@ -1,9 +1,10 @@
 # wl-dictate
 
-Voice dictation for Linux on Wayland (and X11). It sits in the system tray,
-listens to your microphone, and types into the focused window while you talk.
-Words show up almost at once and get fixed in place as the recognizer becomes
-sure of them: spelling, capitals and punctuation.
+Voice dictation for Linux on Wayland. It sits in the system tray, listens to
+your microphone, and types into the focused window while you talk. Words show
+up almost at once and get fixed in place as the recognizer becomes sure of
+them: spelling, capitals and punctuation. Speech recognition runs on your own
+machine.
 
 ![Settings window](docs/settings.png)
 
@@ -12,7 +13,7 @@ sure of them: spelling, capitals and punctuation.
 ## Download
 
 Get the binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases).
-It is one file of about 120 MB and runs on every machine.
+It is one file of about 114 MB and runs on every machine.
 
 ```sh
 sha256sum -c wl-dictate.sha256
@@ -31,7 +32,7 @@ download once, only when they are needed, and go to
 | Whisper engine | ~44 MB | first time you pick a Whisper engine |
 
 Every part is pinned to a fixed version and checked against a sha256 before
-use. Without a GPU add-on, Parakeet runs on the CPU.
+use. Without a GPU, Parakeet runs on the CPU.
 
 ### GPU choice
 
@@ -42,10 +43,16 @@ With **Compute device** set to Automatic, Parakeet runs on:
 - **Anything else:** the CPU.
 
 You can pick a device yourself in Settings: CUDA, Vulkan (works on any GPU
-with a Vulkan driver) or CPU. **Vulkan precision** picks the model weights:
-f16 (default, faster) or q8_0 (smaller). **GPU** picks which graphics card runs
-the model on machines with more than one (Automatic uses the first). Measured on one RTX 3090, live
-re-decodes of a growing window:
+with a Vulkan driver) or CPU.
+
+- **Vulkan precision** picks the model weights: f16 (default, faster) or
+  q8_0 (smaller).
+- **GPU** picks which graphics card runs the model on machines with more than
+  one. The list is numbered like `nvidia-smi`. Automatic uses the first card.
+  With a card picked and Compute device on Automatic, the card decides: NVIDIA
+  uses CUDA, AMD uses Vulkan.
+
+Measured on one RTX 3090, live re-decodes of a growing window:
 
 | backend | typical delay | slowest 5 % |
 |---|---|---|
@@ -53,17 +60,16 @@ re-decodes of a growing window:
 | parakeet.cpp + Vulkan, f16 | 232 ms | 841 ms |
 | parakeet.cpp + Vulkan, q8_0 | 267 ms | 879 ms |
 
-Vulkan was not measured on an AMD card. You also need `wtype`
-installed (see [Requirements](#requirements)).
+Vulkan has not been tested on an AMD card yet.
 
 ## Engines
 
 | engine | what it does |
 |---|---|
-| `parakeet` (default) | NVIDIA Parakeet TDT 0.6B v2 (ONNX). Types while you talk, adds punctuation and capitals itself. Falls back to Whisper if it fails to load. |
+| `parakeet` (default) | NVIDIA Parakeet TDT 0.6B v2. Types while you talk, adds punctuation and capitals itself. Falls back to Whisper if it fails to load. |
 | `whisper` | faster-whisper. Types while you talk. Supports vocabulary biasing (`contextual.vocabulary`). |
 | `parakeet-batch` | Records until you stop, then transcribes once and types the result. No contextual mode. |
-| `cloud` | Sends each finished utterance to an OpenAI-compatible API (Groq by default). For machines without a GPU. |
+| `cloud` | Sends each finished utterance to an OpenAI-compatible API (Groq by default). For machines that can't run Parakeet on a GPU. |
 
 Live engine on an RTX 3090, LibriSpeech replayed in real time (27 to 64 s clips):
 
@@ -80,11 +86,14 @@ clean, 3.16 % hard, 2.29 % dictation-style. Whisper large-v3-turbo 1.64 %,
 
 ## Using it
 
-- **Ctrl+Alt+F** starts and stops dictation. The tray adds this Hyprland bind
-  for you if the key is free.
+- **Ctrl+Alt+F** starts and stops dictation.
 - **Ctrl+Alt+Tab** is push-to-talk: hold to speak, release to finish.
 - **Ctrl+Alt+D** starts contextual dictation (only when it is enabled).
 - Or say the wake phrase (see [Hands-free](#hands-free)).
+
+On Hyprland the tray adds these binds for you if the keys are free. On other
+compositors, bind `wl-dictate --toggle` (or `--toggle-contextual`,
+`--hold-start` / `--hold-stop`) yourself.
 
 While dictating, a small pill shows on screen. Drag it where you want it.
 
@@ -118,9 +127,10 @@ phrase boost. If it fires on its own, do the opposite.
 Right-click the tray icon:
 
 - status line, Start/Stop Dictation, Start/Stop Contextual, Wake Word
-- **Quick Settings**: engine, typing mode, model unload, pill, sounds,
-  keep microphone open, type while talking
-- Input Device, **Settings…**, Open Log, Restart wl-dictate, Quit
+- **Quick Settings**: engine, typing mode, unload model when idle, pill,
+  sounds, keep microphone open, type while I talk
+- Input Device, **Settings…**, **Add word fix…**, Open Log, Restart
+  wl-dictate, Quit
 
 **Settings…** opens a window with every option, split into pages: General,
 Hands-free, Typing, Speech detection, Streaming, Contextual, Cloud and
@@ -129,9 +139,10 @@ centred.
 
 - Ctrl+S saves, Esc closes, "Reset page" restores that page's defaults.
 - Bad values are refused and the window says why.
-- Pill, sounds, auto-stop, wake word on/off and microphone apply at once.
-  Other changes restart the speech engine, which takes a few seconds. You get
-  a notification when it is ready.
+- These apply at once: pill, sounds, auto-stop, wake word on/off,
+  microphone, word fixes and the personal lexicon. Other changes restart the
+  speech engine, which takes a few seconds. You get a notification when it is
+  ready.
 - The window edits `~/.config/wl-dictate/config.json`. You can still edit
   that file by hand.
 
@@ -145,12 +156,59 @@ engine, and it takes effect on your next sentence with no restart.
   example `wild dictate -> wl-dictate`.
 - **Tray item:** right-click the tray icon and choose **Add word fix…**. The
   "Heard" box is filled with the last word you dictated (the dropdown lists
-  your last 20 words), type what it should be and press Save. Recent words are
-  kept in memory only; they are never written to disk.
+  your last 20 words). Type what it should be and press Save. Recent words are
+  kept in memory only. They are never written to disk.
 
-Matching is by whole word or phrase and ignores capital letters. See
-[docs/word-fixes.md](docs/word-fixes.md) for why automatic learning from your
-hand edits is not built in.
+Matching is by whole word or phrase and ignores capital letters. A capital at
+the start of a sentence is kept. In live typing the fix is applied before
+anything is typed, so the wrong word never shows on screen.
+
+wl-dictate cannot learn from words you correct by hand: on Wayland most apps
+don't let other programs read their text. See
+[docs/word-fixes.md](docs/word-fixes.md).
+
+## Personal lexicon
+
+Off by default. Turn it on in Settings > Typing > **Fix words that sound like
+my words**.
+
+Word fixes only catch the exact mistakes you list. The lexicon also catches
+spellings you never listed: when a heard word (or a run of two or three words)
+sounds like one of your words and is spelled almost the same, it is replaced.
+Your words are:
+
+- the "wanted" side of your word fixes,
+- `contextual.vocabulary`,
+- with **Include words mined from my own text** on, the list in
+  `~/.local/share/wl-dictate/lexicon.txt`.
+
+Build that list from your own writing with:
+
+```sh
+uv run python utils/mine_lexicon.py
+```
+
+It reads your messages in the Hermes chat history (`~/.hermes/state.db`), your
+Obsidian notes and the commit messages of your git repos, and keeps words that
+are not ordinary English and that you use often. It prints counts only. The
+list stays on your machine (file mode 0600). Edit the paths at the top of the
+script for your own folders.
+
+Common English words are never replaced. Measured with synthetic speech
+(espeak-ng) of jargon sentences and with 73 LibriSpeech clips:
+
+| test | without | with |
+|---|---|---|
+| LibriSpeech words changed (1150 words) | 0 | 0 |
+| jargon word error rate | 7.95 % | 4.93 % (25 terms) / 5.75 % (with 3000 mined words) |
+| jargon terms right | 60.9 % | 89.1 % / 84.8 % |
+
+It takes about 0.2 ms per sentence. Details and caveats:
+[docs/lexicon.md](docs/lexicon.md).
+
+Changing the speech model itself to prefer your words (word boosting) was
+tested and did worse than these fixes. See
+[docs/word-boosting.md](docs/word-boosting.md).
 
 ## Contextual dictation
 
@@ -185,7 +243,8 @@ Make it sound like you:
 ```
 
 - `persona`: who is speaking. Shapes tone and sign-offs.
-- `vocabulary`: names and jargon. Sent to the LLM and to Whisper's decoder.
+- `vocabulary`: names and jargon. Sent to the LLM and to Whisper's decoder,
+  and used by the personal lexicon.
 - `app_hints`: window class to extra instruction.
 
 ### Endpoints
@@ -234,8 +293,8 @@ or in the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`). The file wins
 if both are set.
 
 Privacy: with `openrouter` or `anthropic`, your transcript, selection and
-clipboard go to that provider. Screenshots are only sent if you set
-`screenshot: "always"`. The default profile is local.
+clipboard go to that provider. Screenshots go only to local endpoints unless
+you set `screenshot: "always"`. The default profile is local.
 
 ## Configuration
 
@@ -246,9 +305,16 @@ change:
 | key | default | meaning |
 |---|---|---|
 | `engine` | `parakeet` | see [Engines](#engines) |
+| `device` | `auto` | `auto`, `cuda`, `vulkan` or `cpu` (see [GPU choice](#gpu-choice)) |
+| `vulkan_precision` | `f16` | `f16` or `q8_0` |
+| `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
 | `model` | `small.en` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
 | `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. |
+| `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
+| `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
+| `lexicon.use_mined` | `true` | also use `~/.local/share/wl-dictate/lexicon.txt` |
 | `typing.mode` | `correcting` | `correcting` fixes words in place. `commit` only appends, about 1 s behind. |
+| `typing.backend` | `auto` | `vkbd` (built-in virtual keyboard), `wtype`, or `auto` (vkbd, then wtype if it fails) |
 | `typing.capitalize_sentences` | `true` | capital letter at the start of each sentence |
 | `typing.electron_workaround` | `true` | long rewrites in Electron apps (Discord, Slack, ...) are pasted, not typed |
 | `vad.min_silence_ms` | `800` | how long a pause ends an utterance |
@@ -260,7 +326,7 @@ change:
 | `ui.sound_cues` | `false` | start and stop sounds |
 | `ui.idle_stop_s` | `0` | stop dictating after this many seconds of silence. 0 = never. |
 | `audio.persistent_capture` | `true` | keep the microphone open between sessions. Avoids USB audio glitches. Audio is thrown away while dictation is off. |
-| `cloud.fallback` | `true` | use the cloud API on machines without an NVIDIA GPU, only if an API key is set |
+| `cloud.fallback` | `true` | use the cloud engine when there is no CUDA GPU and Parakeet can't use Vulkan, only if an API key is set and `device` is `auto` |
 
 Bad values fall back to the default with a warning in the log. Unknown keys
 are reported and ignored.
@@ -275,29 +341,39 @@ Useful for testing.
    kept so the first word is not cut.
 3. While you talk, the current utterance is decoded again about every 0.25 to
    0.5 s.
-4. In `correcting` mode the new text is compared with what is on screen. The
+4. The text is cleaned up, then word fixes and the personal lexicon are
+   applied.
+5. In `correcting` mode the new text is compared with what is on screen. The
    part that changed is erased with backspace and typed again, in one
    keystroke batch.
-5. When you pause, a final decode fixes the end of the utterance. After that
+6. When you pause, a final decode fixes the end of the utterance. After that
    it is never touched again.
-6. In long, non-stop speech the oldest audio is trimmed from the decode
+7. In long, non-stop speech the oldest audio is trimmed from the decode
    window. Each cut point is checked first, so no word is lost or doubled at
    the cut.
-7. Parakeet sometimes returns nothing for audio that has speech in it. Each
+8. Parakeet sometimes returns nothing for audio that has speech in it. Each
    decode is checked against the audio level, and a window with loud speech
    but no words is decoded again.
 
 ## Requirements
 
-- Linux with Wayland or X11. Python 3.13 or newer if you run from source.
-- `wtype` (types the text) and `portaudio` (microphone).
-- Optional: an NVIDIA GPU with CUDA and cuDNN.
+- Linux with a Wayland compositor that supports the virtual keyboard protocol
+  (Hyprland, Sway and other wlroots compositors). GNOME does not support it.
+  The tray starts on X11, but it can't type there.
+- `portaudio` (microphone).
+- Recommended: `wtype` (fallback typing), `wl-clipboard` (pasting long
+  rewrites into Electron apps, reading the clipboard for contextual
+  dictation), `libnotify` (notifications).
+- Optional: `grim` (screenshots for contextual dictation), an NVIDIA GPU with
+  CUDA 13 and cuDNN 9, or an AMD GPU with the Vulkan loader.
+- Python 3.13 or newer if you run from source.
 
 Arch Linux:
 
 ```sh
-sudo pacman -S wtype portaudio
-sudo pacman -S cuda cudnn    # GPU only
+sudo pacman -S portaudio wtype wl-clipboard libnotify
+sudo pacman -S cuda cudnn            # NVIDIA only
+sudo pacman -S vulkan-icd-loader     # AMD only
 ```
 
 ## Run from source
@@ -340,31 +416,39 @@ bind = CTRL ALT, f, exec, wl-dictate --toggle
 Logs: `journalctl --user -u wl-dictate -f` and
 `~/.local/state/wl-dictate/worker.log`.
 
-## Build the binaries
+## Build the binary
 
 ```sh
 ./build-pyinstaller.sh        # dist/wl-dictate
 ```
 
 What goes in the binary is set in `scripts/wl-dictate.spec`. The CUDA
-provider and the Whisper engine are left out and downloaded on first use
-(`wldictate/addons.py`). The CUDA libraries (cuBLAS, cuDNN, ...) are never
-bundled: the GPU provider needs cuDNN from the system anyway. FFmpeg, SciPy
-and unused Qt plugins are left out too. The old single binary was 1.03 GB.
+provider, the Vulkan engine and the Whisper engine are left out and
+downloaded on first use (`wldictate/addons.py`, `wldictate/addon_setup.py`).
+The CUDA libraries (cuBLAS, cuDNN, ...) are never bundled: the GPU provider
+uses the system's CUDA and cuDNN. FFmpeg, SciPy and unused Qt plugins are left
+out too.
 
 ## Project layout
 
-- `wl_dictate.py`: entry point (tray, `--worker`, `--toggle`, `--devices`, `--check-models`)
+- `wl_dictate.py`: entry point (tray, `--worker`, `--toggle`,
+  `--toggle-contextual`, `--hold-start` / `--hold-stop`, `--devices`,
+  `--check-models`)
 - `wldictate/`
-  - `tray.py`, `tray_menu.py`: tray icon, menu, worker lifecycle, toggle socket
+  - `tray.py`, `tray_menu.py`, `osd.py`: tray icon, menu, pill, worker lifecycle, toggle socket
+  - `hypr.py`: focused-window tracking on Hyprland
   - `settings_ui.py`, `settings_widgets.py`, `settings_extras.py`: settings window, built from `settings_schema.py`
-  - `worker.py`: the speech process. JSON commands in, JSON events out.
+  - `worker.py`, `model_holder.py`: the speech process (JSON commands in, JSON events out) and idle model unload
   - `audio.py`, `vad.py`: capture and speech detection
   - `streaming.py`, `trimcut.py`, `render.py`: live decoding and buffer trims
-  - `parakeet.py`, `coverage.py`, `transcriber.py`, `batch.py`, `cloud.py`: speech engines
+  - `parakeet.py`, `parakeet_cpp.py`, `coverage.py`, `transcriber.py`, `batch.py`, `cloud.py`: speech engines
+  - `addons.py`, `addon_setup.py`, `gpus.py`, `hardware.py`: add-on downloads, GPU detection and choice
   - `handsfree.py`: wake and stop phrase spotter
-  - `emitter.py`, `vkbd.py`, `textproc.py`, `commands.py`: typing and voice commands
-  - `transform.py`, `hardware.py`: contextual dictation
-  - `config.py`, `ipc.py`, `notify.py`, `osd.py`, `single_instance.py`
+  - `emitter.py`, `vkbd.py`, `textproc.py`, `commands.py`: typing, text cleanup and voice commands
+  - `wordfix.py`, `wordfix_dialog.py`, `wordfix_recent.py`: word fixes and the tray dialog
+  - `lexicon.py`, `lexicon_live.py`, `phonetic.py`, `data/common_words.txt`: personal lexicon
+  - `transform.py`: contextual dictation
+  - `config.py`, `ipc.py`, `notify.py`, `toggle.py`, `single_instance.py`
 - `tests/`: unit tests, no GPU or microphone needed (`uv run -m pytest -q`)
-- `utils/`: benchmarks and evaluation scripts
+- `utils/`: benchmarks, evaluation and the lexicon miner
+- `docs/`: notes on word fixes, the lexicon and word boosting
