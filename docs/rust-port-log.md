@@ -137,3 +137,11 @@ every generated input.
   `./build-pyinstaller.sh` ok, guards pass, binary 83,685,128 bytes.
   Smoke: service active, `{"ev": "ready"}`, `wake word ready`,
   `wldictate_native` mapped in tray and worker. Next: emitter/render.
+- 2026-12-13 (5): step 2 closed (streaming 6ac9f2e); step 3: hypr
+  17a8f2e, render 8656751. Gates each: cargo fmt --check, clippy -D
+  warnings, cargo test (55 Rust tests), full pytest, ruff check, replay
+  parity (streaming: session output; render: device ops), build ok,
+  guards pass, binary 83,718,320 bytes. Smoke: service active,
+  `{"ev": "ready"}`, `wake word ready`, native mapped in tray + worker.
+  Next: vkbd (wayland-client + xkbcommon; parity = wire bytes for the
+  recorded device-op streams), then emitter.
