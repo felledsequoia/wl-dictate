@@ -212,3 +212,15 @@ every generated input.
   GPU0 (`gpu` in config.json) for HyperQwen; GPU0 was 23.5/24 GB used by
   vLLM calibration, so left unchanged. Next: audio (step 4), then
   handsfree (check sherpa keyword spotting from Rust first).
+- 2026-12-13 (9): audio e651f9e. Gates: cargo fmt --check, clippy -D
+  warnings, cargo test (77), full pytest, ruff check + format --check,
+  audio parity (22 cases), build ok (new libportaudio guard), binary
+  96,921,904 bytes. Smoke: service active, ready, persistent capture
+  pre-opened via Rust, wake word ready. GPU: the worker log now says
+  GPU 0 (09:00.0); the move was made outside this loop.
+  handsfree pre-check: feasible. The sherpa-onnx 2.0.4 wheel ships
+  libsherpa-onnx-c-api.so exporting the keyword-spotter C API
+  (SherpaOnnxCreateKeywordSpotter, ...DecodeKeywordStream,
+  ...GetKeywordResult, ...ResetKeywordStream); crates sherpa-onnx /
+  sherpa-onnx-sys 2.0.4 match the wheel version. Next: handsfree (last
+  module of step 4).
