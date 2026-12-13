@@ -39,6 +39,7 @@ class WordFixDialog(QDialog):
         self._rules = dict(rules)
         self._on_save = on_save
         self.setWindowTitle(TITLE)
+        self.setObjectName("SettingsRoot")  # dark background from STYLESHEET
         self.setStyleSheet(STYLESHEET)
         self.setMinimumWidth(380)
         self.heard = QComboBox()
