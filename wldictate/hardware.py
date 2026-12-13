@@ -424,7 +424,11 @@ def _report(cfg, res: SystemResources) -> str:
     lines.append(f"  CUDA: {'available' if cuda else 'not available'}")
     from .addon_setup import parakeet_backend
 
-    backend = parakeet_backend(cfg.device)
+    from .gpus import find
+
+    chosen = find(cfg.gpu) if cfg.gpu else None
+    backend = parakeet_backend(cfg.device, chosen.vendor if chosen else "")
+    lines.append(f"GPU: {chosen.label if chosen else 'automatic'}")
     label = {"cuda": "ONNX Runtime + CUDA", "vulkan": "parakeet.cpp + Vulkan"}
     lines.append(f"Parakeet backend (device '{cfg.device}') -> {label.get(backend, 'CPU')}")
     lines.append("")

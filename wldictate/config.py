@@ -14,9 +14,12 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from .gpus import PCI_ADDRESS
+
 APP_NAME = "wl-dictate"
 ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")
 DEVICES = ("auto", "cuda", "vulkan", "cpu")
+
 VULKAN_PRECISIONS = ("f16", "q8_0")
 
 
@@ -458,6 +461,9 @@ class Config:
     # parakeet.cpp model weights on Vulkan: "f16" (measured faster) or
     # "q8_0" (smaller download and VRAM, same accuracy on LibriSpeech).
     vulkan_precision: str = "f16"
+    # PCI address of the GPU to run on ("0000:0a:00.0"); "" = automatic.
+    # See wldictate/gpus.py. Applies to CUDA and Vulkan.
+    gpu: str = ""
     compute_type: str = "auto"  # auto -> float16 on cuda, int8 on cpu
     # Free the ASR model's memory (Parakeet on CUDA: ~3.6 GB of VRAM) after
     # this many seconds without dictation; it reloads when dictation starts
@@ -499,6 +505,7 @@ class Config:
             "model": self.model,
             "device": self.device,
             "vulkan_precision": self.vulkan_precision,
+            "gpu": self.gpu,
             "compute_type": self.compute_type,
             "model_idle_unload_s": self.model_idle_unload_s,
             "input_device": self.input_device,
@@ -510,7 +517,7 @@ class Config:
         return out
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "Config":
+    def from_dict(cls, raw: dict[str, Any]) -> Config:
         cfg = cls()
         if not isinstance(raw, dict):
             cfg.warnings.append("config root is not an object; using defaults")
@@ -593,6 +600,10 @@ class Config:
                 f"invalid vulkan_precision '{self.vulkan_precision}'; using 'f16'"
             )
             self.vulkan_precision = "f16"
+        self.gpu = str(self.gpu or "").strip().lower()
+        if self.gpu and not PCI_ADDRESS.fullmatch(self.gpu):
+            self.warnings.append(f"invalid gpu '{self.gpu}'; using automatic")
+            self.gpu = ""
         if self.compute_type not in ("auto", "float16", "float32", "int8", "int8_float16"):
             self.warnings.append(
                 f"invalid compute_type '{self.compute_type}'; using 'auto'"
@@ -663,7 +674,7 @@ class Config:
     # ── Load/save ────────────────────────────────────────────────────────
 
     @classmethod
-    def load(cls) -> "Config":
+    def load(cls) -> Config:
         """Load config from XDG path, migrating a legacy file if present."""
         path = config_path()
         raw: dict[str, Any] | None = None

@@ -23,7 +23,8 @@ class Setting:
 
     kind: bool | int | float | str | choice | combo (editable choice) |
     text (multi-line) | list (one item per line) | map ("key: value" lines) |
-    device (input microphone) | profile (contextual profile name).
+    device (input microphone) | profile (contextual profile name) |
+    gpu (graphics card, by PCI address).
     """
 
     path: str
@@ -125,6 +126,12 @@ PAGES: tuple[Page, ...] = (
                             "CPU",
                         ),
                         help="Automatic uses CUDA on NVIDIA and Vulkan on AMD.",
+                    ),
+                    Setting(
+                        "gpu",
+                        "GPU",
+                        "gpu",
+                        help="Which graphics card runs the speech model.",
                     ),
                     Setting(
                         "vulkan_precision",

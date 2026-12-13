@@ -43,7 +43,8 @@ With **Compute device** set to Automatic, Parakeet runs on:
 
 You can pick a device yourself in Settings: CUDA, Vulkan (works on any GPU
 with a Vulkan driver) or CPU. **Vulkan precision** picks the model weights:
-f16 (default, faster) or q8_0 (smaller). Measured on one RTX 3090, live
+f16 (default, faster) or q8_0 (smaller). **GPU** picks which graphics card runs
+the model on machines with more than one (Automatic uses the first). Measured on one RTX 3090, live
 re-decodes of a growing window:
 
 | backend | typical delay | slowest 5 % |

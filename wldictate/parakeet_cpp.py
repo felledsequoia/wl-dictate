@@ -39,6 +39,24 @@ class ParakeetCppError(RuntimeError):
     """parakeet.cpp failed to load a model or to decode."""
 
 
+class _DevCaps(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_bool) for n in ("async_", "host_buffer", "from_ptr", "events")]
+
+
+class _DevProps(ctypes.Structure):
+    """struct ggml_backend_dev_props (ggml-backend.h)."""
+
+    _fields_ = [
+        ("name", ctypes.c_char_p),
+        ("description", ctypes.c_char_p),
+        ("memory_free", ctypes.c_size_t),
+        ("memory_total", ctypes.c_size_t),
+        ("type", ctypes.c_int),
+        ("device_id", ctypes.c_char_p),
+        ("caps", _DevCaps),
+    ]
+
+
 class _Lib:
     """ctypes binding for the parts of parakeet_capi.h used here (ABI v10)."""
 
@@ -56,6 +74,10 @@ class _Lib:
         lib.ggml_backend_dev_by_name.argtypes = [ctypes.c_char_p]
         lib.ggml_backend_dev_description.restype = ctypes.c_char_p
         lib.ggml_backend_dev_description.argtypes = [ctypes.c_void_p]
+        lib.ggml_backend_dev_count.restype = ctypes.c_size_t
+        lib.ggml_backend_dev_get.restype = ctypes.c_void_p
+        lib.ggml_backend_dev_get.argtypes = [ctypes.c_size_t]
+        lib.ggml_backend_dev_get_props.argtypes = [ctypes.c_void_p, ctypes.POINTER(_DevProps)]
         lib.parakeet_capi_transcribe_pcm_batch_json.restype = ctypes.c_void_p
         lib.parakeet_capi_transcribe_pcm_batch_json.argtypes = [
             ctypes.c_void_p,
@@ -71,11 +93,14 @@ class _Lib:
 class ParakeetCppTranscriber(ParakeetTranscriber):
     """Parakeet TDT on parakeet.cpp: timestamped words (live) or text (batch)."""
 
-    def __init__(self, lib_path: Path, gguf_path: Path, device: str = VULKAN_DEVICE) -> None:
+    def __init__(
+        self, lib_path: Path, gguf_path: Path, device: str = VULKAN_DEVICE, pci: str = ""
+    ) -> None:
         super().__init__(gguf_path.name, device="vulkan")
         self._lib_path = lib_path
         self._gguf_path = gguf_path
         self._ggml_device = device
+        self._pci = pci.lower()  # chosen GPU; wins over ``device``
         self._lib: _Lib | None = None
         self._ctx: int | None = None
 
@@ -84,8 +109,10 @@ class ParakeetCppTranscriber(ParakeetTranscriber):
         # ggml quietly runs on the CPU when the requested device is missing,
         # so check first: no usable Vulkan GPU must fail here (the worker
         # then falls back to ONNX Runtime on the CPU).
-        os.environ[_DEVICE_ENV] = self._ggml_device
         self._lib = _Lib(self._lib_path)
+        if self._pci:
+            self._ggml_device = self._device_for_pci(self._pci)
+        os.environ[_DEVICE_ENV] = self._ggml_device
         dev = self._lib.c.ggml_backend_dev_by_name(self._ggml_device.encode())
         if not dev:
             raise ParakeetCppError(f"no {self._ggml_device} device (no Vulkan GPU or driver)")
@@ -100,6 +127,16 @@ class ParakeetCppTranscriber(ParakeetTranscriber):
         # so dropping the transcriber frees the model at once.
         self._timestamped = self._model = True
         self.device = f"vulkan ({name})" if name else "vulkan"
+
+    def _device_for_pci(self, pci: str) -> str:
+        """ggml's name ("Vulkan1") for the GPU at a PCI address."""
+        c = self._lib.c  # type: ignore[union-attr]
+        for i in range(c.ggml_backend_dev_count()):
+            props = _DevProps()
+            c.ggml_backend_dev_get_props(c.ggml_backend_dev_get(i), ctypes.byref(props))
+            if (props.device_id or b"").decode().lower() == pci and props.name:
+                return props.name.decode()
+        raise ParakeetCppError(f"the chosen GPU {pci} has no Vulkan device")
 
     def close(self) -> None:
         """Free the model (VRAM). Safe to call twice."""

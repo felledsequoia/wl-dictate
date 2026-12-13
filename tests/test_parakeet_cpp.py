@@ -113,3 +113,10 @@ def test_config_accepts_vulkan_and_precision():
     bad = Config.from_dict({"vulkan_precision": "q4"})
     assert bad.vulkan_precision == "f16" and bad.warnings
     assert Config.from_dict(cfg.to_dict()).vulkan_precision == "q8_0"
+
+
+def test_chosen_gpu_vendor_drives_auto(monkeypatch):
+    monkeypatch.setattr(addon_setup, "nvidia_gpu_present", lambda: True)
+    monkeypatch.setattr(addon_setup, "vulkan_loader_present", lambda: True)
+    assert addon_setup.parakeet_backend("auto", "0x1002") == "vulkan"
+    assert addon_setup.parakeet_backend("auto", "0x10de") == "cuda"

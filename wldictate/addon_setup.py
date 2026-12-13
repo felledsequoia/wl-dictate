@@ -20,7 +20,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import addons
+from . import addons, gpus
 from .notify import notify
 
 CUDA_PROVIDER = "libonnxruntime_providers_cuda.so"
@@ -64,15 +64,20 @@ def vulkan_loader_present() -> bool:
     return True
 
 
-def parakeet_backend(device: str) -> str:
+def parakeet_backend(device: str, gpu_vendor: str = "") -> str:
     """``cuda`` / ``vulkan`` / ``cpu`` for the ``device`` setting.
 
     auto: CUDA on NVIDIA (fastest measured), Vulkan on AMD when the Vulkan
-    loader is installed, else the CPU. Intel GPUs are not picked
+    loader is installed, else the CPU. With a chosen GPU (``gpu_vendor``,
+    a PCI vendor id) auto follows that card. Intel GPUs are not picked
     automatically (not measured); ``device: vulkan`` forces Vulkan anywhere.
     """
     if device in ("cuda", "vulkan", "cpu"):
         return device
+    if gpu_vendor == gpus.NVIDIA:
+        return "cuda"
+    if gpu_vendor == gpus.AMD:
+        return "vulkan" if vulkan_loader_present() else "cpu"
     if nvidia_gpu_present():
         return "cuda"
     if amd_gpu_present() and vulkan_loader_present():

@@ -217,6 +217,10 @@ class SettingsWindow(QWidget):
             if saved and saved not in names:
                 names.append(saved)  # unplugged now; keep the choice visible
             return [(None, "System default")] + [(n, n) for n in names]
+        if setting.kind == "gpu":
+            from .gpus import list_gpus
+
+            return [("", "Automatic")] + [(g.pci, g.label) for g in list_gpus()]
         if setting.kind == "profile":
             profiles = self._original["contextual"]["profiles"]
             return [

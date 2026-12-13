@@ -462,6 +462,29 @@ def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
     return transcriber
 
 
+def _pin_gpu(cfg: Config) -> None:
+    """Run on the GPU chosen in Settings. Before any CUDA library loads."""
+    if not cfg.gpu:
+        return
+    from .gpus import find, list_gpus, pin_cuda
+
+    gpus = list_gpus()
+    gpu = find(cfg.gpu, gpus)
+    if gpu is None:
+        _log(f"chosen GPU {cfg.gpu} not found; using automatic")
+        cfg.gpu = ""
+        return
+    pin_cuda(gpu, gpus)
+    _log(f"using {gpu.label}")
+
+
+def _gpu_vendor(cfg: Config) -> str:
+    from .gpus import find
+
+    gpu = find(cfg.gpu) if cfg.gpu else None
+    return gpu.vendor if gpu else ""
+
+
 def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     """Parakeet on the backend for this machine (see ``parakeet_backend``):
     ONNX Runtime + CUDA, parakeet.cpp + Vulkan, or ONNX Runtime on the CPU.
@@ -469,7 +492,7 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     CPU so dictation still works."""
     from .addon_setup import ensure_cuda, parakeet_backend
 
-    backend = parakeet_backend(cfg.device)
+    backend = parakeet_backend(cfg.device, _gpu_vendor(cfg))
     if backend == "vulkan":
         try:
             return _load_parakeet_vulkan(cfg)
@@ -495,7 +518,7 @@ def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
 
     lib, gguf = ensure_vulkan(cfg.parakeet_model, cfg.vulkan_precision, _log)
     _log(f"loading parakeet.cpp model '{gguf.name}' (Vulkan)...")
-    transcriber = ParakeetCppTranscriber(lib, gguf)
+    transcriber = ParakeetCppTranscriber(lib, gguf, pci=cfg.gpu)
     transcriber.load()
     return transcriber
 
@@ -528,7 +551,10 @@ def _pick_engine(cfg: Config) -> str:
 
     if cuda_available():
         return cfg.engine
-    if cfg.engine in PARAKEET_ENGINES and parakeet_backend(cfg.device) == "vulkan":
+    if (
+        cfg.engine in PARAKEET_ENGINES
+        and parakeet_backend(cfg.device, _gpu_vendor(cfg)) == "vulkan"
+    ):
         return cfg.engine  # AMD GPU: Parakeet runs on Vulkan
 
     from .transform import resolve_api_key
@@ -605,6 +631,7 @@ def run() -> int:
     cfg = Config.load()
     for warning in cfg.warnings:
         _log(f"config: {warning}")
+    _pin_gpu(cfg)
 
     # Pick a contextual profile this machine can actually run (a laptop can't
     # serve the 9B local model): downgrade to a smaller local model or a cloud

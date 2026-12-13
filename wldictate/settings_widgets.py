@@ -303,7 +303,7 @@ def make_editor(
         return _spin(setting)
     if kind in ("text", "list", "map"):
         return _text(setting)
-    if kind in ("choice", "device", "profile"):
+    if kind in ("choice", "device", "profile", "gpu"):
         return _combo(setting, editable=False)
     if kind == "combo":
         return _combo(setting, editable=True)
