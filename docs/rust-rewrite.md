@@ -145,7 +145,7 @@ Sizes are lines of code without blank lines and comments.
 |---|---|---|---|
 | `vkbd.py` | 416 | Wayland virtual keyboard over a raw socket | `wayland-client` + `wayland-protocols-misc`, keymap built with `xkbcommon`. Shorter than the Python, which speaks the wire protocol by hand. |
 | `emitter.py` | 477 | backspace/retype diffs, wtype fallback, clipboard paste for Electron | Port as is. `wl-copy`/`wl-paste` can stay external commands, or use `wl-clipboard-rs`. |
-| `hypr.py` | 158 | focused window from Hyprland's event socket | `UnixStream` reader thread. |
+| `hypr.py` | 158 | focused window from Hyprland's event socket | **Done** (HASH): `wldictate-io::hypr`, `UnixStream` reader thread, `serde_json` for the socket1 reply. |
 
 ### Contextual mode
 

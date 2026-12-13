@@ -8,6 +8,7 @@ mod audio;
 mod commands;
 mod config;
 mod convert;
+mod hypr;
 mod lexicon;
 mod notify;
 mod phonetic;
@@ -23,6 +24,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     config::register(m)?;
     lexicon::register(m)?;
     notify::register(m)?;
+    hypr::register(m)?;
     phonetic::register(m)?;
     streaming::register(m)?;
     textproc::register(m)?;
