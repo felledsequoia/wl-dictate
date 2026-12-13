@@ -6,8 +6,8 @@ rate while sizing blocks for 16 kHz and resampling with stateless np.interp):
 1. Ask PortAudio for 16 kHz directly; on modern PipeWire/Pulse setups this
    almost always works and no resampling is needed.
 2. Otherwise open at an integer multiple (48/32 kHz) and decimate with a
-   stateful FIR low-pass (scipy.signal.lfilter with carried filter state, so
-   chunk boundaries are artifact-free).
+   stateful FIR low-pass (the last taps-1 input samples carry over between
+   chunks, so chunk boundaries are artifact-free).
 3. Otherwise open at the device default rate and use phase-continuous linear
    interpolation as a last resort.
 
@@ -81,24 +81,37 @@ class _Passthrough:
         return chunk
 
 
+def lowpass_taps(numtaps: int, cutoff: float) -> np.ndarray:
+    """Windowed-sinc low-pass FIR (Hamming), unit gain at DC.
+
+    Same taps as ``scipy.signal.firwin(numtaps, cutoff)``: ``cutoff`` is a
+    fraction of the Nyquist rate. Kept in numpy so the binary does not need
+    scipy for one filter.
+    """
+    m = np.arange(numtaps) - (numtaps - 1) / 2.0
+    taps = cutoff * np.sinc(cutoff * m) * np.hamming(numtaps)
+    return taps / taps.sum()
+
+
 class _FirDecimator:
     """Integer-factor decimation: stateful FIR low-pass + strided pick."""
 
-    def __init__(self, factor: int) -> None:
-        from scipy.signal import firwin
+    NUMTAPS = 127
 
+    def __init__(self, factor: int) -> None:
         self._factor = factor
         # Cut off at 90% of the output Nyquist, normalized to input Nyquist.
-        self._taps = firwin(numtaps=127, cutoff=0.9 / factor).astype(np.float64)
-        self._zi = np.zeros(len(self._taps) - 1)
+        self._taps = lowpass_taps(self.NUMTAPS, 0.9 / factor)
+        # Input history: the filter state carried across chunks.
+        self._hist = np.zeros(self.NUMTAPS - 1)
         self._phase = 0
 
     def process(self, chunk: np.ndarray) -> np.ndarray:
-        from scipy.signal import lfilter
-
         if len(chunk) == 0:
             return chunk
-        y, self._zi = lfilter(self._taps, 1.0, chunk.astype(np.float64), zi=self._zi)
+        x = np.concatenate([self._hist, chunk.astype(np.float64)])
+        y = np.convolve(x, self._taps, mode="valid")  # len(y) == len(chunk)
+        self._hist = x[-(self.NUMTAPS - 1) :]
         idx = np.arange(self._phase, len(y), self._factor)
         out = y[idx].astype(np.float32) if len(idx) else np.zeros(0, dtype=np.float32)
         self._phase = (
