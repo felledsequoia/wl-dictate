@@ -135,6 +135,23 @@ centred.
 - The window edits `~/.config/wl-dictate/config.json`. You can still edit
   that file by hand.
 
+## Word fixes
+
+If the model keeps getting a word wrong, teach it once. A word fix is a
+"heard -> wanted" rule that is applied to everything you dictate, with any
+engine, and it takes effect on your next sentence with no restart.
+
+- **Settings editor:** Settings > Typing > Word fixes. One rule per line, for
+  example `wild dictate -> wl-dictate`.
+- **Tray item:** right-click the tray icon and choose **Add word fix…**. The
+  "Heard" box is filled with the last word you dictated (the dropdown lists
+  your last 20 words), type what it should be and press Save. Recent words are
+  kept in memory only; they are never written to disk.
+
+Matching is by whole word or phrase and ignores capital letters. See
+[docs/word-fixes.md](docs/word-fixes.md) for why automatic learning from your
+hand edits is not built in.
+
 ## Contextual dictation
 
 Off by default. It needs an LLM endpoint. Turn it on in Settings, Contextual

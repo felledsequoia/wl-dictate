@@ -768,11 +768,15 @@ def set_path(data: dict[str, Any], path: str, value: Any) -> None:
     node[leaf] = value
 
 
+#: Dict settings whose keys are user data, not setting names: compared whole.
+_OPAQUE_MAPS = ("app_hints", "word_fixes")
+
+
 def _flatten(data: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in data.items():
         path = f"{prefix}{key}"
-        if isinstance(value, dict) and key not in ("app_hints",):
+        if isinstance(value, dict) and key not in _OPAQUE_MAPS:
             out.update(_flatten(value, f"{path}."))
         else:
             out[path] = value
