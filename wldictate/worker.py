@@ -440,7 +440,10 @@ def _run_session(
 
 
 def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
+    from .addon_setup import ensure_whisper
     from .hardware import resolve_whisper_model
+
+    ensure_whisper(_log)  # binary: fetch the Whisper engine on first use
 
     whisper_model, whisper_note = resolve_whisper_model(cfg.model)
     if whisper_note:
@@ -458,6 +461,10 @@ def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
 
 
 def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
+    if cfg.device != "cpu":
+        from .addon_setup import ensure_cuda
+
+        ensure_cuda(_log)  # binary: fetch the CUDA provider on NVIDIA machines
     _log(f"loading parakeet model '{cfg.parakeet_model}'...")
     transcriber = ParakeetTranscriber(cfg.parakeet_model, device=cfg.device)
     transcriber.load()

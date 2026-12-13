@@ -31,24 +31,34 @@ class VadUnavailableError(RuntimeError):
     pass
 
 
+#: Silero VAD v6 (MIT, github.com/snakers4/silero-vad), shipped with the
+#: package so every engine has it without faster-whisper installed.
+_SILERO_ASSET = os.path.join(os.path.dirname(__file__), "assets", "silero_vad_v6.onnx")
+
+
+def _silero_model_path() -> str:
+    if os.path.exists(_SILERO_ASSET):
+        return _SILERO_ASSET
+    try:  # older checkouts: faster-whisper's copy
+        from faster_whisper.utils import get_assets_path
+    except ImportError as e:
+        raise VadUnavailableError(f"silero VAD model missing: {e}") from e
+    candidates = sorted(glob.glob(os.path.join(get_assets_path(), "silero*.onnx")))
+    if not candidates:
+        raise VadUnavailableError("no bundled silero VAD model found")
+    return candidates[-1]
+
+
 class StreamingSileroVAD:
     """Frame-by-frame Silero VAD with persistent recurrent state."""
 
     def __init__(self) -> None:
         try:
             import onnxruntime
-            from faster_whisper.utils import get_assets_path
         except ImportError as e:  # pragma: no cover - environment-dependent
             raise VadUnavailableError(f"silero VAD unavailable: {e}") from e
 
-        model_path = os.path.join(get_assets_path(), "silero_vad_v6.onnx")
-        if not os.path.exists(model_path):
-            candidates = sorted(
-                glob.glob(os.path.join(get_assets_path(), "silero*.onnx"))
-            )
-            if not candidates:
-                raise VadUnavailableError("no bundled silero VAD model found")
-            model_path = candidates[-1]
+        model_path = _silero_model_path()
 
         opts = onnxruntime.SessionOptions()
         opts.inter_op_num_threads = 1

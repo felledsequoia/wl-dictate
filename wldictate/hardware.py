@@ -238,7 +238,13 @@ def cuda_available() -> bool:
     """
     try:
         from ctranslate2 import get_cuda_device_count
+    except ImportError:
+        # Binary without the Whisper add-on: CTranslate2 arrives later, on
+        # first Whisper use. An NVIDIA driver is the best signal until then.
+        from .addon_setup import nvidia_gpu_present
 
+        return nvidia_gpu_present()
+    try:
         return get_cuda_device_count() > 0
     except Exception:
         return False
