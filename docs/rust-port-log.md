@@ -1,0 +1,37 @@
+# Rust port log
+
+State for the port in [rust-port-harness.md](rust-port-harness.md). Read
+this and `git log --oneline -20` at the start of every session.
+
+## Layout
+
+- `rust/Cargo.toml`: workspace (`wldictate-core`, `wldictate-io`,
+  `wldictate-py`). `rust/pyproject.toml` builds `wldictate-py` with maturin
+  into the Python module `wldictate_native` (uv dependency group `native`).
+- `rust/wl-dictate-toggle`: standalone, **excluded** from the workspace on
+  purpose: the owner's Hyprland bind runs
+  `rust/wl-dictate-toggle/target/release/wl-dictate-toggle`; a workspace
+  would move its build output to `rust/target/`.
+
+## Modules
+
+| module | crate | status | commit | numbers / notes |
+|---|---|---|---|---|
+| toggle.py | wl-dictate-toggle (binary) | done | 1e76adc | 1.0 ms vs 55 ms per key press |
+| notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
+
+## Deviations from the harness
+
+- `wl-dictate-toggle` not in the workspace (see Layout).
+- `ruff format --check` gates only the files a commit touches: 51 files
+  were never ruff-formatted, and mass reformatting would hide the port's
+  real diffs. `ruff check .` gates the whole repo.
+
+## Bugs found
+
+(none yet)
+
+## Sessions
+
+- 2026-12-13: workspace + `wldictate-py` (notify moved from the
+  `wldictate_io` module to `wldictate_native`).

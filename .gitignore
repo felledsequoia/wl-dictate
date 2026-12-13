@@ -21,6 +21,7 @@ nuitka-crash-report.xml
 bin/
 # Cargo build output
 rust/*/target/
+rust/target/
 
 # Tracked build inputs
 !scripts/wl-dictate.spec

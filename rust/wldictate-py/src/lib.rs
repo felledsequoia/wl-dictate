@@ -1,0 +1,13 @@
+//! Python bindings (`wldictate_native`). The only crate that depends on
+//! PyO3: every function here is a thin wrapper over `wldictate-core` or
+//! `wldictate-io`, so dropping Python later deletes this crate only.
+
+use pyo3::prelude::*;
+
+mod notify;
+
+#[pymodule]
+fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    notify::register(m)?;
+    Ok(())
+}

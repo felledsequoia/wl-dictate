@@ -466,7 +466,7 @@ out too.
   - `transform.py`: contextual dictation
   - `config.py`, `ipc.py`, `notify.py`, `toggle.py`, `single_instance.py`
 - `rust/wl-dictate-toggle/`: native `--toggle` client (Rust, no dependencies)
-- `rust/wldictate-io/`: Rust module loaded through PyO3 (notifications for now). No cargo? `uv sync --no-group native`; Python falls back to `notify-send`
+- `rust/`: Rust workspace (`wldictate-core`, `wldictate-io`, PyO3 bindings in `wldictate-py` → Python module `wldictate_native`). No cargo? `uv sync --no-group native`; Python falls back to `notify-send`
 - `tests/`: unit tests, no GPU or microphone needed (`uv run -m pytest -q`)
 - `utils/`: benchmarks, evaluation and the lexicon miner
 - `docs/`: notes on word fixes, the lexicon, word boosting and a Rust rewrite plan ([docs/rust-rewrite.md](docs/rust-rewrite.md))

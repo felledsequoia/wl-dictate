@@ -788,11 +788,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wldictate-core"
+version = "1.8.0"
+
+[[package]]
 name = "wldictate-io"
 version = "1.8.0"
 dependencies = [
  "notify-rust",
+]
+
+[[package]]
+name = "wldictate-py"
+version = "1.8.0"
+dependencies = [
  "pyo3",
+ "wldictate-core",
+ "wldictate-io",
 ]
 
 [[package]]

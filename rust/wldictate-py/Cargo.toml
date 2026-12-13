@@ -1,0 +1,16 @@
+[package]
+name = "wldictate-py"
+description = "PyO3 bindings: the only crate that knows about Python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wldictate_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3.workspace = true
+wldictate-core.workspace = true
+wldictate-io.workspace = true

@@ -761,7 +761,7 @@ dev = [
     { name = "pytest" },
 ]
 native = [
-    { name = "wldictate-io" },
+    { name = "wldictate-native" },
 ]
 
 [package.metadata]
@@ -778,9 +778,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]
-native = [{ name = "wldictate-io", directory = "rust/wldictate-io" }]
+native = [{ name = "wldictate-native", directory = "rust" }]
 
 [[package]]
-name = "wldictate-io"
+name = "wldictate-native"
 version = "1.8.0"
-source = { directory = "rust/wldictate-io" }
+source = { directory = "rust" }

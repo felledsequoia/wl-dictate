@@ -4,7 +4,7 @@ The old code called ``subprocess.run(["notify-send", ...], timeout=3)`` on the
 Qt main thread, stalling the UI for up to 3 seconds per toast. This helper
 fires and forgets.
 
-The work is done in Rust (``rust/wldictate-io``: D-Bus straight to the
+The work is done in Rust (``rust/wldictate-io``, bound in ``wldictate_native``: D-Bus straight to the
 notification server, no process per toast). Source runs without the native
 module (``uv sync --no-group native``) fall back to ``notify-send``.
 """
@@ -18,8 +18,8 @@ import subprocess
 _FLUSH_AT_EXIT_MS = 1000
 
 try:
-    from wldictate_io import flush as _native_flush
-    from wldictate_io import notify as _native_notify
+    from wldictate_native import flush as _native_flush
+    from wldictate_native import notify as _native_notify
 except ImportError:  # native module not built: see the module docstring
     _native_notify = None
 else:

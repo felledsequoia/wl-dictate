@@ -1,4 +1,4 @@
-"""wldictate.notify: Rust (wldictate_io) path and notify-send fallback."""
+"""wldictate.notify: Rust (wldictate_native) path and notify-send fallback."""
 
 import subprocess
 import sys
@@ -39,11 +39,11 @@ def test_fallback_without_notify_send_is_silent(monkeypatch):
 
 
 def test_native_module_without_session_bus_returns_at_once_and_never_raises():
-    pytest.importorskip("wldictate_io")
+    pytest.importorskip("wldictate_native")
     code = (
-        "import time, wldictate_io\n"
+        "import time, wldictate_native\n"
         "t = time.perf_counter()\n"
-        "wldictate_io.notify('x', title='y', timeout_ms=1)\n"
+        "wldictate_native.notify('x', title='y', timeout_ms=1)\n"
         "print(time.perf_counter() - t)\n"
         "time.sleep(0.5)\n"  # let the D-Bus thread fail
     )
@@ -65,7 +65,7 @@ def test_native_module_without_session_bus_returns_at_once_and_never_raises():
 def test_native_toast_from_a_short_lived_process_is_sent_before_exit(tmp_path):
     """A process that notifies and exits at once (``--toggle`` with no tray)
     must still deliver the toast: notify.py flushes at exit."""
-    pytest.importorskip("wldictate_io")
+    pytest.importorskip("wldictate_native")
     fake_bus = tmp_path / "bus"
     code = (
         "import socket, sys, threading\n"
