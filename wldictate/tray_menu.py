@@ -77,6 +77,8 @@ class TrayMenu:
         m.addSeparator()
         settings = m.addAction(_icon("configure"), "Settings…")
         settings.triggered.connect(app.open_settings)
+        fix = m.addAction(_icon("edit-find-replace"), "Add word fix…")
+        fix.triggered.connect(app.open_word_fix)
         log = m.addAction(_icon("text-x-generic"), "Open Log")
         log.triggered.connect(app.open_log)
         restart = m.addAction(_icon("view-refresh"), "Restart wl-dictate")

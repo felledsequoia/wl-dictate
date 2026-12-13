@@ -36,6 +36,7 @@ from .config import Config, socket_path, state_dir
 from .notify import notify
 from .settings_schema import changed_paths, get_path, needs_worker_restart, set_path
 from .tray_menu import TrayMenu
+from .wordfix_recent import RecentWords
 
 _EVENT_TIMER_MS = 100
 _LOG_ROTATE_BYTES = 512 * 1024
@@ -267,6 +268,7 @@ class DictationTrayApp:
         self._settings_restart = False  # worker quit on purpose to apply settings
         self._announce_ready = False
         self._settings_window = None
+        self._recent_words = RecentWords()  # in memory only; for "Add word fix"
 
         self._event_timer = QTimer()
         self._event_timer.timeout.connect(self._process_events)
@@ -582,6 +584,7 @@ class DictationTrayApp:
                 self._write_worker_log(f"worker error: {event.msg}\n")
             elif event.ev == "commit":
                 self._last_activity = time.monotonic()  # speech is flowing
+                self._recent_words.add_text(event.text or "")
         # Idle auto-stop (mic privacy): no committed speech for idle_stop_s.
         idle_stop = self.config.ui.idle_stop_s
         if (
@@ -764,6 +767,21 @@ class DictationTrayApp:
         window.show()
         window.raise_()
         window.activateWindow()
+
+    def open_word_fix(self) -> None:
+        """Dialog to add a Word fix, prefilled with the last dictated word."""
+        from .wordfix_dialog import WordFixDialog
+
+        dialog = WordFixDialog(
+            self._recent_words.words(),
+            self.config.word_fixes,
+            lambda rules: self.apply_change("word_fixes", rules),
+        )
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        self._word_fix_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def open_log(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(state_dir() / "worker.log")))
