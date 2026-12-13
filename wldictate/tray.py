@@ -21,13 +21,12 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PyQt5.QtCore import QSocketNotifier, Qt, QTimer
-from PyQt5.QtGui import QIcon
+from PyQt5.QtCore import QSocketNotifier, Qt, QTimer, QUrl
+from PyQt5.QtGui import QDesktopServices, QIcon
 from PyQt5.QtWidgets import (
     QApplication,
     QActionGroup,
     QLabel,
-    QMenu,
     QSystemTrayIcon,
     QWidget,
 )
@@ -35,6 +34,8 @@ from PyQt5.QtWidgets import (
 from . import ipc, osd
 from .config import Config, socket_path, state_dir
 from .notify import notify
+from .settings_schema import changed_paths, get_path, needs_worker_restart, set_path
+from .tray_menu import TrayMenu
 
 _EVENT_TIMER_MS = 100
 _LOG_ROTATE_BYTES = 512 * 1024
@@ -44,6 +45,9 @@ _RESTART_STABLE_RESET_S = 60.0
 
 
 OSD_TITLE = "wl-dictate-osd"
+_APP_ID = "wl-dictate"
+#: Hyprland runtime window rule name for the settings window.
+_SETTINGS_RULE = "wl-dictate-settings"
 #: The pill maps asynchronously after show(): poll Hyprland for it.
 _OSD_PLACE_DELAY_MS = 60
 _OSD_PLACE_RETRIES = 8
@@ -223,6 +227,8 @@ class DictationTrayApp:
     def __init__(self) -> None:
         self.app = QApplication(_qt_argv())
         self.app.setQuitOnLastWindowClosed(False)
+        # Wayland app_id / X11 class: lets compositors match our windows.
+        self.app.setDesktopFileName(_APP_ID)
         self.tray_icon = QSystemTrayIcon()
         self._device_group: QActionGroup | None = None
 
@@ -258,6 +264,9 @@ class DictationTrayApp:
         self._worker_spawned_at = 0.0
         self._restart_attempts = 0
         self._restart_pending = False
+        self._settings_restart = False  # worker quit on purpose to apply settings
+        self._announce_ready = False
+        self._settings_window = None
 
         self._event_timer = QTimer()
         self._event_timer.timeout.connect(self._process_events)
@@ -273,22 +282,10 @@ class DictationTrayApp:
         self.set_icon(False)
         self.tray_icon.show()
 
-        self.menu = QMenu()
-        self.device_menu = self.menu.addMenu("Input Device")
+        self.tray_menu = TrayMenu(self)  # also creates self.device_menu
+        self.menu = self.tray_menu.menu
         self.reload_devices()
-        self.toggle_action = self.menu.addAction("Toggle Dictation")
-        # Lambdas: QAction.triggered passes a bool ("checked") to direct slots,
-        # which would be swallowed by the mode parameter.
-        self.toggle_action.triggered.connect(lambda: self.toggle_dictation("standard"))
-        if self.config.contextual.enabled:
-            self.toggle_contextual_action = self.menu.addAction("Toggle Contextual")
-            self.toggle_contextual_action.triggered.connect(
-                lambda: self.toggle_dictation("contextual")
-            )
-        self.reload_action = self.menu.addAction("Reload Devices")
-        self.reload_action.triggered.connect(self.restart_service)
-        self.quit_action = self.menu.addAction("Quit")
-        self.quit_action.triggered.connect(self.quit_app)
+        self.tray_menu.refresh()
         self.tray_icon.setContextMenu(self.menu)
         self.tray_icon.activated.connect(self.on_icon_click)
 
@@ -567,12 +564,20 @@ class DictationTrayApp:
             if event.ev == "ready":
                 self._worker_ready = True
                 self._restart_attempts = 0
+                if self._announce_ready:
+                    self._announce_ready = False
+                    notify("Settings applied — dictation ready")
             elif event.ev == "listening":
                 if self.is_dictating and not self._listening_notified:
                     self._listening_notified = True
                     notify("Dictation ready — speak now")
             elif event.ev == "stopped":
                 pass  # informational; is_dictating is tray-driven
+            elif event.ev == "wake":
+                if not self.is_dictating:
+                    self.start_dictation("standard")
+            elif event.ev == "voice_stop":
+                self.stop_dictation()
             elif event.ev == "error":
                 self._write_worker_log(f"worker error: {event.msg}\n")
             elif event.ev == "commit":
@@ -591,6 +596,13 @@ class DictationTrayApp:
         self._worker_ready = False
         self.worker_process = None
         if self._shutting_down:
+            return
+        if self._settings_restart:
+            # We asked it to quit to apply new settings: respawn at once,
+            # no crash backoff, no "worker died" toast.
+            self._settings_restart = False
+            self._write_worker_log("worker restarting to apply settings\n")
+            QTimer.singleShot(0, self._restart_worker)
             return
         was_dictating = self.is_dictating
         if was_dictating:
@@ -730,6 +742,110 @@ class DictationTrayApp:
         self.set_icon(self.is_dictating)
         notify(f"Input device set to: {device_info.get('name', device_idx)}")
 
+    def set_wake_word(self, enabled: bool) -> None:
+        """Tray toggle: persist, then tell the running worker."""
+        enabled = bool(enabled)
+        self.apply_change("hands_free.wake_word", enabled)
+        phrase = self.config.hands_free.wake_phrase
+        notify(f"Wake word on: say \u201c{phrase}\u201d" if enabled else "Wake word off")
+
+    # ── Settings ─────────────────────────────────────────────────────────
+
+    def open_settings(self) -> None:
+        """Show the settings window (one instance; raised if already open)."""
+        from .settings_ui import WINDOW_TITLE, SettingsWindow
+
+        window = self._settings_window
+        if window is None or not window.isVisible():
+            window = SettingsWindow(self.config.to_dict())
+            window.saved.connect(self.apply_settings)
+            self._settings_window = window
+            osd.float_rule(_SETTINGS_RULE, WINDOW_TITLE, 980, 700)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def open_log(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(state_dir() / "worker.log")))
+
+    def apply_change(self, path: str, value) -> None:
+        """One setting changed from the tray menu."""
+        before = self.config.to_dict()
+        after = self.config.to_dict()
+        set_path(after, path, value)
+        self.apply_settings(before, after)
+
+    def apply_settings(self, before: dict, after: dict) -> None:
+        """Merge the paths that changed between ``before`` and ``after`` into
+        the live config (other changes made meanwhile — a dragged OSD, a
+        device pick — survive), save, and apply: live where possible, else
+        by restarting the worker."""
+        old = self.config.to_dict()
+        merged = self.config.to_dict()
+        for path in changed_paths(before, after):
+            if path.startswith("contextual.profiles."):
+                merged["contextual"]["profiles"] = after["contextual"]["profiles"]
+            else:
+                set_path(merged, path, get_path(after, path))
+        new_cfg = Config.from_dict(merged)
+        if new_cfg.input_device_name != self.config.input_device_name:
+            new_cfg.input_device = None  # re-resolved by name at next start
+        self.config = new_cfg
+        self._save_config()
+        new = self.config.to_dict()
+        self._apply_live(old, new)
+        if needs_worker_restart(old, new):
+            self._restart_worker_for_settings()
+        self.tray_menu.refresh()
+        self.set_icon(self.is_dictating)
+
+    def _apply_live(self, old: dict, new: dict) -> None:
+        changed = changed_paths(old, new)
+        if "ui.osd" in changed:
+            if self.config.ui.osd and self._osd is None:
+                self._osd = _StatusOsd()
+                self._ensure_osd_rules()
+            elif not self.config.ui.osd and self._osd is not None:
+                self._osd.hide()
+                self._osd.deleteLater()
+                self._osd = None
+        if "contextual.enabled" in changed and self.config.contextual.enabled:
+            self._ensure_wayland_hotkey_binding()
+        if "input_device_name" in changed:
+            self.reload_devices()
+        if "hands_free.wake_word" in changed and not needs_worker_restart(old, new):
+            try:
+                self._send_worker_command(
+                    "wake_on" if self.config.hands_free.wake_word else "wake_off"
+                )
+            except RuntimeError:
+                pass  # the worker reads the saved config when it (re)starts
+
+    def _restart_worker_for_settings(self) -> None:
+        self.stop_dictation()
+        if not self.worker_process or self.worker_process.poll() is not None:
+            self._ensure_worker_process()
+            return
+        self._settings_restart = True
+        self._announce_ready = True
+        notify("Applying settings — restarting the dictation engine…")
+        try:
+            self._send_worker_command("quit")
+        except RuntimeError:
+            self._settings_restart = False
+            self._ensure_worker_process()
+
+    def status_text(self) -> str:
+        if not self._worker_ready:
+            return "wl-dictate — starting…"
+        if self._active_mode == "contextual":
+            return "wl-dictate — dictating (contextual)"
+        if self._active_mode:
+            return "wl-dictate — dictating"
+        if self.config.hands_free.wake_word:
+            return f"wl-dictate — say \u201c{self.config.hands_free.wake_phrase}\u201d"
+        return "wl-dictate — idle"
+
     def _save_config(self) -> None:
         try:
             self.config.save()
@@ -850,6 +966,8 @@ class DictationTrayApp:
         status = "ON" if active else "OFF"
         if active and self._active_mode == "contextual":
             status += " (contextual)"
+        if not active and self.config.hands_free.wake_word:
+            status += f" \u00b7 say \u201c{self.config.hands_free.wake_phrase}\u201d"
         device = (
             f" ({self.config.input_device})"
             if self.config.input_device is not None

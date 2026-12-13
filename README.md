@@ -56,6 +56,8 @@ Decodes run on a single background thread; if a decode is still in flight when t
   - `textproc.py` — incremental transcript cleanup and spacing
   - `emitter.py` — wtype typing + the backspace-correcting emitter (plus stdout/null emitters for testing)
   - `transform.py` — contextual dictation: screen-context capture, LLM backends (OpenAI-compatible + Anthropic), transform coordinator
+  - `handsfree.py` — wake/stop phrase keyword spotter
+  - `tray_menu.py` — right-click menu; `settings_ui.py` / `settings_widgets.py` / `settings_extras.py` — settings window built from `settings_schema.py`
   - `config.py` / `ipc.py` / `notify.py` / `toggle.py`
 - `toggle_dictation.py` — compat shim for existing keybinds (`wl_dictate.py --toggle` is equivalent)
 - `hotkey_listener.py` — legacy raw-evdev listener (off the main path)
@@ -176,6 +178,35 @@ echo sk-ant-... > ~/.config/wl-dictate/anthropic.key && chmod 600 ~/.config/wl-d
 or set the env var (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) via a systemd drop-in (`systemctl --user edit wl-dictate.service` → `[Service]` `Environment=OPENAI_API_KEY=...`). The file wins if both exist.
 
 **Privacy**: on the `openrouter`/`anthropic` profiles your transcript, selection, and clipboard are sent to that provider (screenshots only if you set `screenshot: "always"`) — the default profile is fully local.
+
+## Hands-free (wake word)
+
+Turn on **Wake Word** in the tray menu (or Settings → Hands-free), then say
+**“hey dictate”** to start dictating and **“stop dictation”** to stop. A small
+on-device keyword spotter (sherpa-onnx, ~3 MB, downloaded on first use) runs on
+the CPU while dictation is off; nothing is transcribed until it hears the
+phrase. Both phrases are free text — any English phrase works; two or three
+distinct words work best. Tune `hands_free.wake_threshold` (lower = more
+eager) and `hands_free.wake_score` (higher = more eager) if it misses you or
+fires on its own.
+
+## Settings window and tray menu
+
+Right-click the tray icon:
+
+- **Start/Stop Dictation**, **Start/Stop Contextual** (when enabled), **Wake Word**
+- **Quick Settings** — engine, typing mode, model idle unload, pill, sounds,
+  open microphone, live typing
+- **Input Device**, **Settings…**, **Open Log**, **Restart wl-dictate**, **Quit**
+
+**Settings…** opens a native Wayland Qt window (floating and centred on
+Hyprland) with every option on pages: General, Hands-free, Typing, Speech
+detection, Streaming, Contextual (incl. LLM endpoints), Cloud (incl. storing
+the API key in its 0600 key file), Interface. Save with **Ctrl+S**. Invalid
+values are refused with the reason. UI-only changes (pill, sounds, idle stop,
+wake word on/off, microphone) apply instantly; anything else restarts the
+dictation engine in a few seconds. Settings still live in
+`~/.config/wl-dictate/config.json` — the window just edits that file.
 
 ## Configuration
 
