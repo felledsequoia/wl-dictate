@@ -113,7 +113,7 @@ Sizes are lines of code without blank lines and comments.
 | `streaming.py` | 486 | LocalAgreement-2: repeated decodes, stable prefix, commit rules | **Done** (6ac9f2e): `wldictate-core::streaming`, generic over a host (formatter, emitter, clock) and executor; decode jobs on a native thread. Replay parity byte-identical on both recordings. NFKC via `unicode-normalization`, casefold table generated from Python. |
 | `trimcut.py` | 77 | safe cut points when trimming old audio | **Done** (96cb408): gap_cut 10.9 → 4.6 µs per 10 s window. |
 | `coverage.py` | 55 | detects decodes that dropped speech | **Done** (96cb408): numpy-exact energy/percentile (`npcompat.rs`); lost_speech 178 → 156 µs. |
-| `render.py` | 210 | typing thread, latest-wins coalescing | **Done** (HASH): `wldictate-io::render`, `Mutex<Queue>` + `Condvar` (pending publish slot + ordered jobs). |
+| `render.py` | 210 | typing thread, latest-wins coalescing | **Done** (8656751): `wldictate-io::render`, `Mutex<Queue>` + `Condvar` (pending publish slot + ordered jobs). |
 | `worker.py` | 657 | the worker loop: commands in, events out, engine and VAD wiring | Rewrite after its parts exist. Same event names so the tray and logs do not change. |
 | `batch.py` | 118 | record, then decode once | Small; port with the worker. |
 | `model_holder.py` | 75 | load on demand, unload when idle | `Option<Engine>` plus a timer; dropping the `ort` session frees GPU memory. |
