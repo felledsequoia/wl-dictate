@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "wl-dictate"
+ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")
 
 
 # ── Paths ────────────────────────────────────────────────────────────────────
@@ -406,16 +407,54 @@ class AudioConfig:
 
 
 @dataclass
+class HandsFreeConfig:
+    # Say the wake phrase to start dictating (the mic stays open and a small
+    # keyword spotter runs on the CPU, ~2 % of one core, while dictation is
+    # off). Toggle from the tray menu. Any English phrase works.
+    wake_word: bool = False
+    wake_phrase: str = "hey dictate"
+    # Say this to end dictation; "" disables. With the wake word on, the
+    # keyword spotter hears it; otherwise it works as an exact-utterance
+    # voice command (correcting typing mode).
+    stop_phrase: str = "stop dictation"
+    # Spotter tuning (sherpa-onnx): lower threshold / higher score = more
+    # sensitive. Defaults measured: 0 false fires on 12.7 min of speech.
+    wake_threshold: float = 0.15
+    wake_score: float = 2.0
+
+
+@dataclass
+class CloudConfig:
+    # Machines with no usable NVIDIA GPU run the local model on the CPU,
+    # which is slow. With fallback on AND an API key present, such machines
+    # send each finished utterance to this OpenAI-compatible endpoint
+    # instead. engine "cloud" forces it on any machine. Audio leaves the
+    # machine — no key, no upload.
+    fallback: bool = True
+    base_url: str = "https://api.groq.com/openai/v1"
+    model: str = "whisper-large-v3-turbo"
+    api_key_env: str = "GROQ_API_KEY"
+    api_key_file: str = "~/.config/wl-dictate/groq.key"
+    language: str = "en"  # "" = auto-detect
+    timeout_s: float = 10.0
+
+
+@dataclass
 class Config:
     # Live streaming (text appears while you talk): "parakeet" (default,
     # Parakeet TDT — 3-5x faster per decode than whisper, punctuates) or
     # "whisper" (faster-whisper `model` below; needed for `vocabulary`
-    # biasing). "parakeet-batch": record until stop, decode once.
+    # biasing). "parakeet-batch": record until stop, decode once. "cloud":
+    # OpenAI-compatible API (see ``cloud``), final decodes only.
     engine: str = "parakeet"
     parakeet_model: str = "nemo-parakeet-tdt-0.6b-v2"
     model: str = "small.en"
     device: str = "auto"  # auto | cuda | cpu
     compute_type: str = "auto"  # auto -> float16 on cuda, int8 on cpu
+    # Free the ASR model's memory (Parakeet on CUDA: ~3.6 GB of VRAM) after
+    # this many seconds without dictation; it reloads when dictation starts
+    # (speech is buffered meanwhile). 0 = keep it loaded forever.
+    model_idle_unload_s: float = 0.0
     # Device indices shift as PulseAudio/PipeWire streams appear/disappear, so
     # the name is authoritative; the index is a hint from the last resolution.
     input_device: int | None = None
@@ -425,6 +464,8 @@ class Config:
     typing: TypingConfig = field(default_factory=TypingConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    hands_free: HandsFreeConfig = field(default_factory=HandsFreeConfig)
+    cloud: CloudConfig = field(default_factory=CloudConfig)
     # Special-cased in to_dict/from_dict (owns its own round-trip).
     contextual: ContextualConfig = field(default_factory=ContextualConfig)
 
@@ -439,6 +480,8 @@ class Config:
         "typing": TypingConfig,
         "audio": AudioConfig,
         "ui": UiConfig,
+        "hands_free": HandsFreeConfig,
+        "cloud": CloudConfig,
     }
 
     def to_dict(self) -> dict[str, Any]:
@@ -448,6 +491,7 @@ class Config:
             "model": self.model,
             "device": self.device,
             "compute_type": self.compute_type,
+            "model_idle_unload_s": self.model_idle_unload_s,
             "input_device": self.input_device,
             "input_device_name": self.input_device_name,
         }
@@ -522,9 +566,16 @@ class Config:
         return cfg
 
     def _validate(self) -> None:
-        if self.engine not in ("parakeet", "whisper", "parakeet-batch"):
+        if self.engine not in ENGINES:
             self.warnings.append(f"invalid engine '{self.engine}'; using 'parakeet'")
             self.engine = "parakeet"
+        if not (0.0 <= self.model_idle_unload_s <= 86400.0):
+            self.warnings.append("model_idle_unload_s out of range [0, 86400]; using 0")
+            self.model_idle_unload_s = 0.0
+        self._validate_hands_free()
+        if not (1.0 <= self.cloud.timeout_s <= 60.0):
+            self.warnings.append("cloud.timeout_s out of range [1, 60]; using 10")
+            self.cloud.timeout_s = 10.0
         if self.device not in ("auto", "cuda", "cpu"):
             self.warnings.append(f"invalid device '{self.device}'; using 'auto'")
             self.device = "auto"
@@ -577,6 +628,23 @@ class Config:
             self.warnings.append("vad onset/offset invalid; using defaults")
             v.onset, v.offset = 0.5, 0.35
         self.contextual.validate(self.warnings)
+
+    def _validate_hands_free(self) -> None:
+        from .handsfree import normalize_phrase
+
+        h = self.hands_free
+        if not normalize_phrase(h.wake_phrase):
+            self.warnings.append("hands_free.wake_phrase has no words; using 'hey dictate'")
+            h.wake_phrase = "hey dictate"
+        if h.stop_phrase and not normalize_phrase(h.stop_phrase):
+            self.warnings.append("hands_free.stop_phrase has no words; disabling it")
+            h.stop_phrase = ""
+        if not (0.0 < h.wake_threshold < 1.0):
+            self.warnings.append("hands_free.wake_threshold out of range (0, 1); using 0.15")
+            h.wake_threshold = 0.15
+        if not (0.5 <= h.wake_score <= 5.0):
+            self.warnings.append("hands_free.wake_score out of range [0.5, 5]; using 2")
+            h.wake_score = 2.0
 
     # ── Load/save ────────────────────────────────────────────────────────
 

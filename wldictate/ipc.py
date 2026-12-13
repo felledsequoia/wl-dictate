@@ -4,6 +4,7 @@ Commands (tray -> worker stdin), one JSON object per line:
     {"cmd": "start", "device": 3}                 device optional
     {"cmd": "start", "mode": "contextual"}        mode optional (default standard)
     {"cmd": "stop"}
+    {"cmd": "wake_on"} / {"cmd": "wake_off"}  hands-free wake word on/off
     {"cmd": "quit"}
 
 Events (worker -> tray stdout), one JSON object per line:
@@ -13,6 +14,8 @@ Events (worker -> tray stdout), one JSON object per line:
     {"ev": "commit", "text": "..."}       text committed (already typed)
     {"ev": "error", "msg": "..."}         recoverable error
     {"ev": "log", "msg": "..."}           informational
+    {"ev": "wake"}                        wake phrase heard (tray starts dictation)
+    {"ev": "voice_stop"}                  stop phrase heard (session ending)
 
 Any non-JSON line on either channel is treated as plain log text: third-party
 libraries occasionally print to stdout, and that must never break the protocol.
@@ -24,8 +27,10 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-VALID_COMMANDS = ("start", "stop", "quit")
-VALID_EVENTS = ("ready", "listening", "stopped", "commit", "error", "log")
+VALID_COMMANDS = ("start", "stop", "quit", "wake_on", "wake_off")
+VALID_EVENTS = (
+    "ready", "listening", "stopped", "commit", "error", "log", "wake", "voice_stop",
+)
 VALID_MODES = ("standard", "contextual")
 
 

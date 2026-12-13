@@ -63,6 +63,8 @@ echo "==> Building with PyInstaller..."
     --collect-all ctranslate2 \
     --collect-all onnxruntime \
     --collect-all onnx_asr \
+    --collect-all sherpa_onnx \
+    --collect-all sentencepiece \
     --collect-submodules tokenizers \
     --collect-submodules huggingface_hub \
     --collect-data sounddevice \

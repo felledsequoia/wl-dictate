@@ -36,6 +36,10 @@ class Word:
 
 
 class Transcriber(ABC):
+    #: False for backends that must only decode finished utterances (cloud:
+    #: interim re-decodes would cost one API request every half second).
+    live_decodes: bool = True
+
     @abstractmethod
     def transcribe(
         self, audio: np.ndarray, *, final: bool = False, prompt: str | None = None

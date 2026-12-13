@@ -331,6 +331,11 @@ class StreamingSession:
         if text and not self._emitter.emit(text):
             self._error("emitter failed to type held full stop")
 
+    def discard_pending_period(self) -> None:
+        """Drop a held full stop: its utterance was rewritten (a spoken stop
+        phrase erased from the screen), so it must never be typed."""
+        self._pending_period = False
+
     # ── Speculative finalize ─────────────────────────────────────────────
 
     def speculate_final(self) -> None:

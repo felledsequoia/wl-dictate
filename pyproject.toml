@@ -14,6 +14,8 @@ dependencies = [
     "anthropic>=0.45",
     "onnxruntime-gpu>=1.32",
     "onnx-asr[hub]>=0.13",
+    "sherpa-onnx>=1.12",
+    "sentencepiece>=0.2.3",
 ]
 
 [dependency-groups]

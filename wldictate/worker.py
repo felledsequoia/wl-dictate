@@ -19,6 +19,14 @@ from .batch import BATCH_DECODE_BUDGET_S, run_batch_session
 from .commands import match_command, strip_literal
 from .config import Config
 from .emitter import CorrectingEmitter, make_emitter
+from .handsfree import (
+    STOP_KEY,
+    HandsFreeController,
+    PhraseSpotter,
+    normalize_phrase,
+    strip_trailing_phrase,
+)
+from .model_holder import ManagedTranscriber
 from .parakeet import ParakeetTranscriber
 from .render import RenderProxy
 from .streaming import FINAL_DECODE_TIMEOUT_S, StreamingSession
@@ -28,6 +36,7 @@ from .transform import Transformer, TransformCoordinator, TransformUnavailable
 from .vad import VadGate, make_vad
 
 BATCH_ENGINE = "parakeet-batch"
+CLOUD_ENGINE = "cloud"
 PARAKEET_ENGINES = ("parakeet", BATCH_ENGINE)
 
 _print_lock = threading.Lock()
@@ -42,26 +51,59 @@ def _log(msg: str) -> None:
     _emit("log", msg=msg)
 
 
-def _handle_final(final, emitter, formatter, coordinator, merge_all=False) -> None:
+def _is_correcting(emitter) -> bool:
+    return isinstance(getattr(emitter, "wrapped", emitter), CorrectingEmitter)
+
+
+def _handle_final(
+    final, emitter, formatter, coordinator, merge_all=False, stop_phrase=""
+) -> str | None:
     """Route a finalized utterance: voice command, verbatim escape, or
-    contextual transform (in that priority order)."""
+    contextual transform (in that priority order). Returns "stop" when the
+    utterance was the stop phrase (the caller ends the session)."""
     if not final:
-        return
-    correcting = isinstance(getattr(emitter, "wrapped", emitter), CorrectingEmitter)
+        return None
+    correcting = _is_correcting(emitter)
     if not merge_all:  # a rollover chain is one long message, never a command
+        if stop_phrase and normalize_phrase(final) == normalize_phrase(stop_phrase):
+            if correcting:
+                emitter.sync("")  # the spoken command never stays on screen
+                formatter.reseed("")
+            return "stop"
         command = match_command(final)
         if command and correcting:
             _execute_voice_command(command, emitter, formatter)
-            return
+            return None
         literal = strip_literal(final) if correcting else None
         if literal is not None:
             # "literally ..." — type verbatim: remove the guard word from the
             # screen and never send this utterance to the LLM.
             emitter.sync(literal)
             formatter.reseed(literal)
-            return
+            return None
     if coordinator is not None:
         coordinator.submit(final, merge_all=merge_all)
+    return None
+
+
+def _finish_voice_stop(final, emitter, formatter, coordinator, phrase, merge_all) -> bool:
+    """The keyword spotter heard the stop phrase at the end of ``final``:
+    erase the phrase from the screen and route whatever preceded it.
+    Returns True when the phrase was erased."""
+    if not final:
+        return False
+    rest = strip_trailing_phrase(final, phrase)
+    if rest is None:  # trailing words don't resemble the phrase: keep them
+        _handle_final(final, emitter, formatter, coordinator, merge_all)
+        return False
+    if not _is_correcting(emitter):
+        return False  # commit mode: the text is already typed and stays
+    if coordinator is not None and rest.strip():
+        coordinator.submit(rest, merge_all=merge_all)
+        return True
+    emitter.sync(rest)
+    formatter.reseed(rest)
+    return True
 
 
 def _execute_voice_command(action: str, emitter: CorrectingEmitter, formatter) -> None:
@@ -137,7 +179,9 @@ class _CaptureManager:
         self._persistent = persistent
         self._capture: AudioCapture | None = None
 
-    def acquire(self, device: int | None, device_name: str | None = None) -> AudioCapture:
+    def acquire(
+        self, device: int | None, device_name: str | None = None, *, flush: bool = True
+    ) -> AudioCapture:
         if self._capture is not None and self._capture.active:
             # Identity is the device *name*: Pulse/PipeWire indices drift as
             # streams appear/disappear, and reopening on a mere index change
@@ -148,7 +192,8 @@ class _CaptureManager:
                 or (device_name is None and self._capture.device == device)
             )
             if same:
-                self._capture.flush()
+                if flush:
+                    self._capture.flush()
                 return self._capture
             self._close()  # genuinely different device: reopen
         else:
@@ -184,6 +229,8 @@ def _run_session(
     stop_event: threading.Event,
     mode: str = "standard",
     transformer: "Transformer | None" = None,
+    spotter: PhraseSpotter | None = None,
+    keep_buffer: bool = False,
 ) -> None:
     # Contextual mode replaces utterances in place, which REQUIRES the
     # correcting emitter — force it regardless of typing.mode.
@@ -226,6 +273,9 @@ def _run_session(
         max_utterance_s=cfg.vad.max_utterance_s,
         speculative_silence_ms=cfg.vad.speculative_silence_ms,
     )
+    # Final-only backends (cloud): no interim decodes, trims or audio
+    # context — each would be another paid request with no gain.
+    live = transcriber.live_decodes
     session = StreamingSession(
         transcriber,
         formatter,
@@ -235,11 +285,11 @@ def _run_session(
         min_new_audio_s=cfg.streaming.min_new_audio_s,
         max_buffer_s=cfg.streaming.max_buffer_s,
         min_speech_s=cfg.vad.min_speech_s,
-        streaming_enabled=cfg.streaming.enabled,
+        streaming_enabled=cfg.streaming.enabled and live,
         correcting=typing_mode == "correcting",
         tail_confidence_min=cfg.streaming.tail_confidence_min,
-        verify_trims=cfg.streaming.verify_trims,
-        audio_context_s=cfg.streaming.audio_context_s,
+        verify_trims=cfg.streaming.verify_trims and live,
+        audio_context_s=cfg.streaming.audio_context_s if live else 0.0,
         # Contextual mode rewrites each utterance with an LLM; a held full
         # stop typed later would land outside the rewritten region.
         hold_period_s=0.0 if contextual else cfg.streaming.hold_period_s,
@@ -258,20 +308,34 @@ def _run_session(
             on_error=lambda msg: _emit("error", msg=msg),
         )
 
+    stop_phrase = cfg.hands_free.stop_phrase
+    stop_stream = (
+        spotter.new_stream() if spotter is not None and spotter.has(STOP_KEY) else None
+    )
+    voice_stop: str | None = None  # "kws" (spotter) | "command" (ASR text)
+
     try:
-        capture = captures.acquire(device, device_name)
+        # keep_buffer: started by the wake phrase — the queued audio is the
+        # user's first words, not stale idle audio.
+        capture = captures.acquire(device, device_name, flush=not keep_buffer)
         try:
             if capture.sample_rate_in != 16000:
                 _log(f"capturing at {capture.sample_rate_in} Hz (resampling to 16 kHz)")
             _emit("listening")
+            if isinstance(transcriber, ManagedTranscriber) and not transcriber.loaded:
+                # Idle-unloaded: reload now. The mic is already capturing into
+                # its 30 s queue, so speech during the reload is not lost.
+                transcriber.ensure()
             last_drop_warn = 0.0
             # Transcripts of forced-rollover chunks (long speech split across
             # engine utterances but ONE logical message for the transform).
             chunk_parts: list[str] = []
-            while not stop_event.is_set():
+            while not stop_event.is_set() and voice_stop is None:
                 # 50ms cap: even with a silent queue the loop still drains
                 # completed decodes / transforms promptly.
                 for frame in capture.get_frames(timeout=0.05):
+                    if stop_stream is not None and stop_stream.feed(frame) == STOP_KEY:
+                        voice_stop = "kws"
                     result = gate.process(frame)
                     if result.utterance_started:
                         if coordinator is not None:
@@ -306,9 +370,16 @@ def _run_session(
                                 else:
                                     final = None  # chain tail unknown: keep raw
                                 chunk_parts.clear()
-                            _handle_final(
-                                final, emitter, formatter, coordinator, merge_all
-                            )
+                            if (
+                                _handle_final(
+                                    final, emitter, formatter, coordinator,
+                                    merge_all, stop_phrase,
+                                )
+                                == "stop"
+                            ):
+                                voice_stop = "command"
+                    if voice_stop is not None:
+                        break  # stop now; the flush below finalizes the tail
                 session.tick()
                 if coordinator is not None:
                     coordinator.poll()
@@ -327,7 +398,23 @@ def _run_session(
                 if merge_all:
                     final = ("".join(chunk_parts) + final) if final else None
                     chunk_parts.clear()
-                _handle_final(final, emitter, formatter, coordinator, merge_all)
+                if voice_stop == "kws":
+                    if _finish_voice_stop(
+                        final, emitter, formatter, coordinator, stop_phrase, merge_all
+                    ):
+                        session.discard_pending_period()  # the phrase's stop
+                elif (
+                    _handle_final(
+                        final, emitter, formatter, coordinator, merge_all, stop_phrase
+                    )
+                    == "stop"
+                ):
+                    voice_stop = "command"
+            if voice_stop == "command":
+                session.discard_pending_period()  # the erased command's stop
+            if voice_stop is not None:
+                _log(f"stop phrase heard ({voice_stop}): ending dictation")
+                _emit("voice_stop")
             if coordinator is not None:
                 # Toggle-off right after speaking is the common case: give the
                 # in-flight transform its full budget, then apply or give up.
@@ -377,10 +464,69 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     return transcriber
 
 
+def _load_cloud(cfg: Config) -> Transcriber:
+    from .cloud import make_cloud_transcriber
+
+    transcriber = make_cloud_transcriber(cfg.cloud)
+    if transcriber is None:
+        raise RuntimeError(
+            f"no cloud API key: set ${cfg.cloud.api_key_env} or write it to"
+            f" {cfg.cloud.api_key_file}"
+        )
+    _log(
+        f"transcription: cloud ({cfg.cloud.model} at {cfg.cloud.base_url});"
+        " audio of each utterance is sent to this API"
+    )
+    return transcriber
+
+
+def _pick_engine(cfg: Config) -> str:
+    """The configured engine, or "cloud" when this machine has no usable
+    NVIDIA GPU (local models would run on the CPU) and a cloud key is set."""
+    if cfg.engine == CLOUD_ENGINE:
+        return CLOUD_ENGINE
+    if not cfg.cloud.fallback or cfg.device != "auto":
+        return cfg.engine  # device pinned by the user: respect it
+    from .hardware import cuda_available
+
+    if cuda_available():
+        return cfg.engine
+    from .transform import resolve_api_key
+
+    if resolve_api_key(cfg.cloud):
+        _log("no CUDA GPU: using the cloud fallback (cloud.fallback)")
+        return CLOUD_ENGINE
+    _log(
+        "no CUDA GPU: the local model runs on the CPU (slow). Set"
+        f" ${cfg.cloud.api_key_env} or {cfg.cloud.api_key_file} for the cloud fallback"
+    )
+    return cfg.engine
+
+
+def _load_named(cfg: Config, engine: str) -> Transcriber:
+    """Load + warm one specific engine (also used for idle-unload reloads)."""
+    if engine == CLOUD_ENGINE:
+        transcriber = _load_cloud(cfg)
+    elif engine in PARAKEET_ENGINES:
+        transcriber = _load_parakeet(cfg)
+    else:
+        transcriber = _load_whisper(cfg)
+    transcriber.warmup()
+    return transcriber
+
+
 def _load_engine(cfg: Config) -> tuple[Transcriber | None, str]:
     """Load + warm the configured engine. A Parakeet failure (missing
-    onnx-asr, download error) falls back to Whisper so dictation still works."""
-    engine = cfg.engine
+    onnx-asr, download error) falls back to Whisper so dictation still works;
+    a cloud engine without a key falls back to local Parakeet."""
+    engine = _pick_engine(cfg)
+    if engine == CLOUD_ENGINE:
+        try:
+            transcriber = _load_cloud(cfg)
+            return transcriber, engine
+        except Exception as e:
+            _emit("error", msg=f"cloud transcription unavailable, using local: {e}")
+            engine = "parakeet" if cfg.engine == CLOUD_ENGINE else cfg.engine
     uses_parakeet = engine in PARAKEET_ENGINES
     t0 = time.monotonic()
     try:
@@ -404,6 +550,17 @@ def _load_engine(cfg: Config) -> tuple[Transcriber | None, str]:
     return transcriber, engine
 
 
+def _resolve_by_name(name: str, fallback: int | None) -> int | None:
+    """Device index for ``name`` (indices drift); ``fallback`` if missing."""
+    from .audio import resolve_device
+
+    try:
+        return resolve_device(name)
+    except ValueError:
+        _log(f"device {name!r} not found by name; using index {fallback}")
+        return fallback
+
+
 def run() -> int:
     cfg = Config.load()
     for warning in cfg.warnings:
@@ -422,30 +579,41 @@ def run() -> int:
     # Resolve model="auto" to a concrete Whisper model for THIS machine's GPU/
     # CPU (large-v3 on a big GPU, base.en on a CPU laptop) — so one config is
     # portable across machines.
-    transcriber, engine = _load_engine(cfg)
-    if transcriber is None:
+    loaded, engine = _load_engine(cfg)
+    if loaded is None:
         return 1
-    cfg.engine = engine  # in-memory only: reflects a whisper fallback
+    if engine != CLOUD_ENGINE:
+        cfg.engine = engine  # in-memory only: reflects a whisper fallback
+    transcriber = ManagedTranscriber(
+        lambda: _load_named(cfg, engine),
+        # Nothing to free for a remote backend.
+        idle_unload_s=0.0 if engine == CLOUD_ENGINE else cfg.model_idle_unload_s,
+        live_decodes=loaded.live_decodes,
+        log=_log,
+    )
+    transcriber.adopt(loaded)
     _emit("ready")
 
     captures = _CaptureManager(persistent=cfg.audio.persistent_capture)
+    # Last device the tray asked for (the wake listener listens on it).
+    mic = {"device": cfg.input_device, "name": cfg.input_device_name}
+    if cfg.input_device_name:
+        mic["device"] = _resolve_by_name(cfg.input_device_name, cfg.input_device)
     if cfg.audio.persistent_capture:
         # Pre-open the mic now: the one-time USB isochronous bandwidth
         # negotiation happens at boot, not mid-playback on the first toggle.
-        # Resolve by name — saved indices go stale as Pulse devices shift.
-        device = cfg.input_device
-        if cfg.input_device_name:
-            try:
-                from .audio import resolve_device
-
-                device = resolve_device(cfg.input_device_name)
-            except ValueError:
-                pass
         try:
-            captures.acquire(device, cfg.input_device_name)
+            captures.acquire(mic["device"], mic["name"])
             _log("persistent capture pre-opened")
         except Exception as e:
             _log(f"capture pre-open failed (will retry on start): {e}")
+    handsfree = HandsFreeController(
+        cfg.hands_free,
+        lambda: captures.acquire(mic["device"], mic["name"]),
+        on_wake=lambda: _emit("wake"),
+        log=_log,
+        error=lambda msg: _emit("error", msg=msg),
+    )
 
     commands: Queue[ipc.Command | None] = Queue()
 
@@ -479,8 +647,13 @@ def run() -> int:
         if session_thread.is_alive():
             _emit("error", msg="session thread did not stop in time")
         session_thread = None
+        transcriber.touch()  # idle time counts from the end of dictation
 
     while True:
+        if not _session_running():
+            # Between sessions (also after a voice stop ended one by itself).
+            transcriber.maybe_unload()
+            handsfree.idle_tick()
         try:
             command = commands.get(timeout=0.2)
         except Empty:
@@ -489,6 +662,8 @@ def run() -> int:
             break
         if command.cmd == "stop":
             _stop_session()
+        elif command.cmd in ("wake_on", "wake_off"):
+            handsfree.set_enabled(command.cmd == "wake_on")
         elif command.cmd == "start":
             if _session_running():
                 _log("start ignored: session already active")
@@ -515,15 +690,10 @@ def run() -> int:
             # Re-resolve by name at start time: indices drift.
             device = command.device
             if command.device_name:
-                try:
-                    from .audio import resolve_device
-
-                    device = resolve_device(command.device_name)
-                except ValueError:
-                    _log(
-                        f"device {command.device_name!r} not found by name; "
-                        f"using index {device}"
-                    )
+                device = _resolve_by_name(command.device_name, device)
+            mic["device"], mic["name"] = device, command.device_name
+            woke = handsfree.pause()  # the session owns the mic now
+            _stop_session()  # reap a session that ended by voice stop
             stop_event.clear()
             if cfg.engine == BATCH_ENGINE:
                 target, args = run_batch_session, (
@@ -534,12 +704,14 @@ def run() -> int:
                 target, args = _run_session, (
                     cfg, transcriber, captures, device, command.device_name,
                     stop_event, command.mode, transformer,
+                    handsfree.session_spotter(), woke,
                 )
             session_thread = threading.Thread(
                 target=target, args=args, daemon=True, name="audio-session"
             )
             session_thread.start()
 
+    handsfree.pause()
     _stop_session()
     captures.shutdown()
     _log("worker exiting")

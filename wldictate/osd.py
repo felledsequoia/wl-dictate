@@ -178,3 +178,17 @@ def refocus_previous(title: str) -> bool:
         x, y = cursor
         _dispatch(f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})", f"movecursor {x} {y}")
     return True
+
+
+def float_rule(name: str, title: str, width: int, height: int) -> bool:
+    """Register a runtime Hyprland rule: windows titled exactly ``title`` map
+    floating, centred, ``width``x``height`` (instead of tiling a settings
+    dialog full-height). Lua config (Hyprland >= 0.55) only; a no-op
+    elsewhere. Re-registering the same ``name`` replaces the rule."""
+    pattern = "^(" + title.replace("(", r"\(").replace(")", r"\)") + ")$"
+    lua = (
+        f'hl.window_rule({{ name = "{name}", match = {{ title = "{pattern}" }},'
+        f' float = true, center = true, size = "{width} {height}" }})'
+    )
+    reply = _request(f"eval {lua}")
+    return reply is not None and reply.strip() == b"ok"
