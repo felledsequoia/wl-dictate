@@ -24,7 +24,7 @@ class Setting:
     kind: bool | int | float | str | choice | combo (editable choice) |
     text (multi-line) | list (one item per line) | map ("key: value" lines) |
     device (input microphone) | profile (contextual profile name) |
-    gpu (graphics card, by PCI address).
+    gpu (graphics card, by PCI address) | fixes (word fixes, "a -> b" lines).
     """
 
     path: str
@@ -296,6 +296,14 @@ PAGES: tuple[Page, ...] = (
                     ),
                     Setting(
                         "typing.capitalize_sentences", "Capitalize sentences", "bool"
+                    ),
+                    Setting(
+                        "word_fixes",
+                        "Word fixes",
+                        "fixes",
+                        help="One per line: heard -> wanted. Whole words, any engine.",
+                        placeholder="wild dictate -> wl-dictate",
+                        live=True,
                     ),
                     Setting(
                         "typing.sentence_trailing_space",

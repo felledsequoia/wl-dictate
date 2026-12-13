@@ -464,6 +464,9 @@ class Config:
     # PCI address of the GPU to run on ("0000:0a:00.0"); "" = automatic.
     # See wldictate/gpus.py. Applies to CUDA and Vulkan.
     gpu: str = ""
+    # Word fixes: {"heard": "wanted"}, applied to recognized text in every
+    # engine (wldictate/wordfix.py). Read live; no worker restart needed.
+    word_fixes: dict[str, str] = field(default_factory=dict)
     compute_type: str = "auto"  # auto -> float16 on cuda, int8 on cpu
     # Free the ASR model's memory (Parakeet on CUDA: ~3.6 GB of VRAM) after
     # this many seconds without dictation; it reloads when dictation starts
@@ -506,6 +509,7 @@ class Config:
             "device": self.device,
             "vulkan_precision": self.vulkan_precision,
             "gpu": self.gpu,
+            "word_fixes": dict(self.word_fixes),
             "compute_type": self.compute_type,
             "model_idle_unload_s": self.model_idle_unload_s,
             "input_device": self.input_device,
@@ -551,6 +555,10 @@ class Config:
                 value = float(value) if ok else value
             elif isinstance(current, str):
                 ok = isinstance(value, str)
+            elif isinstance(current, dict):
+                ok = isinstance(value, dict) and all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+                )
             elif isinstance(current, list):
                 ok = isinstance(value, list) and all(
                     isinstance(item, str) for item in value

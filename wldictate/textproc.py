@@ -14,6 +14,9 @@ adjacent spaces or a space at the start of a session.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+
+from .wordfix import WordFixer
 
 # Pre-compiled cleanup regexes (hot path).
 _RE_PARENS = re.compile(r"\([^)]*\)\s*")
@@ -152,7 +155,11 @@ class TextFormatter:
         *,
         sentence_trailing_space: bool = True,
         capitalize_sentences: bool = True,
+        fixes: Callable[[], WordFixer] | None = None,
     ) -> None:
+        # Word fixes provider, asked on every delta (wordfix.current re-reads
+        # the config file only when it changed). None = no fixes.
+        self._fixes = fixes
         self._sentence_trailing_space = sentence_trailing_space
         self._capitalize = capitalize_sentences
         self._tail: str = ""  # last few emitted chars; "" = nothing emitted yet
@@ -185,6 +192,8 @@ class TextFormatter:
         first_of_utterance = not self._utterance_has_output
 
         text = clean_text(raw, utterance_start=first_of_utterance)
+        if self._fixes is not None:
+            text = self._fixes().apply(text)
         if not text:
             return ""
 

@@ -14,7 +14,7 @@ import threading
 import time
 from queue import Empty, Queue
 
-from . import ipc
+from . import ipc, wordfix
 from .audio import AudioCapture
 from .batch import BATCH_DECODE_BUDGET_S, run_batch_session
 from .commands import match_command, strip_literal
@@ -258,6 +258,7 @@ def _run_session(
     formatter = TextFormatter(
         sentence_trailing_space=cfg.typing.sentence_trailing_space,
         capitalize_sentences=cfg.typing.capitalize_sentences,
+        fixes=wordfix.current,
     )
     # Contextual mode uses a longer pause threshold so thinking pauses don't
     # fragment one message into separate transforms.

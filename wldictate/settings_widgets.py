@@ -30,6 +30,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .settings_schema import Setting, format_map, parse_list, parse_map
+from .wordfix import format_rules, parse_rules
 
 ACCENT = "#8ab4ff"
 ACCENT_DIM = "#5b7fc7"
@@ -261,6 +262,9 @@ def _text(setting: Setting) -> Editor:
     if setting.kind == "list":
         get = lambda: parse_list(w.toPlainText())  # noqa: E731
         put = lambda v: w.setPlainText("\n".join(v or []))  # noqa: E731
+    elif setting.kind == "fixes":
+        get = lambda: parse_rules(w.toPlainText())  # noqa: E731
+        put = lambda v: w.setPlainText(format_rules(v or {}))  # noqa: E731
     elif setting.kind == "map":
         get = lambda: parse_map(w.toPlainText())  # noqa: E731
         put = lambda v: w.setPlainText(format_map(v or {}))  # noqa: E731
@@ -301,7 +305,7 @@ def make_editor(
         return _switch(setting)
     if kind in ("int", "float"):
         return _spin(setting)
-    if kind in ("text", "list", "map"):
+    if kind in ("text", "list", "map", "fixes"):
         return _text(setting)
     if kind in ("choice", "device", "profile", "gpu"):
         return _combo(setting, editable=False)
