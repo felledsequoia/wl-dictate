@@ -162,3 +162,13 @@ every generated input.
   `{"ev": "ready"}`, `wake word ready`, native mapped in tray + worker.
   Next: vkbd (wayland-client + xkbcommon; parity = wire bytes for the
   recorded device-op streams), then emitter.
+- 2026-12-13 (6): vkbd e903712, discovery fix 1de9a8f. Gates: cargo fmt
+  --check, clippy -D warnings, cargo test (15 wldictate-io tests), full
+  pytest, ruff check, wire replay parity (vkbd), build ok, guards pass,
+  binary 83,752,152 bytes. Smoke: service active, `{"ev": "ready"}`,
+  `wake word ready`, native mapped in tray + worker; real Hyprland
+  handshake ok with no keys sent. Next: emitter (last of step 3). Plan:
+  CorrectingEmitter diff/sync core to Rust; tests monkeypatch
+  `emitter.subprocess.run`, `_focused_window_class`, `_read_clipboard`
+  and `vkbd.get_virtual_keyboard`, so those call sites must stay
+  reachable from Python (decide per call site; no test changes).
