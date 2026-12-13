@@ -200,6 +200,8 @@ These give most of the start-time and size gain without a rewrite (kanban
 cards on the wl-dictate board):
 
 1. Ship as an AppImage or a folder instead of one self-unpacking file.
-2. Wake word engine as an on-demand download (−11 MB).
-3. Plain HTTP instead of the openai and anthropic SDKs (−7 MB).
-4. Half-precision Parakeet model: faster load, less GPU memory.
+2. Wake word engine as an on-demand download: done, −13.5 MB.
+3. Plain HTTP instead of the openai and anthropic SDKs: done, −3.0 MB
+   (httpx stays; huggingface_hub needs it).
+4. Half-precision Parakeet model: measured in [fp16.md](fp16.md). Same
+   accuracy, −1 GB GPU memory, half the download, no decode speed-up.
