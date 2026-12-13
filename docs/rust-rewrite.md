@@ -110,9 +110,9 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `streaming.py` | 486 | LocalAgreement-2: repeated decodes, stable prefix, commit rules | The core of the live feel. Port last of the pure parts, with the replay parity check above. State machine with `Vec<f32>` audio buffers. |
-| `trimcut.py` | 77 | safe cut points when trimming old audio | Direct port. |
-| `coverage.py` | 55 | detects decodes that dropped speech | Direct port (energy over frames). |
+| `streaming.py` | 486 | LocalAgreement-2: repeated decodes, stable prefix, commit rules | **Done** (6ac9f2e): `wldictate-core::streaming`, generic over a host (formatter, emitter, clock) and executor; decode jobs on a native thread. Replay parity byte-identical on both recordings. NFKC via `unicode-normalization`, casefold table generated from Python. |
+| `trimcut.py` | 77 | safe cut points when trimming old audio | **Done** (96cb408): gap_cut 10.9 → 4.6 µs per 10 s window. |
+| `coverage.py` | 55 | detects decodes that dropped speech | **Done** (96cb408): numpy-exact energy/percentile (`npcompat.rs`); lost_speech 178 → 156 µs. |
 | `render.py` | 210 | typing thread, latest-wins coalescing | One thread with a channel that keeps only the newest job (`crossbeam-channel` bounded(1), or a `Mutex<Option<Job>>` + `Condvar`). |
 | `worker.py` | 657 | the worker loop: commands in, events out, engine and VAD wiring | Rewrite after its parts exist. Same event names so the tray and logs do not change. |
 | `batch.py` | 118 | record, then decode once | Small; port with the worker. |
@@ -172,7 +172,7 @@ Sizes are lines of code without blank lines and comments.
 |---|---|---|
 | 0 | `toggle.py` | done |
 | 1 | config, textproc, commands, wordfix, phonetic, lexicon (+ PyO3 wrappers) | 1 week |
-| 2 | trimcut, coverage, streaming (with replay parity check) | 1–2 weeks |
+| 2 | trimcut, coverage, streaming (with replay parity check) | done |
 | 3 | vkbd, emitter, hypr, render | 1 week |
 | 4 | audio, vad, handsfree | 1 week |
 | 5 | parakeet (ort), parakeet_cpp, cloud, addons, gpus, hardware, model_holder, batch, worker | 2–3 weeks |
