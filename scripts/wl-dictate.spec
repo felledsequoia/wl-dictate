@@ -42,7 +42,13 @@ DROP = (
     "libonnxruntime_providers_cuda",  # GPU add-on, downloaded on demand
     # Left over from the CPU onnxruntime wheel that shares the directory with
     # onnxruntime-gpu. The extension module links the newer one.
-    "libonnxruntime.so.1.27",
+    # ONNX Runtime's shared C library. The Python binding links ORT statically
+    # and the CUDA add-on needs only libonnxruntime_providers_shared; nothing
+    # loads this (13 MB). sherpa-onnx keeps its own libonnxruntime.so.
+    "libonnxruntime.so.1.",
+    # sherpa-onnx C/C++ API libs; its Python module links neither (3 MB).
+    "libsherpa-onnx-c-api",
+    "libsherpa-onnx-cxx-api",
     # libqwebgl is the only platform plugin that needs QtQuick/QtQml.
     "libqwebgl.so",
     "libQt5Quick",
