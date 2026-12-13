@@ -29,7 +29,7 @@ fn apply_scalar(ctx: &mut Map, key: &Key, value: &Raw, warnings: &mut Vec<String
     } else if BOOLS.contains(&name) {
         Some(matches!(value, Raw::Bool(_)).then(|| value.clone()))
     } else if INTS.contains(&name) {
-        Some(matches!(value, Raw::Int(_)).then(|| value.clone()))
+        Some(matches!(value, Raw::Int(_) | Raw::BigInt(_)).then(|| value.clone()))
     } else if STRS.contains(&name) {
         Some(matches!(value, Raw::Str(_)).then(|| value.clone()))
     } else if name == "timeout_s" {

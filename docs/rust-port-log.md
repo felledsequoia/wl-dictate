@@ -19,11 +19,12 @@ this and `git log --oneline -20` at the start of every session.
 |---|---|---|---|---|
 | toggle.py | wl-dictate-toggle (binary) | done | 1e76adc | 1.0 ms vs 55 ms per key press |
 | notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
-| commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
-| phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
-| wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | 1c63177 | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
-| lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | switched (fallback until step 1 ends; load_common file read stays Python) | 66a842d | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
-| textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | switched (fallback until step 1 ends) | 2bb80f5 | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
+| commands.py | wldictate-core::commands | done | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
+| phonetic.py | wldictate-core::phonetic | done | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
+| wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | done (`_Live`/`current` config reload stays Python) | 1c63177 | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
+| lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | done (load_common file read stays Python) | 66a842d | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
+| textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | done | 2bb80f5 | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
+| config.py (from_dict: type checks, merge, validation) | wldictate-core::config | done (dataclasses, paths, load/save stay Python until step 7) | 4b8d4e0 | parity: 20,000 generated raw configs (17,406 with warnings, 181 warning kinds) + real config.json: dict, value types and warnings identical; from_dict 123→93 µs |
 
 ## Deviations from the harness
 
@@ -43,6 +44,12 @@ this and `git log --oneline -20` at the start of every session.
 - `ruff format --check` gates only the files a commit touches: 51 files
   were never ruff-formatted, and mass reformatting would hide the port's
   real diffs. `ruff check .` gates the whole repo.
+
+- config: Python ints beyond i128 travel as decimal text (`Raw::BigInt`).
+  An int above ~1.8e308 in a float field made Python's `float()` raise
+  OverflowError (load crashed); Rust parses it to inf, which the range
+  check resets with a warning or, for unchecked fields, stores as inf.
+  Not reachable from a hand-written config.
 
 ## Bugs found
 
@@ -72,3 +79,10 @@ this and `git log --oneline -20` at the start of every session.
   dataclasses used by every module and the settings UI; plan: Rust
   validates/normalizes the JSON, Python dataclasses stay the holder until
   step 7), then delete the Python fallbacks. Next: config.py.
+- 2026-12-13 (3): config 4b8d4e0; Python fallbacks of all step-1 modules
+  deleted (see git log): `wldictate_native` is now required. Gates:
+  cargo fmt/clippy/test (31 Rust tests), full pytest, ruff check,
+  `./build-pyinstaller.sh` ok, binary 83,524,552 bytes. Smoke: service
+  active, `{"ev": "ready"}`, `wake word ready`, native mapped in both
+  processes. Step 1 complete. Next: the three logged bug fixes (separate
+  commits), then step 2.

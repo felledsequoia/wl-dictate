@@ -92,7 +92,7 @@ Sizes are lines of code without blank lines and comments.
 | `single_instance.py` | 27 | one tray per session (file lock) | `flock` on the same lock file via `rustix`. |
 | `ipc.py` | 102 | JSON lines between tray and worker | Keep a separate worker process (crash isolation, idle unload frees GPU memory). Same JSON lines with `serde_json` over stdin/stdout, so a Rust tray can drive the Python worker during the move. |
 | `notify.py` | 18 | desktop notifications | **Done**: `rust/wldictate-io`, `notify-rust` over pure-Rust D-Bus (zbus). 0.05 ms per call instead of 0.9 ms for `notify-send`; +0.46 MB binary. `notify.py` is a wrapper with a `notify-send` fallback and flushes pending toasts at exit (≤1 s). |
-| `config.py` | 532 | config.json load, validate, migrate, XDG paths | `serde` structs with `#[serde(default)]`. Keep the "bad value: warn and use default" rule and the legacy migrations. Port its tests first; this file is the contract for everything else. |
+| `config.py` | 532 | config.json load, validate, migrate, XDG paths | **Done** (4b8d4e0): `from_dict` (type checks, merge, ranges) in `wldictate-core::config` on a JSON-shaped value enum, not serde structs: the Python dataclasses stay the holder until step 7 and serde's typing differs from the "bad value: warn and keep the default" rule. Paths, load, save, migration still Python. from_dict 123 → 93 µs. |
 
 ### Text processing (pure logic, port first)
 

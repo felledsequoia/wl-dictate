@@ -203,7 +203,12 @@ fn streaming(s: &mut Map, w: &mut Vec<String>) {
 }
 
 fn vad_numbers(v: &mut Map, w: &mut Vec<String>) {
-    if matches!(raw::get(v, "speculative_silence_ms"), Some(Raw::Int(n)) if *n < 0) {
+    let negative = match raw::get(v, "speculative_silence_ms") {
+        Some(Raw::Int(n)) => *n < 0,
+        Some(Raw::BigInt(s)) => s.starts_with('-'),
+        _ => false,
+    };
+    if negative {
         w.push("vad.speculative_silence_ms negative; using 200".into());
         set(v, "speculative_silence_ms", Raw::Int(200));
     }

@@ -1,5 +1,5 @@
 import wldictate.hardware as hw
-from wldictate.config import ContextualConfig
+from wldictate.config import Config, ContextualConfig
 
 
 def _res(vram_mb=0, ram_mb=8000, gpu_name=""):
@@ -145,16 +145,12 @@ def test_autoselect_respects_env(monkeypatch):
 
 
 def test_auto_select_config_roundtrip():
-    cfg = ContextualConfig()
-    assert cfg.auto_select is True
-    warnings: list[str] = []
-    cfg.apply_dict({"auto_select": False}, warnings)
-    assert cfg.auto_select is False and not warnings
-    assert cfg.to_dict()["auto_select"] is False
+    assert ContextualConfig().auto_select is True
+    cfg = Config.from_dict({"contextual": {"auto_select": False}})
+    assert cfg.contextual.auto_select is False and not cfg.warnings
+    assert cfg.contextual.to_dict()["auto_select"] is False
 
 
 def test_auto_select_rejects_non_bool():
-    cfg = ContextualConfig()
-    warnings: list[str] = []
-    cfg.apply_dict({"auto_select": "yes"}, warnings)
-    assert cfg.auto_select is True and warnings
+    cfg = Config.from_dict({"contextual": {"auto_select": "yes"}})
+    assert cfg.contextual.auto_select is True and cfg.warnings

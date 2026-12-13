@@ -17,92 +17,20 @@ added in Settings or the tray applies to the next utterance without a
 worker restart.
 
 ``WordFixer``, ``parse_rules`` and ``format_rules`` are implemented in Rust
-(``rust/wldictate-core/src/wordfix.rs``). The Python versions below are the
-fallback for source runs without the native module; they are deleted when
-port step 1 is complete (docs/rust-port-harness.md).
+(``rust/wldictate-core/src/wordfix.rs``); the config reload stays here.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import threading
-from collections.abc import Mapping
 from pathlib import Path
 
-# Word characters, plus joiners that make one token ("wl-dictate", "don't").
-_WORD_EDGE_BEFORE = r"(?<![\w'’-])"
-_WORD_EDGE_AFTER = r"(?![\w'’-]|-\w)"
+from wldictate_native import WordFixer, format_rules, parse_rules
+
+__all__ = ["EMPTY", "RULE_SEP", "WordFixer", "current", "format_rules", "parse_rules"]
+
 RULE_SEP = "->"
-# Endings carried over to the replacement: plural and possessive forms of a
-# rule match too ("harvesters" -> "harvestrs", "harvester's" -> "harvestr's").
-_ENDING = r"(?P<ending>'s|’s|es|s)?"
-
-
-class WordFixer:
-    """Compiled set of rules. Immutable; cheap to apply."""
-
-    def __init__(self, rules: Mapping[str, str]) -> None:
-        clean: dict[str, str] = {}
-        for heard, wanted in rules.items():
-            key = " ".join(str(heard).split()).lower()
-            if key and str(wanted).strip():
-                clean[key] = str(wanted).strip()
-        self.rules = clean
-        self._pattern: re.Pattern[str] | None = None
-        if clean:
-            alternatives = [
-                r"\s+".join(re.escape(w) for w in key.split())
-                for key in sorted(clean, key=len, reverse=True)
-            ]
-            self._pattern = re.compile(
-                _WORD_EDGE_BEFORE
-                + "(?P<core>"
-                + "|".join(alternatives)
-                + ")"
-                + _ENDING
-                + _WORD_EDGE_AFTER,
-                re.IGNORECASE,
-            )
-
-    def __bool__(self) -> bool:
-        return self._pattern is not None
-
-    def apply(self, text: str) -> str:
-        if self._pattern is None or not text:
-            return text
-        return self._pattern.sub(self._replace, text)
-
-    def _replace(self, m: re.Match[str]) -> str:
-        matched = m.group("core")
-        wanted = self.rules[" ".join(matched.split()).lower()]
-        ending = (m.group("ending") or "").lower()
-        shouting = len(matched) > 1 and matched.isupper()  # "HARVESTER": as written
-        if matched[:1].isupper() and not shouting and wanted[:1].islower():
-            wanted = wanted[0].upper() + wanted[1:]
-        return wanted + ending
-
-
-def parse_rules(text: str) -> dict[str, str]:
-    """``heard -> wanted`` lines to a dict. Blank or invalid lines are skipped."""
-    out: dict[str, str] = {}
-    for line in text.splitlines():
-        heard, sep, wanted = line.partition(RULE_SEP)
-        heard, wanted = " ".join(heard.split()), wanted.strip()
-        if sep and heard and wanted:
-            out[heard] = wanted
-    return out
-
-
-def format_rules(rules: Mapping[str, str]) -> str:
-    return "\n".join(f"{heard} {RULE_SEP} {wanted}" for heard, wanted in rules.items())
-
-
-try:
-    from wldictate_native import WordFixer, format_rules, parse_rules  # noqa: F401, F811
-except ImportError:  # native module not built: Python versions above
-    pass
-
 EMPTY = WordFixer({})
 
 

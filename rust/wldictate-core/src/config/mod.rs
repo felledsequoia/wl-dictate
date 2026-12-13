@@ -89,10 +89,15 @@ fn assign(obj: &mut Map, key: &Key, value: &Raw, path: &str, warnings: &mut Vec<
 fn accept(key: &str, current: &Raw, value: &Raw) -> Option<Raw> {
     let ok = match (key, current) {
         // bool is an int subclass in Python, so it passes here.
-        ("input_device", _) => matches!(value, Raw::None | Raw::Int(_) | Raw::Bool(_)),
+        ("input_device", _) => {
+            matches!(
+                value,
+                Raw::None | Raw::Int(_) | Raw::BigInt(_) | Raw::Bool(_)
+            )
+        }
         ("input_device_name", _) => matches!(value, Raw::None | Raw::Str(_)),
         (_, Raw::Bool(_)) => matches!(value, Raw::Bool(_)),
-        (_, Raw::Int(_)) => matches!(value, Raw::Int(_)),
+        (_, Raw::Int(_)) => matches!(value, Raw::Int(_) | Raw::BigInt(_)),
         (_, Raw::Float(_)) => return value.as_number().map(Raw::Float),
         (_, Raw::Str(_)) => matches!(value, Raw::Str(_)),
         (_, Raw::Map(_)) => value.is_str_map(),

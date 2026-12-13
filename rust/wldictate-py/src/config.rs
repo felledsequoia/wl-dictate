@@ -1,7 +1,6 @@
 //! `wldictate/config.py` binding: `config_normalize(raw) -> (dict, warnings)`,
 //! the body of `Config.from_dict`. Python still builds the dataclasses.
 
-use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 use wldictate_core::config::{self as core, raw::Key, raw::Raw};
@@ -17,17 +16,17 @@ fn key_of(k: &Bound<'_, PyAny>) -> PyResult<Key> {
     })
 }
 
-/// Python object to [`Raw`], keeping `isinstance` semantics. Integers
-/// beyond ±2^127 raise OverflowError (the caller falls back to Python).
+/// Python object to [`Raw`], keeping `isinstance` semantics.
 fn to_raw(obj: &Bound<'_, PyAny>) -> PyResult<Raw> {
     if obj.is_none() {
         Ok(Raw::None)
     } else if let Ok(b) = obj.cast::<PyBool>() {
         Ok(Raw::Bool(b.is_true()))
     } else if obj.is_instance_of::<PyInt>() {
-        obj.extract::<i128>()
-            .map(Raw::Int)
-            .map_err(|_| PyOverflowError::new_err("int too large for the native config"))
+        match obj.extract::<i128>() {
+            Ok(i) => Ok(Raw::Int(i)),
+            Err(_) => Ok(Raw::BigInt(obj.str()?.to_string())),
+        }
     } else if let Ok(f) = obj.cast::<PyFloat>() {
         Ok(Raw::Float(f.value()))
     } else if let Ok(s) = obj.cast::<PyString>() {
@@ -50,6 +49,7 @@ fn to_py<'py>(py: Python<'py>, raw: &Raw) -> PyResult<Bound<'py, PyAny>> {
         Raw::None | Raw::Other => py.None().into_bound(py),
         Raw::Bool(b) => PyBool::new(py, *b).to_owned().into_any(),
         Raw::Int(i) => i.into_pyobject(py)?.into_any(),
+        Raw::BigInt(s) => py.get_type::<PyInt>().call1((s.as_str(),))?,
         Raw::Float(f) => PyFloat::new(py, *f).into_any(),
         Raw::Str(s) => PyString::new(py, s).into_any(),
         Raw::List(v) => PyList::new(

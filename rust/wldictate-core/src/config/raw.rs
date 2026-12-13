@@ -32,6 +32,8 @@ pub enum Raw {
     None,
     Bool(bool),
     Int(i128),
+    /// A Python int beyond i128, as decimal text.
+    BigInt(String),
     Float(f64),
     Str(String),
     List(Vec<Raw>),
@@ -60,6 +62,7 @@ impl Raw {
         match self {
             Raw::Int(i) => Some(*i as f64),
             Raw::Float(f) => Some(*f),
+            Raw::BigInt(s) => s.parse().ok(),
             _ => None,
         }
     }

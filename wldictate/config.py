@@ -4,11 +4,9 @@ The config lives at ``$XDG_CONFIG_HOME/wl-dictate/config.json`` (default
 ``~/.config/wl-dictate/config.json``).  On first run, a legacy ``config.json``
 sitting next to the binary or the source tree is migrated automatically.
 
-``Config.from_dict`` (type checks and validation) is implemented in Rust
-(``rust/wldictate-core/src/config/``); the dataclasses, paths, load and save
-stay here until the worker is Rust. The Python ``_from_dict_py`` is the
-fallback for source runs without the native module; it is deleted when port
-step 1 is complete (docs/rust-port-harness.md).
+``Config.from_dict`` (type checks and validation, including the allowed
+values below) is implemented in Rust (``rust/wldictate-core/src/config/``);
+the dataclasses, paths, load and save stay here until the worker is Rust.
 """
 
 from __future__ import annotations
@@ -16,16 +14,11 @@ from __future__ import annotations
 import json
 import os
 import sys
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .gpus import PCI_ADDRESS
-
-try:
-    import wldictate_native as _native
-except ImportError:  # native module not built: Python implementation below
-    _native = None
+import wldictate_native as _native
 
 APP_NAME = "wl-dictate"
 ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")
@@ -282,8 +275,8 @@ class ContextualConfig:
         default_factory=_default_contextual_profiles
     )
 
-    # dict[str, dataclass] doesn't fit Config's generic scalar (de)serializer,
-    # so this section owns its own round-trip (special-cased in Config).
+    # dict[str, dataclass] doesn't fit Config's generic scalar serializer,
+    # so this section owns its own to_dict (special-cased in Config).
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -303,97 +296,6 @@ class ContextualConfig:
             "profiles": {name: dict(vars(p)) for name, p in self.profiles.items()},
         }
         return out
-
-    def apply_dict(self, raw: dict[str, Any], warnings: list[str]) -> None:
-        """Merge a user-provided section over the defaults, with type checks."""
-        scalar_types = {
-            "enabled": bool,
-            "profile": str,
-            "auto_select": bool,
-            "timeout_s": (int, float),
-            "max_output_tokens": int,
-            "context_max_chars": int,
-            "screenshot": str,
-            "stream": bool,
-            "min_silence_ms": int,
-            "notify": bool,
-            "persona": str,
-        }
-        for key, value in raw.items():
-            if key == "vocabulary":
-                if isinstance(value, list) and all(isinstance(v, str) for v in value):
-                    self.vocabulary = value
-                else:
-                    warnings.append("invalid contextual.vocabulary; keeping default")
-                continue
-            if key == "app_hints":
-                if isinstance(value, dict) and all(
-                    isinstance(k, str) and isinstance(v, str) for k, v in value.items()
-                ):
-                    self.app_hints = value
-                else:
-                    warnings.append("invalid contextual.app_hints; keeping default")
-                continue
-            if key == "profiles":
-                if not isinstance(value, dict):
-                    warnings.append("invalid contextual.profiles; keeping defaults")
-                    continue
-                for name, profile_raw in value.items():
-                    if not isinstance(name, str) or not isinstance(profile_raw, dict):
-                        warnings.append(
-                            f"invalid contextual profile entry {name!r}; ignored"
-                        )
-                        continue
-                    profile = self.profiles.setdefault(name, ContextualProfile())
-                    for p_key, p_value in profile_raw.items():
-                        if p_key not in vars(profile):
-                            warnings.append(
-                                f"unknown config key ignored: contextual.profiles.{name}.{p_key}"
-                            )
-                        elif isinstance(p_value, str):
-                            setattr(profile, p_key, p_value)
-                        else:
-                            warnings.append(
-                                f"invalid value for contextual.profiles.{name}.{p_key};"
-                                " keeping default"
-                            )
-                continue
-            if key not in scalar_types:
-                warnings.append(f"unknown config key ignored: contextual.{key}")
-                continue
-            expected = scalar_types[key]
-            ok = isinstance(value, expected)
-            if expected is not bool and isinstance(value, bool):
-                ok = False  # bool is an int subclass; reject for numeric fields
-            if ok:
-                if key == "timeout_s":
-                    value = float(value)
-                setattr(self, key, value)
-            else:
-                warnings.append(f"invalid value for contextual.{key}; keeping default")
-
-    def validate(self, warnings: list[str]) -> None:
-        if self.profile not in self.profiles:
-            warnings.append(
-                f"unknown contextual.profile '{self.profile}'; using 'local'"
-            )
-            self.profile = "local"
-            self.profiles.setdefault("local", _default_contextual_profiles()["local"])
-        if not (0.5 <= self.timeout_s <= 60.0):
-            warnings.append("contextual.timeout_s out of range [0.5, 60]; using 10")
-            self.timeout_s = 10.0
-        if self.screenshot not in ("off", "local", "always"):
-            warnings.append(
-                f"invalid contextual.screenshot '{self.screenshot}'; using 'local'"
-            )
-            self.screenshot = "local"
-        for name, profile in self.profiles.items():
-            if profile.backend not in ("openai", "anthropic"):
-                warnings.append(
-                    f"invalid backend '{profile.backend}' in contextual profile"
-                    f" '{name}'; using 'openai'"
-                )
-                profile.backend = "openai"
 
 
 @dataclass
@@ -545,12 +447,9 @@ class Config:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Config:
-        if _native is None:
-            return cls._from_dict_py(raw)
-        try:
-            data, warnings = _native.config_normalize(raw)
-        except OverflowError:  # int beyond 2**127: only Python handles it
-            return cls._from_dict_py(raw)
+        """Merge ``raw`` over the defaults: a bad value warns and keeps the
+        default, an out-of-range one is reset (Rust: ``config/``)."""
+        data, warnings = _native.config_normalize(raw)
         cfg = cls._from_clean(data)
         cfg.warnings = warnings
         return cfg
@@ -567,183 +466,6 @@ class Config:
             k: v for k, v in data.items() if k not in nested and k != "contextual"
         }
         return cls(**scalars, **nested, contextual=ContextualConfig(**ctx))
-
-    @classmethod
-    def _from_dict_py(cls, raw: dict[str, Any]) -> Config:
-        cfg = cls()
-        if not isinstance(raw, dict):
-            cfg.warnings.append("config root is not an object; using defaults")
-            return cfg
-
-        def assign(obj: Any, key: str, value: Any, path: str) -> None:
-            spec = {f.name: f for f in fields(obj)}
-            if key not in spec or key == "warnings":
-                cfg.warnings.append(f"unknown config key ignored: {path}")
-                return
-            current = getattr(obj, key)
-            # Optional fields
-            if key == "input_device":
-                if value is None or isinstance(value, int):
-                    obj.input_device = value
-                else:
-                    cfg.warnings.append(f"invalid value for {path}; keeping default")
-                return
-            if key == "input_device_name":
-                if value is None or isinstance(value, str):
-                    obj.input_device_name = value
-                else:
-                    cfg.warnings.append(f"invalid value for {path}; keeping default")
-                return
-            if isinstance(current, bool):
-                ok = isinstance(value, bool)
-            elif isinstance(current, int):
-                ok = isinstance(value, int) and not isinstance(value, bool)
-            elif isinstance(current, float):
-                ok = isinstance(value, (int, float)) and not isinstance(value, bool)
-                value = float(value) if ok else value
-            elif isinstance(current, str):
-                ok = isinstance(value, str)
-            elif isinstance(current, dict):
-                ok = isinstance(value, dict) and all(
-                    isinstance(k, str) and isinstance(v, str) for k, v in value.items()
-                )
-            elif isinstance(current, list):
-                ok = isinstance(value, list) and all(
-                    isinstance(item, str) for item in value
-                )
-            else:
-                ok = False
-            if ok:
-                setattr(obj, key, value)
-            else:
-                cfg.warnings.append(f"invalid value for {path}; keeping default")
-
-        for key, value in raw.items():
-            if key == "contextual":
-                if isinstance(value, dict):
-                    cfg.contextual.apply_dict(value, cfg.warnings)
-                else:
-                    cfg.warnings.append("invalid section contextual; keeping defaults")
-            elif key in cls._NESTED:
-                if not isinstance(value, dict):
-                    cfg.warnings.append(f"invalid section {key}; keeping defaults")
-                    continue
-                section = getattr(cfg, key)
-                for sub_key, sub_value in value.items():
-                    assign(section, sub_key, sub_value, f"{key}.{sub_key}")
-            else:
-                assign(cfg, key, value, key)
-
-        cfg._validate()
-        return cfg
-
-    def _validate(self) -> None:
-        if self.engine not in ENGINES:
-            self.warnings.append(f"invalid engine '{self.engine}'; using 'parakeet'")
-            self.engine = "parakeet"
-        if not (0.0 <= self.model_idle_unload_s <= 86400.0):
-            self.warnings.append("model_idle_unload_s out of range [0, 86400]; using 0")
-            self.model_idle_unload_s = 0.0
-        self._validate_hands_free()
-        if not (1.0 <= self.cloud.timeout_s <= 60.0):
-            self.warnings.append("cloud.timeout_s out of range [1, 60]; using 10")
-            self.cloud.timeout_s = 10.0
-        if self.device not in DEVICES:
-            self.warnings.append(f"invalid device '{self.device}'; using 'auto'")
-            self.device = "auto"
-        if self.vulkan_precision not in VULKAN_PRECISIONS:
-            self.warnings.append(
-                f"invalid vulkan_precision '{self.vulkan_precision}'; using 'f16'"
-            )
-            self.vulkan_precision = "f16"
-        self.gpu = str(self.gpu or "").strip().lower()
-        if self.gpu and not PCI_ADDRESS.fullmatch(self.gpu):
-            self.warnings.append(f"invalid gpu '{self.gpu}'; using automatic")
-            self.gpu = ""
-        if self.compute_type not in (
-            "auto",
-            "float16",
-            "float32",
-            "int8",
-            "int8_float16",
-        ):
-            self.warnings.append(
-                f"invalid compute_type '{self.compute_type}'; using 'auto'"
-            )
-            self.compute_type = "auto"
-        if self.typing.mode not in ("commit", "correcting"):
-            self.warnings.append(
-                f"unsupported typing.mode '{self.typing.mode}'; using 'correcting'"
-            )
-            self.typing.mode = "correcting"
-        if self.typing.backend not in ("auto", "vkbd", "wtype"):
-            self.warnings.append(
-                f"invalid typing.backend '{self.typing.backend}'; using 'auto'"
-            )
-            self.typing.backend = "auto"
-        if self.vad.backend not in ("auto", "silero", "energy"):
-            self.warnings.append(
-                f"invalid vad.backend '{self.vad.backend}'; using 'auto'"
-            )
-            self.vad.backend = "auto"
-        s = self.streaming
-        if not (0.1 <= s.infer_interval_s <= 5.0):
-            self.warnings.append(
-                "streaming.infer_interval_s out of range [0.1, 5]; using 0.5"
-            )
-            s.infer_interval_s = 0.5
-        if not (0.1 <= s.min_infer_interval_s <= s.infer_interval_s):
-            self.warnings.append(
-                "streaming.min_infer_interval_s out of range; using infer_interval_s"
-            )
-            s.min_infer_interval_s = s.infer_interval_s
-        if not (2.0 <= s.max_buffer_s <= 30.0):
-            self.warnings.append("streaming.max_buffer_s out of range [2, 30]; using 8")
-            s.max_buffer_s = 8.0
-        if not (0.0 <= s.tail_confidence_min <= 1.0):
-            self.warnings.append(
-                "streaming.tail_confidence_min out of range [0, 1]; using 0.3"
-            )
-            s.tail_confidence_min = 0.3
-        if not (0.0 <= s.audio_context_s <= 10.0):
-            self.warnings.append(
-                "streaming.audio_context_s out of range [0, 10]; using 6"
-            )
-            s.audio_context_s = 6.0
-        if not (0.0 <= s.hold_period_s <= 30.0):
-            self.warnings.append(
-                "streaming.hold_period_s out of range [0, 30]; using 3"
-            )
-            s.hold_period_s = 3.0
-        if self.vad.speculative_silence_ms < 0:
-            self.warnings.append("vad.speculative_silence_ms negative; using 200")
-            self.vad.speculative_silence_ms = 200
-        v = self.vad
-        if not (0.0 < v.offset <= v.onset <= 1.0):
-            self.warnings.append("vad onset/offset invalid; using defaults")
-            v.onset, v.offset = 0.5, 0.35
-        self.contextual.validate(self.warnings)
-
-    def _validate_hands_free(self) -> None:
-        from .handsfree import normalize_phrase
-
-        h = self.hands_free
-        if not normalize_phrase(h.wake_phrase):
-            self.warnings.append(
-                "hands_free.wake_phrase has no words; using 'hey dictate'"
-            )
-            h.wake_phrase = "hey dictate"
-        if h.stop_phrase and not normalize_phrase(h.stop_phrase):
-            self.warnings.append("hands_free.stop_phrase has no words; disabling it")
-            h.stop_phrase = ""
-        if not (0.0 < h.wake_threshold < 1.0):
-            self.warnings.append(
-                "hands_free.wake_threshold out of range (0, 1); using 0.15"
-            )
-            h.wake_threshold = 0.15
-        if not (0.5 <= h.wake_score <= 5.0):
-            self.warnings.append("hands_free.wake_score out of range [0.5, 5]; using 2")
-            h.wake_score = 2.0
 
     # ── Load/save ────────────────────────────────────────────────────────
 
