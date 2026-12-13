@@ -221,7 +221,15 @@ class PhraseSpotter:
 
 
 def build_spotter(cfg, log: Callable[[str], None]) -> PhraseSpotter:
-    """Download (once) and load a spotter for the configured phrases."""
+    """Download (once) the engine and model, and load a spotter for the
+    configured phrases."""
+    from .addon_setup import ensure_handsfree
+    from .addons import AddOnError
+
+    try:
+        ensure_handsfree(log)  # binary: the engine is an on-demand add-on
+    except (AddOnError, OSError) as e:
+        raise HandsFreeUnavailable(f"wake word engine download failed: {e}") from e
     model = ensure_model(log)
     phrases = {WAKE_KEY: cfg.wake_phrase, STOP_KEY: cfg.stop_phrase}
     return PhraseSpotter(model, phrases, cfg.wake_threshold, cfg.wake_score)

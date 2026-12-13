@@ -182,6 +182,33 @@ def gguf_model(model_name: str, precision: str) -> AddOn:
     )
 
 
+#: Hands-free wake word engine: sherpa-onnx (with its own ONNX Runtime) and
+#: sentencepiece. Only needed when hands-free is turned on (off by default).
+HANDSFREE = AddOn(
+    name="handsfree",
+    version="sherpa-2.0.4",
+    wheels=(
+        Wheel(
+            f"{_PYPI}/d1/44/58b27ae47779c51bc4a4b530f8cfa4971dced655ebd5457fb15d9ec00df7/"
+            "sherpa_onnx-2.0.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+            "2995513aec4686ff2f47b50550a08455120543bf7093abdf69c0dc2aa13da901",
+            5160487,
+        ),
+        Wheel(
+            f"{_PYPI}/eb/49/72fc824414b42d3f0729f9b6ed7f43c1c506b085b0f927f6217ebcbe6c02/"
+            "sherpa_onnx_core-2.0.4-py3-none-manylinux2014_x86_64.whl",
+            "085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698",
+            11797675,
+        ),
+        Wheel(
+            f"{_PYPI}/ad/b3/4269e1c4494b9a17ed6d11a072b3ae52786eac9084bb5c18cdfa9434b5a5/"
+            "sentencepiece-0.2.3-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "22dce81a65b8a1819eef9fef4970d6581ea0cbde7f58fbbbb42521535eba15e2",
+            1716877,
+        ),
+    ),
+)
+
 class AddOnError(RuntimeError):
     """Download, checksum or unpack failure. The caller falls back."""
 

@@ -13,7 +13,7 @@ machine.
 ## Download
 
 Get the binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases).
-It is one file (114 MB in v1.8.0, 99 MB in the next release) and runs on
+It is one file (114 MB in v1.8.0, 82 MB in the next release) and runs on
 every machine.
 
 ```sh
@@ -31,6 +31,7 @@ download once, only when they are needed, and go to
 | GPU add-on (CUDA) | ~250 MB | first start on a machine with an NVIDIA GPU (needs CUDA 13 + cuDNN 9 installed) |
 | Vulkan engine + model | ~19 MB + 1.4 GB (f16) or 0.9 GB (q8_0) | first start on a machine with an AMD GPU (needs the Vulkan loader, `vulkan-icd-loader` on Arch) |
 | Whisper engine | ~44 MB | first time you pick a Whisper engine |
+| Wake word engine + model | ~19 MB + 18 MB | first time you turn on hands-free |
 
 Every part is pinned to a fixed version and checked against a sha256 before
 use. Without a GPU, Parakeet runs on the CPU.
@@ -128,7 +129,8 @@ say "hey dictate" to start and "stop dictation" to stop. Both phrases are
 plain text fields, so you can use any English phrase. Two or three distinct
 words work best.
 
-A small keyword spotter (sherpa-onnx, about 3 MB, downloaded on first use)
+A small keyword spotter (sherpa-onnx; the engine and its 3.3M-parameter
+model are downloaded the first time you turn hands-free on)
 listens on the CPU while dictation is off. Nothing is transcribed until it
 hears the phrase. If it misses you, lower the trigger threshold or raise the
 phrase boost. If it fires on its own, do the opposite.
@@ -436,7 +438,8 @@ Logs: `journalctl --user -u wl-dictate -f` and
 ```
 
 What goes in the binary is set in `scripts/wl-dictate.spec`. The CUDA
-provider, the Vulkan engine and the Whisper engine are left out and
+provider, the Vulkan engine, the Whisper engine and the wake word engine
+are left out and
 downloaded on first use (`wldictate/addons.py`, `wldictate/addon_setup.py`).
 The CUDA libraries (cuBLAS, cuDNN, ...) are never bundled: the GPU provider
 uses the system's CUDA and cuDNN. FFmpeg, SciPy and unused Qt plugins are left

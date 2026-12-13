@@ -4,6 +4,8 @@ import hashlib
 import zipfile
 from pathlib import Path
 
+import sys
+
 import pytest
 
 from wldictate import addon_setup, addons
@@ -74,7 +76,7 @@ def test_download_retries_then_fails(tmp_path, monkeypatch):
 
 def test_pinned_addons_match_the_lockfile():
     lock = (Path(__file__).resolve().parents[1] / "uv.lock").read_text()
-    for addon in (addons.CUDA, addons.WHISPER):
+    for addon in (addons.CUDA, addons.WHISPER, addons.HANDSFREE):
         for wheel in addon.wheels:
             assert wheel.url in lock and wheel.sha256 in lock, wheel.filename
 
@@ -83,3 +85,28 @@ def test_source_runs_never_download(monkeypatch):
     monkeypatch.setattr(addons, "install", lambda *a, **k: pytest.fail("downloaded"))
     assert addon_setup.ensure_cuda(print) is True
     addon_setup.ensure_whisper(print)
+    addon_setup.ensure_handsfree(print)
+
+
+def test_handsfree_engine_download_failure_is_handsfree_unavailable(monkeypatch):
+    from wldictate import handsfree
+
+    def fail(log):
+        raise addons.AddOnError("sha256 mismatch")
+
+    monkeypatch.setattr(addon_setup, "ensure_handsfree", fail)
+    with pytest.raises(handsfree.HandsFreeUnavailable, match="engine download failed"):
+        handsfree.build_spotter(object(), print)
+
+
+def test_frozen_handsfree_installs_and_imports_from_site(tmp_path, monkeypatch):
+    site = tmp_path / "handsfree" / "site"
+    (site / "fake_kws_mod").mkdir(parents=True)
+    (site / "fake_kws_mod" / "__init__.py").write_text("X = 1\n")
+    monkeypatch.setattr(addons, "frozen", lambda: True)
+    monkeypatch.setattr(addon_setup, "_install", lambda addon, label, log: site.parent)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    addon_setup._ensure_site(addons.HANDSFREE, "wake word engine", "fake_kws_mod", print)
+    import fake_kws_mod
+
+    assert fake_kws_mod.X == 1 and sys.path[0] == str(site)

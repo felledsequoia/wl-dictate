@@ -2,9 +2,9 @@
 
 ``parakeet_backend`` maps the ``device`` setting to a backend: NVIDIA ->
 ONNX Runtime + CUDA, AMD -> parakeet.cpp + Vulkan, otherwise the CPU.
-``ensure_cuda``, ``ensure_whisper`` and ``ensure_vulkan`` are called by the
-worker right before it loads an engine. The first two are no-ops when
-running from source; ``ensure_vulkan`` is not (the venv has no
+``ensure_cuda``, ``ensure_whisper``, ``ensure_handsfree`` and
+``ensure_vulkan`` are called by the worker right before it loads an engine.
+All but ``ensure_vulkan`` are no-ops when running from source; ``ensure_vulkan`` is not (the venv has no
 parakeet.cpp). Downloads happen once, with a desktop notification at start
 and end and progress lines in the worker log.
 """
@@ -127,9 +127,18 @@ def ensure_cuda(log: Log) -> bool:
 
 def ensure_whisper(log: Log) -> None:
     """Make ``faster_whisper`` importable. Raises if it cannot be."""
-    if not addons.frozen() or _importable("ctranslate2"):
+    _ensure_site(addons.WHISPER, "Whisper engine", "ctranslate2", log)
+
+
+def ensure_handsfree(log: Log) -> None:
+    """Make ``sherpa_onnx`` and ``sentencepiece`` importable. Raises if not."""
+    _ensure_site(addons.HANDSFREE, "wake word engine", "sherpa_onnx", log)
+
+
+def _ensure_site(addon: addons.AddOn, label: str, module: str, log: Log) -> None:
+    if not addons.frozen() or _importable(module):
         return
-    site = _install(addons.WHISPER, "Whisper engine", log) / "site"
+    site = _install(addon, label, log) / "site"
     if str(site) not in sys.path:
         sys.path.insert(0, str(site))
     importlib.invalidate_caches()

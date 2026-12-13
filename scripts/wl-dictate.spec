@@ -44,11 +44,8 @@ DROP = (
     # onnxruntime-gpu. The extension module links the newer one.
     # ONNX Runtime's shared C library. The Python binding links ORT statically
     # and the CUDA add-on needs only libonnxruntime_providers_shared; nothing
-    # loads this (13 MB). sherpa-onnx keeps its own libonnxruntime.so.
+    # loads this (13 MB).
     "libonnxruntime.so.1.",
-    # sherpa-onnx C/C++ API libs; its Python module links neither (3 MB).
-    "libsherpa-onnx-c-api",
-    "libsherpa-onnx-cxx-api",
     # libqwebgl is the only platform plugin that needs QtQuick/QtQml.
     "libqwebgl.so",
     "libQt5Quick",
@@ -65,6 +62,9 @@ DROP = (
 # Python packages left out: the Whisper add-on, and packages that only
 # optional code paths of other packages import.
 EXCLUDES = [
+    # Wake word engine: on-demand add-on (addons.HANDSFREE).
+    "sherpa_onnx",
+    "sentencepiece",
     "faster_whisper",
     "ctranslate2",
     "tokenizers",
@@ -100,7 +100,9 @@ EXCLUDES = [
 HF_SKIP = ("huggingface_hub.inference", "huggingface_hub.cli", "huggingface_hub.commands")
 
 datas, binaries, hiddenimports = [], [], ["tqdm.auto"]
-for pkg in ("onnxruntime", "onnx_asr", "sherpa_onnx", "sentencepiece"):
+# sherpa_onnx + sentencepiece (wake word) are an on-demand add-on
+# (addons.HANDSFREE), so they are excluded below.
+for pkg in ("onnxruntime", "onnx_asr"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
