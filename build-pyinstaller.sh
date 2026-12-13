@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build wl-dictate into single-file binaries with PyInstaller.
+# Build wl-dictate into one single-file binary with PyInstaller.
 #
-#   ./build-pyinstaller.sh          # both: dist/wl-dictate (GPU) and dist/wl-dictate-cpu
-#   ./build-pyinstaller.sh gpu      # only the GPU binary
-#   ./build-pyinstaller.sh cpu      # only the CPU binary
+#   ./build-pyinstaller.sh        # -> dist/wl-dictate (+ .sha256)
 #
-# The build uses the project's .venv (versions pinned in uv.lock), not the
-# system Python, so it is reproducible. What goes in each binary is decided
+# One binary serves every machine. The CUDA provider (NVIDIA only) and the
+# Whisper engine are downloaded on first use (wldictate/addons.py). The
+# build uses the project's .venv (versions pinned in uv.lock), not the
+# system Python, so it is reproducible. What goes in the binary is decided
 # in scripts/wl-dictate.spec.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 
 VENV="${VENV:-.venv}"
 PY="$VENV/bin/python"
-if [[ $# -eq 0 ]]; then FLAVORS=(gpu cpu); else FLAVORS=("$@"); fi
+NAME=wl-dictate
 
 if [[ ! -x "$PY" ]]; then
     echo "ERROR: $PY not found. Create the venv first: uv sync" >&2
@@ -41,44 +41,41 @@ export WL_DICTATE_QT_PLUGINS="$QT_PLUGINS"
 QT_LIB="$(dirname "$QT_PLUGINS")/lib"
 export LD_LIBRARY_PATH="$QT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-rm -rf build/
+rm -rf build/ "dist/$NAME" "dist/$NAME.sha256" dist/wl-dictate-cpu dist/wl-dictate-cpu.sha256
 mkdir -p dist
 
-for flavor in "${FLAVORS[@]}"; do
-    case "$flavor" in
-        gpu) name=wl-dictate ;;
-        cpu) name=wl-dictate-cpu ;;
-        *) echo "ERROR: unknown flavor '$flavor' (use gpu or cpu)" >&2; exit 1 ;;
-    esac
-    echo "==> Building $name ($flavor)"
-    rm -f "dist/$name" "dist/$name.sha256"
-    WL_DICTATE_FLAVOR="$flavor" "$PY" -m PyInstaller --noconfirm --clean \
-        --distpath dist --workpath "build/$flavor" scripts/wl-dictate.spec
+echo "==> Building $NAME"
+"$PY" -m PyInstaller --noconfirm --clean --distpath dist --workpath build scripts/wl-dictate.spec
 
-    # Guards: no system Qt at the bundle root, no CUDA toolkit libraries,
-    # and the CUDA provider only in the GPU build.
-    "$PY" - "dist/$name" "$flavor" <<'EOF'
+# Guards: no system Qt at the bundle root, nothing the add-ons provide, no
+# CUDA toolkit, no package we meant to leave out.
+"$PY" - "dist/$NAME" <<'EOF'
 import sys
 from PyInstaller.archive.readers import CArchiveReader
 
-path, flavor = sys.argv[1], sys.argv[2]
-toc = CArchiveReader(path).toc
+path = sys.argv[1]
+arc = CArchiveReader(path)
+toc = arc.toc
 # typecode "n" = symlink into PyQt5/Qt5/lib (fine); only real files are stray.
 stray = sorted(n for n, e in toc.items() if n.startswith("libQt5") and e[-1] != "n")
 if stray:
     sys.exit(f"ERROR: system Qt libs bundled at the root: {stray}")
-cuda_prefixes = ("libcublas", "libcudnn", "libcurand", "libcudart")
-cuda = sorted(n for n in toc if n.split("/")[-1].startswith(cuda_prefixes))
-if cuda:
-    sys.exit(f"ERROR: CUDA toolkit libraries bundled: {cuda}")
-has_cuda_ep = any(n.endswith("libonnxruntime_providers_cuda.so") for n in toc)
-if has_cuda_ep != (flavor == "gpu"):
-    sys.exit(f"ERROR: CUDA provider present={has_cuda_ep} in a {flavor} build")
+banned_libs = ("libcublas", "libcudnn", "libcurand", "libcudart",
+               "libonnxruntime_providers_cuda", "libctranslate2", "libQt5Quick", "libQt5Qml")
+libs = sorted(n for n in toc if n.split("/")[-1].startswith(banned_libs))
+if libs:
+    sys.exit(f"ERROR: libraries that must stay out were bundled: {libs}")
+pyz = arc.open_embedded_archive("PYZ.pyz")
+banned_mods = ("scipy", "faster_whisper", "ctranslate2", "cryptography", "pygments", "aiohttp", "mcp")
+mods = sorted({m.split(".")[0] for m in pyz.toc if m.split(".")[0] in banned_mods})
+if mods:
+    sys.exit(f"ERROR: excluded Python packages bundled: {mods}")
+if "wldictate/assets/silero_vad_v6.onnx" not in toc:
+    sys.exit("ERROR: silero VAD model missing from the bundle")
 print(f"==> {path}: checks passed")
 EOF
-    (cd dist && sha256sum "$name" > "$name.sha256")
-    ls -lh "dist/$name"
-done
+(cd dist && sha256sum "$NAME" > "$NAME.sha256")
+ls -lh "dist/$NAME"
 
 echo ""
-echo "Install with:  sudo cp dist/wl-dictate /usr/local/bin/   (or dist/wl-dictate-cpu)"
+echo "Install with:  sudo cp dist/wl-dictate /usr/local/bin/"

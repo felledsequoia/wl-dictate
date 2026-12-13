@@ -11,12 +11,8 @@ sure of them: spelling, capitals and punctuation.
 
 ## Download
 
-Get a binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases):
-
-| file | size | for |
-|---|---|---|
-| `wl-dictate` | ~420 MB | machines with an NVIDIA GPU (CUDA 13 + cuDNN 9 installed) |
-| `wl-dictate-cpu` | ~200 MB | everything else |
+Get the binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases).
+It is one file of about 120 MB and runs on every machine.
 
 ```sh
 sha256sum -c wl-dictate.sha256
@@ -24,8 +20,17 @@ chmod +x wl-dictate
 ./wl-dictate
 ```
 
-The GPU binary also runs without a GPU; it just uses the CPU then. The
-speech model (about 2.5 GB) downloads on first start. You also need `wtype`
+The speech model (about 2.5 GB) downloads on first start. Two engine parts
+also download once, only when they are needed, and go to
+`~/.local/share/wl-dictate/addons/`:
+
+| part | download | when |
+|---|---|---|
+| GPU add-on | ~250 MB | first start on a machine with an NVIDIA GPU (needs CUDA 13 + cuDNN 9 installed) |
+| Whisper engine | ~44 MB | first time you pick a Whisper engine |
+
+Both come from PyPI at fixed versions and are checked against a sha256 before
+use. Without the GPU add-on, Parakeet runs on the CPU. You also need `wtype`
 installed (see [Requirements](#requirements)).
 
 ## Engines
@@ -298,15 +303,14 @@ Logs: `journalctl --user -u wl-dictate -f` and
 ## Build the binaries
 
 ```sh
-./build-pyinstaller.sh        # dist/wl-dictate and dist/wl-dictate-cpu
-./build-pyinstaller.sh cpu    # only one of them
+./build-pyinstaller.sh        # dist/wl-dictate
 ```
 
-What goes in each binary is set in `scripts/wl-dictate.spec`. To keep them
-small, neither binary bundles the CUDA libraries (cuBLAS, cuDNN, ...). The
-GPU provider needs cuDNN from the system anyway, so the system's CUDA is
-used. FFmpeg and unused Qt plugins are left out too. The old single binary
-was 1.03 GB.
+What goes in the binary is set in `scripts/wl-dictate.spec`. The CUDA
+provider and the Whisper engine are left out and downloaded on first use
+(`wldictate/addons.py`). The CUDA libraries (cuBLAS, cuDNN, ...) are never
+bundled: the GPU provider needs cuDNN from the system anyway. FFmpeg, SciPy
+and unused Qt plugins are left out too. The old single binary was 1.03 GB.
 
 ## Project layout
 

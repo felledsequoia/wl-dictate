@@ -1,21 +1,14 @@
 # PyInstaller spec for wl-dictate. Run through ../build-pyinstaller.sh.
 #
-# WL_DICTATE_FLAVOR selects what goes in the binary:
-#   gpu (default)  ONNX Runtime's CUDA provider is bundled. Parakeet runs on
-#                  an NVIDIA GPU when the machine has CUDA 13 + cuDNN 9.
-#   cpu            No CUDA provider. Smaller. Parakeet and Whisper run on the CPU.
-#
-# Both flavors leave the CUDA toolkit libraries (cuBLAS, cuDNN, ...) out. The
-# CUDA provider needs cuDNN from the system anyway, so the target machine
-# must have CUDA installed for GPU use. Bundling half of it only added size.
+# One binary for every machine. Heavy, optional engine parts are left out
+# and downloaded on first use by wldictate/addons.py:
+#   - ONNX Runtime's CUDA provider (NVIDIA GPUs only)
+#   - the Whisper engine: faster-whisper, CTranslate2, tokenizers
+# The CUDA toolkit itself (cuBLAS, cuDNN, ...) always comes from the system:
+# the CUDA provider needs the system cuDNN anyway.
 import os
-import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
-
-FLAVOR = os.environ.get("WL_DICTATE_FLAVOR", "gpu")
-if FLAVOR not in ("gpu", "cpu"):
-    sys.exit(f"WL_DICTATE_FLAVOR must be gpu or cpu, not {FLAVOR!r}")
 
 ROOT = os.path.dirname(SPECPATH)  # noqa: F821 (defined by PyInstaller)
 QT_PLUGINS = os.environ["WL_DICTATE_QT_PLUGINS"]
@@ -34,8 +27,9 @@ QT_PLUGIN_DIRS = (
     "wayland-shell-integration",
 )
 
-# Shared libraries never bundled (matched on the file name).
-DROP_ALWAYS = (
+# Files never bundled: matched on the file name, or on a path prefix when
+# the pattern ends in "/".
+DROP = (
     "libcublas",
     "libcublasLt",
     "libcurand",
@@ -45,25 +39,73 @@ DROP_ALWAYS = (
     "libnvrtc",
     "libnvJitLink",
     "libonnxruntime_providers_tensorrt",
+    "libonnxruntime_providers_cuda",  # GPU add-on, downloaded on demand
     # Left over from the CPU onnxruntime wheel that shares the directory with
     # onnxruntime-gpu. The extension module links the newer one.
     "libonnxruntime.so.1.27",
+    # libqwebgl is the only platform plugin that needs QtQuick/QtQml.
+    "libqwebgl.so",
+    "libQt5Quick",
+    "libQt5Qml",
+    "libQt5QmlModels",
+    "libQt5WebSockets",
     # FFmpeg: faster-whisper only uses it to decode audio files. We always
     # pass arrays, and a stub module replaces av (see pyi_rth_av_stub.py).
     "av.libs/",
     "av/",
+    "ctranslate2.libs/",  # Whisper add-on
 )
-DROP_CPU = ("libonnxruntime_providers_cuda",)
 
-datas, binaries, hiddenimports = [], [], ["scipy.signal"]
-for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "onnx_asr", "sherpa_onnx", "sentencepiece"):
+# Python packages left out: the Whisper add-on, and packages that only
+# optional code paths of other packages import.
+EXCLUDES = [
+    "faster_whisper",
+    "ctranslate2",
+    "tokenizers",
+    "av",
+    "scipy",
+    "cryptography",
+    "hf_xet",
+    "pygments",
+    "mcp",
+    "aiohttp",
+    "jinja2",
+    "websockets",
+    "rich",
+    "setuptools",
+    "pkg_resources",
+    "torch",
+    "cv2",
+    "PIL",
+    "matplotlib",
+    "PyQt6",
+    "pytest",
+    "tkinter",
+    "IPython",
+    "PyQt5.QtQuick",
+    "PyQt5.QtQml",
+    "PyQt5.QtWebEngineWidgets",
+    "PyQt5.QtMultimedia",
+    "PyQt5.Qt3DCore",
+]
+
+# huggingface_hub loads its submodules lazily, so list them. Skip the parts
+# we never use (inference client, CLI): they import aiohttp, mcp and jinja2.
+HF_SKIP = ("huggingface_hub.inference", "huggingface_hub.cli", "huggingface_hub.commands")
+
+datas, binaries, hiddenimports = [], [], ["tqdm.auto"]
+for pkg in ("onnxruntime", "onnx_asr", "sherpa_onnx", "sentencepiece"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
-hiddenimports += collect_submodules("tokenizers") + collect_submodules("huggingface_hub")
+hiddenimports += collect_submodules("huggingface_hub", filter=lambda n: not n.startswith(HF_SKIP))
 datas += collect_data_files("sounddevice")
-datas += [(os.path.join(ROOT, "mic-on.png"), "."), (os.path.join(ROOT, "mic-off.png"), ".")]
+datas += [
+    (os.path.join(ROOT, "mic-on.png"), "."),
+    (os.path.join(ROOT, "mic-off.png"), "."),
+    (os.path.join(ROOT, "wldictate", "assets"), "wldictate/assets"),
+]
 for sub in QT_PLUGIN_DIRS:
     src = os.path.join(QT_PLUGINS, sub)
     if os.path.isdir(src):
@@ -76,32 +118,15 @@ a = Analysis(  # noqa: F821
     datas=datas,
     hiddenimports=hiddenimports,
     runtime_hooks=[os.path.join(SPECPATH, "pyi_rth_av_stub.py")],  # noqa: F821
-    excludes=[
-        "av",
-        "torch",
-        "cv2",
-        "PIL",
-        "matplotlib",
-        "PyQt6",
-        "pytest",
-        "tkinter",
-        "IPython",
-        "PyQt5.QtQuick",
-        "PyQt5.QtQml",
-        "PyQt5.QtWebEngineWidgets",
-        "PyQt5.QtMultimedia",
-        "PyQt5.Qt3DCore",
-    ],
+    excludes=EXCLUDES,
     noarchive=False,
 )
-
-drop = DROP_ALWAYS + (DROP_CPU if FLAVOR == "cpu" else ())
 
 
 def keep(entry) -> bool:
     name = entry[0]
     base = os.path.basename(name)
-    for pattern in drop:
+    for pattern in DROP:
         if pattern.endswith("/"):
             if name.startswith(pattern):
                 return False
@@ -123,7 +148,7 @@ exe = EXE(  # noqa: F821
     a.binaries,
     a.datas,
     [],
-    name="wl-dictate" if FLAVOR == "gpu" else "wl-dictate-cpu",
+    name="wl-dictate",
     debug=False,
     strip=True,
     upx=False,
