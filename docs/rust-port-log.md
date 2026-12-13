@@ -23,7 +23,7 @@ this and `git log --oneline -20` at the start of every session.
 | phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | 75bb96f | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
 | wordfix.py (WordFixer, parse/format_rules) | wldictate-core::wordfix + pycompat | switched (fallback until step 1 ends; `_Live`/`current` stay Python until config.py) | 1c63177 | parity: 15,000 texts × 3,000 rule sets (723 changed), 5,000 rule texts; apply 17.8→9.9 µs on a 300-char text (Python's regex is C, so the gain is small) |
 | lexicon.py (LexiconMatcher, letters) | wldictate-core::lexicon | switched (fallback until step 1 ends; load_common file read stays Python) | 66a842d | parity: 300 lexicons × 20 texts (591 changed); apply 371→151 µs on a 300-char text; build 0.1→9.1 ms (25k+8k common words copied into Rust per build; builds happen only on config change) |
-| textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | switched (fallback until step 1 ends) | see git log | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
+| textproc.py (TextFormatter, clean_text) | wldictate-core::textproc (fancy-regex 0.21) | switched (fallback until step 1 ends) | 2bb80f5 | parity: 20,000 clean_text inputs, 3,000 random op sequences (format_delta/peek/end_utterance/terminal/set_lead/reseed, with and without fixes); 42.9→22.4 µs per 12-delta utterance |
 
 ## Deviations from the harness
 
@@ -62,3 +62,13 @@ this and `git log --oneline -20` at the start of every session.
 
 - 2026-12-13: workspace + `wldictate-py` (notify moved from the
   `wldictate_io` module to `wldictate_native`).
+- 2026-12-13 (2): wordfix 1c63177, lexicon 66a842d, textproc 2bb80f5.
+  Gates each: cargo fmt/clippy -D warnings/test (22 Rust tests), full
+  pytest, ruff check. `./build-pyinstaller.sh` ok, guards pass, binary
+  83,509,992 bytes (hand-off 82,867,992). Smoke: service active, worker
+  `{"ev": "ready"}`, `wake word ready`, `wldictate_native` mapped in both
+  processes. proptest not added (seeded generated-input parity tests
+  instead, see Deviations). Not done in step 1: config.py (mutable
+  dataclasses used by every module and the settings UI; plan: Rust
+  validates/normalizes the JSON, Python dataclasses stay the holder until
+  step 7), then delete the Python fallbacks. Next: config.py.

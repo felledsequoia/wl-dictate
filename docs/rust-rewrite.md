@@ -98,12 +98,12 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `textproc.py` | 220 | spacing, capitals, punctuation cleanup per delta | Plain string code. Port the tests as table tests. |
-| `commands.py` | 40 | "scratch that", "new line", ... | A match on normalized text. |
-| `wordfix.py` | 101 | user find-and-replace with whole-word edges and plural endings | The `regex` crate has no look-behind, which the edge rule uses. Use `fancy-regex`, or (better) one alternation regex plus a manual check of the character before and after each match. |
+| `textproc.py` | 220 | spacing, capitals, punctuation cleanup per delta | **Done** (2bb80f5): `wldictate-core::textproc`, regexes via `fancy-regex` 0.21. 42.9 → 22.4 µs per 12-delta utterance. |
+| `commands.py` | 40 | "scratch that", "new line", ... | **Done**: `wldictate-core::commands`. |
+| `wordfix.py` | 101 | user find-and-replace with whole-word edges and plural endings | **Done** (1c63177): hand-written matcher (no regex crate), Python `re` IGNORECASE incl. `_casefix`. apply 17.8 → 9.9 µs. Config reload (`current`) still Python. |
 | `wordfix_recent.py` | 46 | last 20 dictated words for the dialog | A `VecDeque`. |
-| `phonetic.py` | 108 | Metaphone-style keys, edit distance | Direct port. Should be about 10× faster. |
-| `lexicon.py` | 173 | sound-alike correction against your words | Direct port, `HashMap` indexes. `data/common_words.txt` via `include_str!`. |
+| `phonetic.py` | 108 | Metaphone-style keys, edit distance | **Done** (75bb96f): key 3.88 → 0.28 µs, similarity 11.15 → 0.43 µs. |
+| `lexicon.py` | 173 | sound-alike correction against your words | **Done** (66a842d): apply 371 → 151 µs per 300-char text. `common_words.txt` still read by Python and passed in (`include_str!` once Python is gone). |
 | `lexicon_live.py` | 76 | reloads word lists when files change | mtime check, as now. |
 
 ### Live dictation path
