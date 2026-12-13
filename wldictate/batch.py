@@ -17,7 +17,7 @@ from typing import Protocol
 
 import numpy as np
 
-from . import wordfix
+from . import lexicon_live
 from .emitter import make_emitter
 from .parakeet import (  # noqa: F401 - re-exported for worker/tests
     BATCH_DECODE_BUDGET_S,
@@ -76,7 +76,7 @@ def format_transcript(raw: str, cfg) -> str:
     formatter = TextFormatter(
         sentence_trailing_space=cfg.typing.sentence_trailing_space,
         capitalize_sentences=cfg.typing.capitalize_sentences,
-        fixes=wordfix.current,
+        fixes=lexicon_live.fixes,
     )
     formatter.on_utterance_start()
     text = formatter.format_delta(raw)
