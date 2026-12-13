@@ -19,6 +19,8 @@ nuitka-crash-report.xml
 /wl-dictate
 .nfs*
 bin/
+# Cargo build output
+rust/*/target/
 
 # Tracked build inputs
 !scripts/wl-dictate.spec

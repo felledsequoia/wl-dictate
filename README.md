@@ -13,7 +13,8 @@ machine.
 ## Download
 
 Get the binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases).
-It is one file of about 114 MB and runs on every machine.
+It is one file (114 MB in v1.8.0, 99 MB in the next release) and runs on
+every machine.
 
 ```sh
 sha256sum -c wl-dictate.sha256
@@ -94,6 +95,16 @@ clean, 3.16 % hard, 2.29 % dictation-style. Whisper large-v3-turbo 1.64 %,
 On Hyprland the tray adds these binds for you if the keys are free. On other
 compositors, bind `wl-dictate --toggle` (or `--toggle-contextual`,
 `--hold-start` / `--hold-stop`) yourself.
+
+For instant key presses, bind `wl-dictate-toggle` instead (same flags, for
+example `wl-dictate-toggle --toggle`). It is a 0.3 MB native program that
+only sends the command to the running tray: about 1 ms, against 55 ms for
+`python wl_dictate.py --toggle` and 1.4 s for the one-file binary, which
+unpacks itself on every run. Build it with
+`cargo build --release --manifest-path rust/wl-dictate-toggle/Cargo.toml`.
+The tray uses it for the binds it adds when it finds it next to the
+`wl-dictate` binary, in `rust/wl-dictate-toggle/target/release/` or on
+`PATH`.
 
 While dictating, a small pill shows on screen. Drag it where you want it.
 
@@ -412,7 +423,7 @@ Hyprland:
 
 ```ini
 exec = systemctl --user start wl-dictate.service
-bind = CTRL ALT, f, exec, wl-dictate --toggle
+bind = CTRL ALT, f, exec, wl-dictate-toggle --toggle
 ```
 
 Logs: `journalctl --user -u wl-dictate -f` and
@@ -421,7 +432,7 @@ Logs: `journalctl --user -u wl-dictate -f` and
 ## Build the binary
 
 ```sh
-./build-pyinstaller.sh        # dist/wl-dictate
+./build-pyinstaller.sh        # dist/wl-dictate, and dist/wl-dictate-toggle if cargo is installed
 ```
 
 What goes in the binary is set in `scripts/wl-dictate.spec`. The CUDA
@@ -451,6 +462,7 @@ out too.
   - `lexicon.py`, `lexicon_live.py`, `phonetic.py`, `data/common_words.txt`: personal lexicon
   - `transform.py`: contextual dictation
   - `config.py`, `ipc.py`, `notify.py`, `toggle.py`, `single_instance.py`
+- `rust/wl-dictate-toggle/`: native `--toggle` client (Rust, no dependencies)
 - `tests/`: unit tests, no GPU or microphone needed (`uv run -m pytest -q`)
 - `utils/`: benchmarks, evaluation and the lexicon miner
-- `docs/`: notes on word fixes, the lexicon and word boosting
+- `docs/`: notes on word fixes, the lexicon, word boosting and a Rust rewrite plan ([docs/rust-rewrite.md](docs/rust-rewrite.md))

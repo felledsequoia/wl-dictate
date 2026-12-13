@@ -1,0 +1,205 @@
+# Rewriting wl-dictate in Rust
+
+This is a plan, not a promise. It lists every Python module, what it does,
+and how it would be written in Rust. Only one part is done so far: the toggle
+client (`rust/wl-dictate-toggle`).
+
+## Why, and what it will not fix
+
+What Rust would give, measured or estimated against v1.8.0:
+
+| | Python now | Rust (estimate) |
+|---|---|---|
+| Release binary | 99 MiB | 20–35 MB |
+| Binary start | 1.4–1.9 s (unpacks itself every run) | under 0.1 s |
+| Key press to tray (`--toggle`) | 55 ms from source, 1.4 s from the binary | 1 ms (measured, done) |
+| Tray memory | 88 MB | 10–20 MB |
+| Decode time | 28–40 ms on an idle RTX 3090 | about the same |
+| Worker memory | 1.5 GB | about the same |
+
+Decode time and worker memory are ONNX Runtime and the model. They do not
+change with the language. A half-precision model would help them; a rewrite
+would not.
+
+Size today, by part (compressed, v1.8 binary after the unused-library cut):
+Qt 28 MB, ONNX Runtime 14 MB, sherpa-onnx 11 MB, Python bytecode 14 MB,
+libpython 8 MB, numpy 12 MB. Rust removes Python, numpy, Qt and the bytecode.
+ONNX Runtime stays unless the CUDA path also moves to parakeet.cpp.
+
+## How to do it: one module at a time, not all at once
+
+A big-bang rewrite would throw away many rounds of tuning in the live typing
+path. Instead:
+
+1. **Pure logic first, behind PyO3.** Build a Rust crate (`wldictate-core`)
+   and load it from Python with [PyO3](https://pyo3.rs) + maturin. Replace
+   one Python module with a thin wrapper over the Rust function. The existing
+   pytest suite then tests the Rust code with no new test harness.
+2. **Then the parts that touch the system** (typing, Hyprland, audio), still
+   called from Python.
+3. **Then the engines**, then the tray and the settings window.
+4. When nothing Python is left, drop PyO3 and ship one Rust program.
+
+At every step the app keeps working and the tests keep passing.
+
+Parity check for the live path: record a session's worker events (audio
+frames in, typed edits out) and replay the same recording through the
+Python and Rust versions. The typed output must match exactly.
+
+## Workspace layout
+
+```
+rust/
+  wl-dictate-toggle/   done: the --toggle client
+  wldictate-core/      pure logic (text, lexicon, streaming state)
+  wldictate-io/        typing, Hyprland, audio, notifications
+  wldictate-engines/   Parakeet (ort), parakeet.cpp, Whisper, cloud, VAD, wake word
+  wl-dictate/          tray, settings window, worker, CLI
+```
+
+## Crates to use
+
+| need | crate | note |
+|---|---|---|
+| ONNX models (Parakeet, Silero VAD) | `ort` | ONNX Runtime bindings, CUDA provider supported |
+| parakeet.cpp (Vulkan) | `bindgen` + `cc` on its C API | or keep running it as a library through FFI exactly as now |
+| Whisper | `whisper-rs` (whisper.cpp) | replaces faster-whisper/CTranslate2; check accuracy against today's numbers |
+| wake word | `sherpa-rs` (sherpa-onnx bindings) | keyword spotting support not yet checked |
+| SentencePiece | `sentencepiece` | used by the wake word phrase encoder |
+| audio capture | `cpal` | PipeWire/ALSA; resample with `rubato` |
+| Wayland virtual keyboard | `wayland-client` + `wayland-protocols-misc` | `zwp_virtual_keyboard_v1`; keymap with `xkbcommon` |
+| tray icon | `ksni` | StatusNotifierItem over D-Bus, pure Rust |
+| settings window | `egui`/`eframe` or `slint` | egui is simpler to drive from the existing schema |
+| notifications | `notify-rust` | D-Bus, no `notify-send` process |
+| HTTP (cloud, LLM, downloads) | `ureq` | small, blocking; JSON with `serde_json` |
+| model downloads | `hf-hub` | Hugging Face cache layout, same as now |
+| config | `serde` + `serde_json` | validation by hand, as now |
+| regex | `regex` | no look-behind; see word fixes below |
+| GPU memory | `nvml-wrapper` | for `--check-models` |
+| file lock | `rustix` (`flock`) | single instance |
+
+## Module by module
+
+Sizes are lines of code without blank lines and comments.
+
+### Entry point and process plumbing
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `wl_dictate.py` | 81 | CLI: tray, `--worker`, `--toggle`, `--devices`, `--check-models` | `main.rs` with a small hand-written argument match. Keep every flag. |
+| `toggle.py` | 45 | sends a verb to the tray socket | **Done:** `rust/wl-dictate-toggle`, 337 KB, std only, 1 ms. |
+| `single_instance.py` | 27 | one tray per session (file lock) | `flock` on the same lock file via `rustix`. |
+| `ipc.py` | 102 | JSON lines between tray and worker | Keep a separate worker process (crash isolation, idle unload frees GPU memory). Same JSON lines with `serde_json` over stdin/stdout, so a Rust tray can drive the Python worker during the move. |
+| `notify.py` | 18 | desktop notifications | `notify-rust`. |
+| `config.py` | 532 | config.json load, validate, migrate, XDG paths | `serde` structs with `#[serde(default)]`. Keep the "bad value: warn and use default" rule and the legacy migrations. Port its tests first; this file is the contract for everything else. |
+
+### Text processing (pure logic, port first)
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `textproc.py` | 220 | spacing, capitals, punctuation cleanup per delta | Plain string code. Port the tests as table tests. |
+| `commands.py` | 40 | "scratch that", "new line", ... | A match on normalized text. |
+| `wordfix.py` | 101 | user find-and-replace with whole-word edges and plural endings | The `regex` crate has no look-behind, which the edge rule uses. Use `fancy-regex`, or (better) one alternation regex plus a manual check of the character before and after each match. |
+| `wordfix_recent.py` | 46 | last 20 dictated words for the dialog | A `VecDeque`. |
+| `phonetic.py` | 108 | Metaphone-style keys, edit distance | Direct port. Should be about 10× faster. |
+| `lexicon.py` | 173 | sound-alike correction against your words | Direct port, `HashMap` indexes. `data/common_words.txt` via `include_str!`. |
+| `lexicon_live.py` | 76 | reloads word lists when files change | mtime check, as now. |
+
+### Live dictation path
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `streaming.py` | 486 | LocalAgreement-2: repeated decodes, stable prefix, commit rules | The core of the live feel. Port last of the pure parts, with the replay parity check above. State machine with `Vec<f32>` audio buffers. |
+| `trimcut.py` | 77 | safe cut points when trimming old audio | Direct port. |
+| `coverage.py` | 55 | detects decodes that dropped speech | Direct port (energy over frames). |
+| `render.py` | 210 | typing thread, latest-wins coalescing | One thread with a channel that keeps only the newest job (`crossbeam-channel` bounded(1), or a `Mutex<Option<Job>>` + `Condvar`). |
+| `worker.py` | 657 | the worker loop: commands in, events out, engine and VAD wiring | Rewrite after its parts exist. Same event names so the tray and logs do not change. |
+| `batch.py` | 118 | record, then decode once | Small; port with the worker. |
+| `model_holder.py` | 75 | load on demand, unload when idle | `Option<Engine>` plus a timer; dropping the `ort` session frees GPU memory. |
+
+### Audio, speech detection, wake word
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `audio.py` | 239 | capture at device rate, resample to 16 kHz mono, keep mic open | `cpal` + `rubato`. Match devices by name, not index, as now. |
+| `vad.py` | 227 | Silero VAD v6 (ONNX), 320 ms pre-roll | `ort` with the bundled `silero_vad_v6.onnx`. |
+| `handsfree.py` | 323 | wake and stop phrases with sherpa-onnx | `sherpa-rs`, or run the sherpa KWS model directly with `ort` if the bindings lack keyword spotting. Check this before starting. |
+
+### Speech engines
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `parakeet.py` | 201 | Parakeet TDT via onnx-asr + ONNX Runtime | `ort`. Port onnx-asr's pieces: the mel preprocessor (it is an ONNX model itself), the encoder call, and the TDT greedy decode loop (~100 lines). Keep the 2 s length buckets and the warm-up. Check whether the `parakeet-rs` crate already does this before writing it. |
+| `parakeet_cpp.py` | 171 | Parakeet on parakeet.cpp + Vulkan | FFI to the same C API with `bindgen`. Same add-on download. |
+| `transcriber.py` | 141 | faster-whisper backend | `whisper-rs`. Different engine (whisper.cpp vs CTranslate2): re-run the README accuracy table before switching. |
+| `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | `ureq` multipart POST. No SDK needed. |
+| `addons.py` | 254 | pinned downloads with sha256 | `ureq` + `sha2`, resumable download, same manifest. |
+| `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | Same rules; most of the Python-specific linking goes away because `ort` loads providers directly. |
+| `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | std `fs` reads, same PCI-address rule. |
+| `hardware.py` | 399 | VRAM/RAM checks and model choice | `nvml-wrapper` + `/proc/meminfo`. |
+
+### Typing into windows
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `vkbd.py` | 416 | Wayland virtual keyboard over a raw socket | `wayland-client` + `wayland-protocols-misc`, keymap built with `xkbcommon`. Shorter than the Python, which speaks the wire protocol by hand. |
+| `emitter.py` | 477 | backspace/retype diffs, wtype fallback, clipboard paste for Electron | Port as is. `wl-copy`/`wl-paste` can stay external commands, or use `wl-clipboard-rs`. |
+| `hypr.py` | 158 | focused window from Hyprland's event socket | `UnixStream` reader thread. |
+
+### Contextual mode
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `transform.py` | 915 | LLM rewrite: prompt, context capture, OpenAI and Anthropic calls, cancel on new speech | Biggest single module. Plain HTTP with `ureq` + `serde_json` for both APIs, including streaming and Anthropic prompt caching. Screenshot via `grim` as now. Split into prompt building, context capture and the two API clients. |
+
+### Tray and settings window
+
+| module | lines | does | in Rust |
+|---|---|---|---|
+| `tray.py` | 963 | tray icon, worker lifecycle, toggle socket, Hyprland binds | `ksni` for the icon and menu. The socket listener is a `UnixListener` thread. Split worker lifecycle and Hyprland binds into their own files. |
+| `tray_menu.py` | 121 | right-click menu | `ksni` menu items. |
+| `osd.py` | 164 | the "dictating" pill and its Hyprland rules | Small `egui` or layer-shell window (`smithay-client-toolkit`). |
+| `settings_schema.py` | 793 | every setting: label, type, limits, live or restart | Keep it declarative: a static table of `Setting` structs, or generate it from the Python file once. |
+| `settings_ui.py` | 307 | settings window built from the schema | `egui` or `slint`, driven by the same table. |
+| `settings_widgets.py` | 267 | switch, field editors, theme | Built-in widgets of the chosen toolkit. |
+| `settings_extras.py` | 181 | cards that are not one config value | Port per card. |
+| `wordfix_dialog.py` | 81 | "Add word fix…" dialog | Small window in the same toolkit. |
+
+## Order and rough effort
+
+| step | modules | effort |
+|---|---|---|
+| 0 | `toggle.py` | done |
+| 1 | config, textproc, commands, wordfix, phonetic, lexicon (+ PyO3 wrappers) | 1 week |
+| 2 | trimcut, coverage, streaming (with replay parity check) | 1–2 weeks |
+| 3 | vkbd, emitter, hypr, render | 1 week |
+| 4 | audio, vad, handsfree | 1 week |
+| 5 | parakeet (ort), parakeet_cpp, cloud, addons, gpus, hardware, model_holder, batch, worker | 2–3 weeks |
+| 6 | transform (contextual) | 1 week |
+| 7 | tray, menu, osd, settings window, dialog; drop PyO3 and Python | 2–3 weeks |
+| 8 | Whisper via whisper-rs, re-measure accuracy | 1 week |
+
+About 10–14 weeks of focused work. The test suite (4,700 lines of Python)
+is ported or kept working through PyO3 at each step.
+
+## Risks
+
+- **Live typing behaviour.** `streaming.py`, `emitter.py` and `render.py`
+  hold many fixes for real bugs. The replay parity check must pass before
+  each of them is switched.
+- **Whisper accuracy** may differ between CTranslate2 and whisper.cpp.
+- **Wake word** depends on sherpa-onnx keyword spotting being reachable from
+  Rust.
+- **Settings window look.** egui does not look native; slint is closer but
+  heavier to learn.
+- **No AMD test card** yet for the Vulkan path, in either language.
+
+## Cheaper wins to take first
+
+These give most of the start-time and size gain without a rewrite (kanban
+cards on the wl-dictate board):
+
+1. Ship as an AppImage or a folder instead of one self-unpacking file.
+2. Wake word engine as an on-demand download (−11 MB).
+3. Plain HTTP instead of the openai and anthropic SDKs (−7 MB).
+4. Half-precision Parakeet model: faster load, less GPU memory.

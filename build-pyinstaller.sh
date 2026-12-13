@@ -77,5 +77,20 @@ EOF
 (cd dist && sha256sum "$NAME" > "$NAME.sha256")
 ls -lh "dist/$NAME"
 
+# Native toggle client (rust/wl-dictate-toggle): key presses reach the tray
+# in ~1 ms instead of unpacking the one-file binary (~1.4 s). The tray uses
+# it for Hyprland binds when it sits next to wl-dictate. Optional: skipped
+# without cargo.
+TOGGLE=wl-dictate-toggle
+if command -v cargo >/dev/null; then
+    echo "==> building $TOGGLE"
+    cargo build --release --locked --quiet --manifest-path "rust/$TOGGLE/Cargo.toml"
+    cp "rust/$TOGGLE/target/release/$TOGGLE" "dist/$TOGGLE"
+    (cd dist && sha256sum "$TOGGLE" > "$TOGGLE.sha256")
+    ls -lh "dist/$TOGGLE"
+else
+    echo "==> cargo not found: skipping $TOGGLE (wl-dictate --toggle still works)"
+fi
+
 echo ""
-echo "Install with:  sudo cp dist/wl-dictate /usr/local/bin/"
+echo "Install with:  sudo cp dist/wl-dictate dist/$TOGGLE /usr/local/bin/"

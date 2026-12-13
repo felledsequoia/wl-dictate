@@ -35,6 +35,7 @@ from . import ipc, osd
 from .config import Config, socket_path, state_dir
 from .notify import notify
 from .settings_schema import changed_paths, get_path, needs_worker_restart, set_path
+from .toggle import fast_tool
 from .tray_menu import TrayMenu
 from .wordfix_recent import RecentWords
 
@@ -363,6 +364,9 @@ class DictationTrayApp:
         return "__compiled__" in globals() or getattr(sys, "frozen", False)
 
     def _get_toggle_command(self, flag: str = "--toggle") -> str:
+        fast = fast_tool(self._binary_dir, self.script_dir)
+        if fast:
+            return f"{fast} {flag}"
         if self._is_compiled():
             return f"{sys.executable} {flag}"
         entry = Path(self.script_dir) / "wl_dictate.py"

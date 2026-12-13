@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import sys
 from pathlib import Path
 
 from .config import legacy_socket_paths, socket_path
 from .notify import notify
+
+
+#: Native client (rust/wl-dictate-toggle): same flags and socket protocol as
+#: ``main``, but starts in ~1 ms instead of ~55 ms (Python) or ~1.4 s
+#: (one-file binary, which unpacks itself on every run).
+FAST_TOOL = "wl-dictate-toggle"
+_CARGO_BUILD = Path("rust") / FAST_TOOL / "target" / "release" / FAST_TOOL
+
+
+def fast_tool(binary_dir: str | Path, script_dir: str | Path) -> str | None:
+    """Path of the native toggle client, or None to use ``wl-dictate --toggle``.
+
+    Looks next to the running binary (release layout), in the source tree's
+    cargo build, then on PATH.
+    """
+    for candidate in (Path(binary_dir) / FAST_TOOL, Path(script_dir) / _CARGO_BUILD):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which(FAST_TOOL)
 
 
 def _candidate_sockets() -> list[Path]:
