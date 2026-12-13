@@ -11,6 +11,10 @@ each other. Differences from textbook Metaphone, on purpose:
 
 Chosen over Double Metaphone: one key per word keeps the index and the
 tests small, and the spelling-similarity check does the disambiguation.
+
+Implemented in Rust (``rust/wldictate-core/src/phonetic.rs``). The Python
+below is the fallback for source runs without the native module; it is
+deleted when port step 1 is complete (docs/rust-port-harness.md).
 """
 
 from __future__ import annotations
@@ -22,7 +26,16 @@ _VOWELS = frozenset("AEIOU")
 _SKIP_START = ("AE", "GN", "KN", "PN", "WR")
 _SOFT = frozenset("EIY")
 _NON_LETTER = re.compile(r"[^A-Z]")
-_PLAIN = {"B": "B", "F": "F", "J": "J", "L": "L", "M": "M", "N": "N", "P": "P", "R": "R"}
+_PLAIN = {
+    "B": "B",
+    "F": "F",
+    "J": "J",
+    "L": "L",
+    "M": "M",
+    "N": "N",
+    "P": "P",
+    "R": "R",
+}
 _PLAIN |= {"S": "S", "W": "W", "Q": "K", "V": "F", "Z": "S", "X": "KS"}
 
 
@@ -82,7 +95,11 @@ def _letter(w: str, i: int) -> tuple[str, int]:
     if ch == "D":
         return ("J", 1) if nxt == "G" and w[i + 2 : i + 3] in _SOFT else ("T", 0)
     if ch == "H":
-        return ("H", 0) if nxt in _VOWELS and (not prev or prev not in "CSPTG") else ("", 0)
+        return (
+            ("H", 0)
+            if nxt in _VOWELS and (not prev or prev not in "CSPTG")
+            else ("", 0)
+        )
     if ch == "P" and nxt == "H":
         return "F", 1
     if ch == "S" and (nxt == "H" or w[i + 1 : i + 3] in ("IO", "IA")):
@@ -96,7 +113,9 @@ def _letter(w: str, i: int) -> tuple[str, int]:
 def phonetic_key(text: str) -> str:
     """Sound-alike key of ``text`` (letters only; case, spaces, hyphens ignored)."""
     word = _initial(_NON_LETTER.sub("", text.upper()))
-    out: list[str] = ["A"] if word[:1] in _VOWELS else []  # any initial vowel counts the same
+    out: list[str] = (
+        ["A"] if word[:1] in _VOWELS else []
+    )  # any initial vowel counts the same
     i = len(out)
     while i < len(word):
         if word[i] == word[i - 1] and word[i] != "C":
@@ -128,3 +147,9 @@ def similarity(a: str, b: str) -> float:
     """Spelling similarity in [0, 1]: 1 - edit distance / longer length."""
     longest = max(len(a), len(b))
     return 1.0 if not longest else 1.0 - edit_distance(a, b) / longest
+
+
+try:
+    from wldictate_native import edit_distance, phonetic_key, similarity  # noqa: F401, F811
+except ImportError:  # native module not built: Python versions above
+    pass

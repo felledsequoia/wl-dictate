@@ -19,7 +19,8 @@ this and `git log --oneline -20` at the start of every session.
 |---|---|---|---|---|
 | toggle.py | wl-dictate-toggle (binary) | done | 1e76adc | 1.0 ms vs 55 ms per key press |
 | notify.py | wldictate-io::notify | done | 83376f1 | 0.05 ms vs 0.9 ms per call; +0.46 MB binary |
-| commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | see git log | parity: 20,007 inputs vs tests/py_reference |
+| commands.py | wldictate-core::commands | switched (Python fallback until step 1 ends) | 74230f3 | parity: 20,007 inputs vs tests/py_reference |
+| phonetic.py | wldictate-core::phonetic | switched (fallback until step 1 ends) | see git log | parity: 20k keys + 20k distance/similarity pairs; key 3.88→0.28 µs, similarity 11.15→0.43 µs per call |
 
 ## Deviations from the harness
 
@@ -34,6 +35,9 @@ this and `git log --oneline -20` at the start of every session.
 
 ## Bugs found
 
+- phonetic.phonetic_key: at i == 0, `word[i - 1]` is the LAST letter, so a
+  word whose first and last letters match loses its first letter ("bob" →
+  "B", "anna" unaffected via the vowel path). Ported as is; fix after step 1.
 - commands.strip_literal: "Literallyfoo" returns "foo" (the regex allows no
   separator after the guard word). Ported as is; fix after step 1.
 

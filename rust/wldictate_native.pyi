@@ -14,3 +14,13 @@ def match_command(text: str) -> str | None:
 
 def strip_literal(text: str) -> str | None:
     """Text with the leading "literally" guard removed, or None."""
+
+# wldictate/phonetic.py
+def phonetic_key(text: str) -> str:
+    """Sound-alike key of text (letters only; case, spaces, hyphens ignored)."""
+
+def edit_distance(a: str, b: str, limit: int | None = None) -> int:
+    """Levenshtein distance; returns limit + 1 early once it must exceed limit."""
+
+def similarity(a: str, b: str) -> float:
+    """Spelling similarity in [0, 1]: 1 - edit distance / longer length."""

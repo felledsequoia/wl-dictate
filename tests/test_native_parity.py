@@ -8,6 +8,7 @@ import pytest
 native = pytest.importorskip("wldictate_native")
 
 from tests.py_reference import commands as py_commands  # noqa: E402
+from tests.py_reference import phonetic as py_phonetic  # noqa: E402
 
 SEED = 1729
 N_RANDOM = 20_000
@@ -69,3 +70,89 @@ def test_commands_module_uses_native():
 
     assert commands.match_command is native.match_command
     assert commands.strip_literal is native.strip_literal
+
+
+PHONETIC_ALPHABET = (
+    "abcdefghijklmnopqrstuvwxyzAEIOUCHGTSWXY -'\u00df\u00e9\u0130\u212a1"
+)
+LEX_WORDS = [
+    "harvester",
+    "harvestr",
+    "wild dictate",
+    "wl-dictate",
+    "hyprland",
+    "Hyperland",
+    "knight",
+    "night",
+    "phone",
+    "fone",
+    "vllm",
+    "parakeet",
+    "ghost",
+    "laugh",
+    "school",
+    "science",
+    "nation",
+    "fudge",
+    "lamb",
+    "whistle",
+    "xenon",
+    "aeon",
+    "gnome",
+    "write",
+    "bob",
+    "chic",
+    "match",
+    "cia",
+    "thought",
+    "yes",
+    "",
+]
+
+
+def _phonetic_cases():
+    rng = random.Random(SEED + 1)
+    out = list(LEX_WORDS)
+    for _ in range(N_RANDOM):
+        if rng.random() < 0.6:
+            out.append(
+                "".join(
+                    rng.choice(PHONETIC_ALPHABET) for _ in range(rng.randint(0, 12))
+                )
+            )
+        else:
+            out.append(
+                rng.choice(LEX_WORDS)
+                + rng.choice(["", " ", "-"])
+                + rng.choice(LEX_WORDS)
+            )
+    return out
+
+
+def test_phonetic_key_parity():
+    bad = [
+        (t, native.phonetic_key(t), py_phonetic.phonetic_key(t))
+        for t in _phonetic_cases()
+    ]
+    bad = [b for b in bad if b[1] != b[2]]
+    assert not bad, bad[:5]
+
+
+def test_edit_distance_and_similarity_parity():
+    rng = random.Random(SEED + 2)
+    words = _phonetic_cases()
+    bad = []
+    for _ in range(N_RANDOM):
+        a, b = rng.choice(words), rng.choice(words)
+        limit = rng.choice([None, -2, -1, 0, 1, 2, 3, 5])
+        if native.edit_distance(a, b, limit) != py_phonetic.edit_distance(a, b, limit):
+            bad.append((a, b, limit))
+        if native.similarity(a, b) != py_phonetic.similarity(a, b):
+            bad.append((a, b, "sim"))
+    assert not bad, bad[:5]
+
+
+def test_phonetic_module_uses_native():
+    from wldictate import phonetic
+
+    assert phonetic.phonetic_key is native.phonetic_key
