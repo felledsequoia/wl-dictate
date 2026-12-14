@@ -20,6 +20,12 @@ pub enum Msg {
     ChildSaved,
     /// Hyprland reloaded its config (our runtime binds are gone).
     ConfigReloaded,
+    /// The desktop's shortcuts portal answered for these binds (what it
+    /// really bound, or why not).
+    HotkeysBound(
+        Vec<super::binds::Bind>,
+        Result<super::binds::ApplyReport, String>,
+    ),
     /// The settings window started / finished capturing a hotkey.
     HotkeyCapture(bool),
     /// SIGINT / SIGTERM.

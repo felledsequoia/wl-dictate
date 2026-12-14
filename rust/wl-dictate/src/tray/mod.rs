@@ -10,7 +10,7 @@
 mod app;
 mod apply;
 mod backoff;
-mod binds;
+pub(crate) mod binds;
 mod core;
 mod events;
 mod hypripc;

@@ -11,7 +11,7 @@ mod fields;
 mod form;
 mod keymap;
 mod model;
-mod portal;
+pub(crate) mod portal;
 mod save;
 mod schema;
 mod ui;

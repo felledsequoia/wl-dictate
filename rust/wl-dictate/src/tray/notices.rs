@@ -10,12 +10,18 @@ pub struct KeyLabel {
     pub key: String,
 }
 
+/// The key text of `b`: what the desktop reported binding, else the config's.
+fn key_text(b: &Bind, report: &ApplyReport) -> String {
+    let shown = report.shown.iter().find(|(id, _)| *id == b.id);
+    shown.map_or_else(|| b.trigger.display(), |(_, key)| key.clone())
+}
+
 /// Labels for `[standard, contextual]` dictation, from the active binds.
-pub fn labels(binds: &[Bind]) -> [Option<KeyLabel>; 2] {
+pub fn labels(binds: &[Bind], report: &ApplyReport) -> [Option<KeyLabel>; 2] {
     let find = |id: &str| {
         binds.iter().find(|b| b.id == id).map(|b| KeyLabel {
             mode: b.mode,
-            key: b.trigger.display(),
+            key: key_text(b, report),
         })
     };
     [find("dictation"), find("contextual")]
@@ -41,8 +47,8 @@ pub fn with_hint(text: &str, hint: Option<String>) -> String {
     }
 }
 
-fn phrase(b: &Bind) -> String {
-    let key = b.trigger.display();
+fn phrase(b: &Bind, report: &ApplyReport) -> String {
+    let key = key_text(b, report);
     match (b.id, b.mode) {
         ("contextual", HotkeyMode::Toggle) => format!("{key} toggles contextual dictation"),
         ("contextual", HotkeyMode::Hold) => format!("hold {key} for contextual dictation"),
@@ -55,7 +61,11 @@ fn phrase(b: &Bind) -> String {
 /// "Hotkeys updated"), and any key that could not be bound.
 pub fn summary(prefix: &str, binds: &[Bind], report: &ApplyReport) -> String {
     let skipped = |b: &Bind| report.skipped.iter().any(|(id, _)| *id == b.id);
-    let live: Vec<String> = binds.iter().filter(|b| !skipped(b)).map(phrase).collect();
+    let live: Vec<String> = binds
+        .iter()
+        .filter(|b| !skipped(b))
+        .map(|b| phrase(b, report))
+        .collect();
     let taken: Vec<String> = binds
         .iter()
         .filter(|b| skipped(b))
@@ -119,7 +129,7 @@ mod tests {
     #[test]
     fn labels_come_from_binds() {
         let b = [bind("contextual", "alt + F9", HotkeyMode::Hold)];
-        let [std, ctx] = labels(&b);
+        let [std, ctx] = labels(&b, &ApplyReport::default());
         assert_eq!(std, None);
         assert_eq!(
             ctx,
@@ -161,10 +171,26 @@ mod tests {
         let report = ApplyReport {
             bound: vec!["dictation"],
             skipped: vec![("contextual", "key already bound".into())],
+            ..ApplyReport::default()
         };
         assert_eq!(
             summary("Hotkeys", &b, &report),
             "Hotkeys: Ctrl+Alt+F toggles dictation (Pause is unavailable; pick another in Settings)"
         );
+    }
+
+    #[test]
+    fn notices_show_the_key_the_desktop_bound() {
+        let b = [bind("dictation", "CTRL + ALT + F", HotkeyMode::Toggle)];
+        let report = ApplyReport {
+            shown: vec![("dictation", "Ctrl+Shift+F".into())],
+            ..ApplyReport::default()
+        };
+        assert_eq!(
+            summary("Hotkeys", &b, &report),
+            "Hotkeys: Ctrl+Shift+F toggles dictation"
+        );
+        let [std, _] = labels(&b, &report);
+        assert_eq!(std.unwrap().key, "Ctrl+Shift+F");
     }
 }

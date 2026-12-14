@@ -45,7 +45,7 @@ impl std::fmt::Display for PortalError {
 }
 
 /// `/org/freedesktop/portal/desktop/request/SENDER/TOKEN`.
-fn request_path(unique_name: &str, token: &str) -> String {
+pub(crate) fn request_path(unique_name: &str, token: &str) -> String {
     let sender = unique_name.trim_start_matches(':').replace('.', "_");
     format!("{OBJECT}/request/{sender}/{token}")
 }

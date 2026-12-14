@@ -159,6 +159,7 @@ impl App {
             Msg::ChildSaved => self.reload_from_disk(),
             Msg::ChildExited(kind) => self.child_exited(kind),
             Msg::ConfigReloaded => self.rebind_after_reload(),
+            Msg::HotkeysBound(binds, result) => self.hotkeys_bound(&binds, result),
             Msg::HotkeyCapture(on) => self.set_capturing(on),
             Msg::Signal => return false,
             Msg::Event(..) | Msg::Exit(..) => {} // a worker we already replaced

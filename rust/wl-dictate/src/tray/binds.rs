@@ -3,15 +3,14 @@
 //! them into whatever its session offers:
 //!
 //! - Hyprland (`hypr`): runtime exec binds running `wl-dictate-toggle --verb`.
-//! - Seam for an XDG GlobalShortcuts-portal backend (KDE, GNOME): implement
-//!   [`HotkeyBackend`], register the `Bind::id`s with `KeySpec::to_xdg_trigger`,
-//!   and on Activated / Deactivated send `Msg::Verb(action.verb().into())`
-//!   with `Bind::press()` / `Bind::release()`: the same verbs the socket
-//!   delivers (see `App::verb`). Add it to [`backend_for_session`].
+//! - KDE Plasma 6 and GNOME (`portal`): the XDG GlobalShortcuts portal. The
+//!   desktop asks the user to confirm the keys; Activated / Deactivated
+//!   become the same verbs the socket delivers (see `App::verb`).
 //!
 //! [REH][CA]
 
 mod hypr;
+mod portal;
 
 use std::collections::BTreeSet;
 use std::sync::mpsc::Sender;
@@ -22,6 +21,7 @@ use super::core::Mode;
 use super::msg::Msg;
 
 pub use hypr::HyprlandBackend;
+pub use portal::{PortalBackend, available as portal_available};
 
 /// What a hotkey does when pressed or released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +145,12 @@ pub struct ApplyReport {
     pub bound: Vec<&'static str>,
     /// `(id, why)` for binds left out (key taken, compositor refused).
     pub skipped: Vec<(&'static str, String)>,
+    /// `(id, key text)` as the desktop ACTUALLY bound it (the user may have
+    /// picked another key in the system dialog); empty = as configured.
+    pub shown: Vec<(&'static str, String)>,
+    /// The desktop still waits for the user: this text is the notice
+    /// (the final report follows as `Msg::HotkeysBound`).
+    pub pending: Option<String>,
 }
 
 /// Makes hotkeys live in one kind of session.
@@ -157,6 +163,13 @@ pub trait HotkeyBackend {
     /// the default.
     fn reapply(&mut self, binds: &[Bind]) -> Result<ApplyReport, String> {
         self.apply(binds)
+    }
+
+    /// The settings window is capturing a key. A backend that can stay
+    /// registered meanwhile (and just ignores presses) returns `true`; the
+    /// default `false` makes the tray lift every bind instead.
+    fn set_muted(&mut self, _muted: bool) -> bool {
+        false
     }
 
     /// Remove everything this backend installed (tray exit).
@@ -185,14 +198,34 @@ impl HotkeyBackend for Unsupported {
     }
 }
 
-/// The backend for this session: Hyprland when its instance is reachable
-/// (the reload listener starts with it), else [`Unsupported`].
+/// Is this a Hyprland session? Those use runtime binds, never the portal
+/// (which there needs a hand-written config line).
+pub fn is_hyprland_session() -> bool {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    set("HYPRLAND_INSTANCE_SIGNATURE") || desktop.split(':').any(|d| d == "Hyprland")
+}
+
+/// Shown when the session has neither Hyprland nor a shortcuts portal.
+pub const NO_PORTAL: &str = "This desktop has no global shortcuts portal; use the tray menu";
+
+/// The backend for this session: Hyprland runtime binds there (the reload
+/// listener starts with it), else the GlobalShortcuts portal when the
+/// desktop offers it, else [`Unsupported`].
 pub fn backend_for_session(tx: Sender<Msg>) -> Box<dyn HotkeyBackend> {
-    if !super::hyprland::setup_wanted() {
+    if is_hyprland_session() {
+        if super::hyprland::setup_wanted() {
+            return Box::new(HyprlandBackend::new(tx));
+        }
         let reason = "Hotkeys need Hyprland for now".to_owned();
         return Box::new(Unsupported { reason });
     }
-    Box::new(HyprlandBackend::new(tx))
+    if portal_available() {
+        return Box::new(PortalBackend::new(tx));
+    }
+    Box::new(Unsupported {
+        reason: NO_PORTAL.to_owned(),
+    })
 }
 
 #[cfg(test)]
