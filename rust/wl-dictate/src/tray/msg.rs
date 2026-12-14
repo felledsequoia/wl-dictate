@@ -1,0 +1,27 @@
+//! Everything that wakes the app thread: one channel, many senders.
+
+use wldictate_core::ipc::Event;
+
+use super::menu::Action;
+
+#[derive(Debug)]
+pub enum Msg {
+    /// A parsed line from worker `serial`'s stdout.
+    Event(u64, Event),
+    /// Worker `serial` ended with this exit code (`-N` for signal N).
+    Exit(u64, i32),
+    /// A verb on the toggle socket.
+    Verb(String),
+    /// A menu or icon click.
+    Action(Action),
+    /// A helper window (`--settings`, `--wordfix-dialog`) ended.
+    ChildExited(Child),
+    /// SIGINT / SIGTERM.
+    Signal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Child {
+    Settings,
+    WordFix,
+}
