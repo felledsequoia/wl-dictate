@@ -429,3 +429,7 @@ every generated input.
 - 2026-12-14 (35): step 7 toolkit question filed for the owner on the
   wl-dictate board (t_214af9c8, waiting). Meanwhile: egui/slint spike
   numbers, then the Rust worker binary (same stdin/stdout protocol).
+- 2026-12-14 (36): step 7 spike (one tab + word-fix dialog, release).
+  egui 0.38: 20.6 MB, first frame 278 ms, RSS 171 MB. slint 1.19:
+  23.3 MB, 240 ms, RSS 137 MB, real dialog windows. Numbers on
+  t_214af9c8. Blocked on the owner's toolkit pick.
