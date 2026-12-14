@@ -12,8 +12,8 @@ Three calls cover every request the app makes:
 
 :func:`with_retries` retries transient failures with jittered backoff.
 
-:func:`post_multipart` runs in Rust (``wldictate-engines::http``, ureq on
-the system OpenSSL); the JSON and SSE calls move with ``transform``.
+All three run in Rust (``wldictate-engines::{http,sse}``, ureq on rustls);
+bodies are serialized here with ``json.dumps`` so the bytes are unchanged.
 Errors are :class:`HttpError`; the message never contains request headers,
 so API keys do not reach logs or notifications.
 """
@@ -22,15 +22,16 @@ from __future__ import annotations
 
 import json
 import random
-import socket
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterator
 from typing import Any, TypeVar
 
-from wldictate_native import NativeHttpError, http_post_multipart
+from wldictate_native import (
+    NativeHttpError,
+    http_post_json,
+    http_post_multipart,
+    http_stream_sse,
+)
 
 from . import __version__
 
@@ -64,55 +65,6 @@ class HttpError(Exception):
         return self.status is None or self.status in RETRYABLE_STATUS
 
 
-def _headers(extra: dict[str, str] | None, content_type: str) -> dict[str, str]:
-    headers = {"Content-Type": content_type, "User-Agent": USER_AGENT}
-    headers.update(extra or {})
-    return headers
-
-
-def _error_message(body: bytes) -> str:
-    """The API's own error text when it sends one (OpenAI and Anthropic both
-    use ``{"error": {"message": ...}}``), else the start of the body."""
-    text = body.decode("utf-8", "replace")
-    try:
-        err = json.loads(text).get("error")
-        if isinstance(err, dict) and err.get("message"):
-            return str(err["message"])
-        if isinstance(err, str) and err:
-            return err
-    except (ValueError, AttributeError):
-        pass
-    return text[:ERROR_SNIPPET_CHARS].strip()
-
-
-def _open(url: str, data: bytes, headers: dict[str, str], timeout_s: float):
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        return urllib.request.urlopen(req, timeout=timeout_s)  # noqa: S310 (https/http only, from config)
-    except urllib.error.HTTPError as e:
-        detail = _error_message(e.read())
-        raise HttpError(f"HTTP {e.code}: {detail}", e.code) from None
-    except (TimeoutError, socket.timeout):
-        raise HttpError(f"timed out after {timeout_s:g} s") from None
-    except (urllib.error.URLError, OSError) as e:
-        reason = getattr(e, "reason", e)
-        raise HttpError(
-            f"cannot reach {urllib.parse.urlsplit(url).netloc}: {reason}"
-        ) from None
-
-
-def _read_json(resp) -> dict[str, Any]:
-    try:
-        reply = json.loads(resp.read())
-    except (TimeoutError, socket.timeout):
-        raise HttpError("timed out reading the reply") from None
-    except ValueError as e:
-        raise HttpError(f"reply is not JSON: {e}") from None
-    if not isinstance(reply, dict):
-        raise HttpError("reply is not a JSON object")
-    return reply
-
-
 def post_json(
     url: str,
     body: dict[str, Any],
@@ -122,28 +74,10 @@ def post_json(
 ) -> dict[str, Any]:
     """POST a JSON body and return the decoded JSON reply."""
     data = json.dumps(body).encode()
-    with _open(url, data, _headers(headers, JSON_TYPE), timeout_s) as resp:
-        return _read_json(resp)
-
-
-def _sse_events(lines) -> Iterator[tuple[str | None, str]]:
-    """(event, data) pairs from server-sent-event lines (bytes)."""
-    event: str | None = None
-    data: list[str] = []
-    for raw in lines:
-        line = raw.decode("utf-8", "replace").rstrip("\r\n")
-        if not line:
-            if data:
-                yield event, "\n".join(data)
-            event, data = None, []
-        elif line.startswith(":"):
-            continue  # comment / keep-alive
-        elif line.startswith("event:"):
-            event = line[6:].strip()
-        elif line.startswith("data:"):
-            data.append(line[5:].lstrip())
-    if data:
-        yield event, "\n".join(data)
+    try:
+        return http_post_json(url, data, list((headers or {}).items()), timeout_s)
+    except NativeHttpError as e:
+        raise HttpError(*e.args) from None
 
 
 def stream_sse(
@@ -159,19 +93,21 @@ def stream_sse(
     the generator early (cancel) closes the connection.
     """
     data = json.dumps(body).encode()
-    hdrs = _headers(headers, JSON_TYPE)
-    hdrs["Accept"] = "text/event-stream"
-    with _open(url, data, hdrs, timeout_s) as resp:
-        try:
-            for event, payload in _sse_events(resp):
-                if payload == SSE_DONE:
-                    return
-                try:
-                    yield event, json.loads(payload)
-                except ValueError:
-                    continue  # not JSON: skip, like the SDKs
-        except (TimeoutError, socket.timeout):
-            raise HttpError("timed out reading the stream") from None
+    try:
+        stream = http_stream_sse(url, data, list((headers or {}).items()), timeout_s)
+    except NativeHttpError as e:
+        raise HttpError(*e.args) from None
+    try:
+        while True:
+            try:
+                item = next(stream)
+            except StopIteration:
+                return
+            except NativeHttpError as e:
+                raise HttpError(*e.args) from None
+            yield item
+    finally:
+        stream.close()
 
 
 def post_multipart(

@@ -143,8 +143,30 @@ pub(crate) fn tls_config() -> TlsConfig {
         .build()
 }
 
+fn duration(timeout_s: f64) -> Option<Duration> {
+    Some(Duration::try_from_secs_f64(timeout_s).unwrap_or(Duration::ZERO))
+}
+
+/// For streamed replies: urllib's timeout covers each socket read, so a
+/// long generation that keeps sending never times out as a whole.
+pub(crate) fn stream_agent(timeout_s: f64) -> Agent {
+    let t = duration(timeout_s);
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(MAX_REDIRECTS)
+        .user_agent(USER_AGENT)
+        .timeout_connect(t)
+        .timeout_send_request(t)
+        .timeout_send_body(t)
+        .timeout_recv_response(t)
+        .timeout_per_read(t)
+        .tls_config(tls_config())
+        .build()
+        .into()
+}
+
 fn agent(timeout_s: f64) -> Agent {
-    let t = Some(Duration::try_from_secs_f64(timeout_s).unwrap_or(Duration::ZERO));
+    let t = duration(timeout_s);
     let tls = tls_config();
     Agent::config_builder()
         .http_status_as_error(false)
@@ -181,6 +203,43 @@ fn map_error(e: ureq::Error, url: &str, timeout_s: f64) -> HttpError {
     }
 }
 
+/// Send a POST; a non-2xx reply becomes an HttpError carrying the API's
+/// own error text.
+pub(crate) fn send(
+    agent: &Agent,
+    url: &str,
+    body: &[u8],
+    headers: &[(String, String)],
+    timeout_s: f64,
+) -> Result<ureq::http::Response<ureq::Body>, HttpError> {
+    let mut req = agent.post(url);
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let mut resp = req.send(body).map_err(|e| map_error(e, url, timeout_s))?;
+    let status = resp.status().as_u16();
+    if (200..300).contains(&status) {
+        return Ok(resp);
+    }
+    let data = resp
+        .body_mut()
+        .with_config()
+        .limit(u64::MAX)
+        .read_to_vec()
+        .map_err(|e| map_error(e, url, timeout_s))?;
+    let detail = error_message(&data);
+    Err(HttpError::new(
+        format!("HTTP {status}: {detail}"),
+        Some(status),
+    ))
+}
+
+fn with_type(content_type: &str, headers: &[(String, String)]) -> Vec<(String, String)> {
+    let mut all = vec![("Content-Type".to_owned(), content_type.to_owned())];
+    all.extend_from_slice(headers);
+    all
+}
+
 /// POST `body`; return the reply JSON object (2xx) or an HttpError.
 fn post(
     url: &str,
@@ -189,32 +248,29 @@ fn post(
     headers: &[(String, String)],
     timeout_s: f64,
 ) -> Result<Map<String, Value>, HttpError> {
-    let mut req = agent(timeout_s)
-        .post(url)
-        .header("Content-Type", content_type);
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
-    let mut resp = req.send(body).map_err(|e| map_error(e, url, timeout_s))?;
-    let status = resp.status().as_u16();
+    let headers = with_type(content_type, headers);
+    let mut resp = send(&agent(timeout_s), url, body, &headers, timeout_s)?;
     let data = resp
         .body_mut()
         .with_config()
         .limit(u64::MAX)
         .read_to_vec()
         .map_err(|e| map_error(e, url, timeout_s))?;
-    if !(200..300).contains(&status) {
-        let detail = error_message(&data);
-        return Err(HttpError::new(
-            format!("HTTP {status}: {detail}"),
-            Some(status),
-        ));
-    }
     match serde_json::from_slice::<Value>(&data) {
         Ok(Value::Object(obj)) => Ok(obj),
         Ok(_) => Err(HttpError::new("reply is not a JSON object", None)),
         Err(e) => Err(HttpError::new(format!("reply is not JSON: {e}"), None)),
     }
+}
+
+/// POST a JSON body (already serialized) and return the JSON reply.
+pub fn post_json(
+    url: &str,
+    body: &[u8],
+    headers: &[(String, String)],
+    timeout_s: f64,
+) -> Result<Map<String, Value>, HttpError> {
+    post(url, body, JSON_TYPE, headers, timeout_s)
 }
 
 /// One file part of a multipart upload.
@@ -254,6 +310,8 @@ pub fn multipart_body(
     out.extend(format!("--{boundary}--\r\n").as_bytes());
     out
 }
+
+pub use crate::sse::{SseStream, stream_sse};
 
 pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];

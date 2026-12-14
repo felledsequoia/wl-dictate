@@ -9,3 +9,4 @@ pub mod http;
 pub mod model_holder;
 pub mod parakeet;
 pub mod parakeet_cpp;
+pub mod sse;
