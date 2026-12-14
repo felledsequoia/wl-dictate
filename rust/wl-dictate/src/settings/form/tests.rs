@@ -345,3 +345,26 @@ fn hotkey_rows_capture_clear_and_validate() {
     assert!(msg.contains("invalid hotkeys.dictation"), "{msg}");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn about_links_press_open_the_exact_urls() {
+    let path = tmp("links");
+    std::fs::write(&path, "{}").unwrap();
+    let mut form = form_from(&path);
+    let n = form.fields.len() as i32;
+    let urls = [
+        "https://ixud.org/",
+        "https://x.com/felledsequoia",
+        "https://github.com/felledsequoia",
+    ];
+    for (i, url) in urls.iter().enumerate() {
+        let effect = form.pressed(n + X_LINKS as i32 + i as i32);
+        assert_eq!(effect, Effect::Open((*url).to_owned()));
+    }
+    assert_eq!(form.pressed(n + X_LINKS as i32 + 3), Effect::None);
+    let about = form.view(form.page_start.len());
+    let author = &about.groups[1];
+    assert_eq!(author.rows[0].kind, "links");
+    assert_eq!(author.rows[0].id, n + X_LINKS as i32);
+    assert!(author.rows[1].label.ends_with("by felledsequoia"));
+}

@@ -144,3 +144,90 @@ export component DropButton inherits Rectangle {
         }
     }
 }
+
+// One icon button: the glyph in the text colour (accent on hover/focus) and
+// its label. Enter / Space / click activate it; Tab reaches it.
+component IconLink inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback activated();
+    height: 34px;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: fs.has-focus ? Theme.accent : ta.has-hover ? Theme.accent-dim : Theme.border;
+    background: ta.pressed ? Theme.surface : Theme.surface-hi;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.activated();
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        Image {
+            width: 18px;
+            height: 18px;
+            y: (root.height - self.height) / 2;
+            source: root.icon;
+            colorize: fs.has-focus || ta.has-hover ? Theme.accent : Theme.text;
+            image-fit: contain;
+        }
+
+        Text {
+            text: root.label;
+            vertical-alignment: center;
+            color: Theme.text;
+        }
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            fs.focus();
+            root.activated();
+        }
+    }
+}
+
+// The ixud.org logo-mark, X and GitHub (same order as `links::LINKS`);
+// `activated(n)` carries the index. `labels` holds one text per icon.
+export component LinkStrip inherits HorizontalLayout {
+    in property <[string]> labels;
+    callback activated(int);
+    spacing: 8px;
+    alignment: start;
+    IconLink {
+        icon: @image-url("icons/ixud.svg");
+        label: root.labels[0];
+        activated => {
+            root.activated(0);
+        }
+    }
+
+    IconLink {
+        icon: @image-url("icons/x.svg");
+        label: root.labels[1];
+        activated => {
+            root.activated(1);
+        }
+    }
+
+    IconLink {
+        icon: @image-url("icons/github.svg");
+        label: root.labels[2];
+        activated => {
+            root.activated(2);
+        }
+    }
+}

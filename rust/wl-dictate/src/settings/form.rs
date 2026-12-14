@@ -10,6 +10,7 @@ use super::extras::{
     words_file_status, write_key_file,
 };
 use super::fields::{Choice, Field, Val};
+use super::links;
 use super::model::{changed_paths, get_path, needs_worker_restart, set_path};
 use super::save::{Saved, persist, problems};
 use super::schema::{Kind, Page, pages};
@@ -33,6 +34,8 @@ const X_LOG: usize = 10; // worker log
 const X_LEX_OPEN: usize = 11;
 const X_LEX_BROWSE: usize = 12;
 const X_LEX_RESET: usize = 13;
+// The icon links row: its buttons press `X_LINKS` + 0..3.
+const X_LINKS: usize = 14;
 const LEX_PATH: &str = "lexicon.mined_path";
 const LEX_SWITCH: &str = "lexicon.use_mined";
 
