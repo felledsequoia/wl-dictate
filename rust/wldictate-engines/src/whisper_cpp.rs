@@ -1,5 +1,5 @@
 //! Whisper on whisper.cpp (ggml, CUDA or CPU): the C ABI of the add-on
-//! library `libwlwhisper.so` (`whisper-shim/wl_whisper.c`, ABI v1) loaded
+//! library `libwlwhisper.so` (`whisper-shim/wl_whisper.c`, ABI v2) loaded
 //! with `dlopen`, the shim's token lines to words
 //! (`FasterWhisperTranscriber.transcribe`), and ggml model resolution.
 //! Loading at run time keeps whisper.cpp + CUDA kernels out of the main
@@ -14,7 +14,7 @@ use libloading::Library;
 use crate::hf;
 
 /// ABI version this code speaks (`wlw_abi`).
-pub const ABI: c_int = 1;
+pub const ABI: c_int = 2;
 /// Hallucination guard: segments that are almost certainly silence
 /// artifacts (`_NO_SPEECH_PROB_MAX`, `_AVG_LOGPROB_MIN`).
 pub const NO_SPEECH_PROB_MAX: f64 = 0.85;
@@ -61,7 +61,7 @@ pub struct Lib(Arc<Api>);
 
 impl Lib {
     pub fn open(path: &Path) -> Result<Self, String> {
-        // SAFETY: symbols are resolved against wl_whisper.c (ABI v1).
+        // SAFETY: symbols are resolved against wl_whisper.c (ABI v2).
         unsafe {
             let lib = Library::new(path).map_err(|e| format!("{}: {e}", path.display()))?;
             macro_rules! sym {
@@ -158,8 +158,11 @@ impl Context {
 /// One text token: times in seconds, probability, raw bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
+    /// whisper.cpp's heuristic times (unreliable: seconds off).
     pub start: f64,
     pub end: f64,
+    /// Start from the cross-attention DTW alignment, when the model has one.
+    pub dtw: Option<f64>,
     pub prob: f64,
     pub bytes: Vec<u8>,
 }
@@ -167,6 +170,9 @@ pub struct Token {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Segment {
     pub no_speech_prob: f64,
+    /// Start and end of the segment in seconds.
+    pub start: f64,
+    pub end: f64,
     pub tokens: Vec<Token>,
 }
 
@@ -197,19 +203,26 @@ pub fn parse(lines: &str) -> Vec<Segment> {
     for line in lines.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
-            ["S", p] => segs.push(Segment {
+            ["S", p, t0, t1] => segs.push(Segment {
                 no_speech_prob: p.parse().unwrap_or(0.0),
+                start: t0.parse::<f64>().unwrap_or(0.0) / CS,
+                end: t1.parse::<f64>().unwrap_or(0.0) / CS,
                 tokens: vec![],
             }),
-            ["T", t0, t1, p, hex] => {
-                let (Ok(t0), Ok(t1), Ok(p)) = (t0.parse::<f64>(), t1.parse::<f64>(), p.parse())
-                else {
+            ["T", t0, t1, dtw, p, hex] => {
+                let (Ok(t0), Ok(t1), Ok(dtw), Ok(p)) = (
+                    t0.parse::<f64>(),
+                    t1.parse::<f64>(),
+                    dtw.parse::<f64>(),
+                    p.parse(),
+                ) else {
                     continue;
                 };
                 if let Some(s) = segs.last_mut() {
                     s.tokens.push(Token {
                         start: t0 / CS,
                         end: t1.max(t0) / CS,
+                        dtw: (dtw >= 0.0).then_some(dtw / CS),
                         prob: p,
                         bytes: unhex(hex),
                     });
@@ -225,6 +238,9 @@ pub fn parse(lines: &str) -> Vec<Segment> {
 /// leading-space convention.
 pub type DocWord = (String, f64, f64, f64);
 
+/// One word being built: bytes, start, end, probability sum, token count.
+type Building = (Vec<u8>, f64, f64, f64, usize);
+
 /// Words of every segment that passes the hallucination guard. A token
 /// that starts with a space (or the first of a segment) opens a word;
 /// the rest (sub-words, punctuation) extend it. The probability is the
@@ -235,19 +251,29 @@ pub fn segments_to_words(segs: &[Segment]) -> Vec<DocWord> {
         if seg.no_speech_prob > NO_SPEECH_PROB_MAX && seg.avg_logprob() < AVG_LOGPROB_MIN {
             continue; // near-certain silence hallucination
         }
-        let mut cur: Option<(Vec<u8>, f64, f64, f64, usize)> = None;
-        for t in &seg.tokens {
+        let times = crate::whisper_align::token_times(seg);
+        let mut cur: Option<Building> = None;
+        for (t, &(start, end)) in seg.tokens.iter().zip(&times) {
             let opens = t.bytes.first() == Some(&b' ');
             match cur.as_mut() {
+                // Punctuation joins the word's text only: the word keeps
+                // its own end (faster-whisper's `merge_punctuations`).
+                // whisper.cpp stamps a full stop at the next segment's
+                // start, seconds after the word; taking that as the word's
+                // end hands the streaming engine a word that "ends" past
+                // the cut, so the next window re-hears and re-types it.
+                Some(c) if !opens && crate::whisper_align::is_punctuation(&t.bytes) => {
+                    c.0.extend_from_slice(&t.bytes);
+                }
                 Some(c) if !opens => {
                     c.0.extend_from_slice(&t.bytes);
-                    c.2 = t.end;
+                    c.2 = end;
                     c.3 += t.prob;
                     c.4 += 1;
                 }
                 _ => {
                     flush(&mut words, cur.take());
-                    cur = Some((t.bytes.clone(), t.start, t.end, t.prob, 1));
+                    cur = Some((t.bytes.clone(), start, end, t.prob, 1));
                 }
             }
         }
@@ -256,7 +282,7 @@ pub fn segments_to_words(segs: &[Segment]) -> Vec<DocWord> {
     words
 }
 
-fn flush(words: &mut Vec<DocWord>, cur: Option<(Vec<u8>, f64, f64, f64, usize)>) {
+fn flush(words: &mut Vec<DocWord>, cur: Option<Building>) {
     if let Some((bytes, s, e, p, n)) = cur {
         let w = String::from_utf8_lossy(&bytes).into_owned();
         if !w.trim().is_empty() {
@@ -341,8 +367,10 @@ pub fn locate_lib(addons_root: &Path) -> Result<PathBuf, String> {
         .find(|p| p.exists())
         .ok_or_else(|| {
             format!(
-                "the Whisper engine ({LIB_NAME}) is not installed: no {ADDON_PREFIX}* add-on in {} and {LIB_ENV} is unset",
-                addons_root.display()
+                "the Whisper engine ({LIB_NAME}) is not installed: no {ADDON_PREFIX}* add-on in {} and {LIB_ENV} is unset \
+                 (build it with utils/build_whisper_addon.sh and set {ARCHIVE_ENV} to the archive)",
+                addons_root.display(),
+                ARCHIVE_ENV = crate::whisper_addon::ARCHIVE_ENV
             )
         })
 }
@@ -406,37 +434,68 @@ mod tests {
     }
 
     fn lines(no_speech: f64, toks: &[(&str, i64, i64, f64)]) -> String {
-        let mut s = format!("S\t{no_speech}\n");
+        let mut s = format!("S\t{no_speech}\t0\t1000\n");
         for (t, a, b, p) in toks {
-            s += &format!("T\t{a}\t{b}\t{p}\t{}\n", hex(t));
+            s += &format!("T\t{a}\t{b}\t-1\t{p}\t{}\n", hex(t));
+        }
+        s
+    }
+
+    /// Tokens with DTW times: (text, heuristic t0, t1, dtw, prob); the
+    /// segment starts at `seg_start` (centiseconds).
+    fn lines_dtw(seg_start: i64, toks: &[(&str, i64, i64, i64, f64)]) -> String {
+        let mut s = format!("S\t0\t{seg_start}\t2000\n");
+        for (t, a, b, d, p) in toks {
+            s += &format!("T\t{a}\t{b}\t{d}\t{p}\t{}\n", hex(t));
         }
         s
     }
 
     #[test]
-    fn tokens_group_into_words_with_mean_prob() {
-        let segs = parse(&lines(
-            0.0,
+    fn dtw_times_replace_the_heuristic_ones() {
+        // From a real decode: whisper.cpp's t_dtw is a token's end, the
+        // heuristic times are a second off and stamp "." at 7.00 s.
+        let segs = parse(&lines_dtw(
+            500,
             &[
-                (" Hel", 0, 20, 0.5),
-                ("lo", 20, 40, 1.0),
-                (",", 40, 45, 0.9),
-                (" you", 50, 80, 0.8),
+                (" in", 500, 518, 524, 0.9),
+                (" length", 518, 595, 556, 0.6),
+                (".", 700, 700, 580, 0.9),
+                (" I", 700, 711, 748, 1.0),
+                (" suppose", 736, 788, 792, 1.0),
             ],
         ));
         let w = segments_to_words(&segs);
-        assert_eq!(w.len(), 2);
-        assert_eq!(w[0].0, " Hello,");
-        assert_eq!((w[0].1, w[0].2), (0.0, 0.45));
-        assert!((w[0].3 - (0.5 + 1.0 + 0.9) / 3.0).abs() < 1e-9);
-        assert_eq!(w[1], (" you".into(), 0.5, 0.8, 0.8));
+        let got: Vec<(&str, f64, f64)> = w.iter().map(|w| (w.0.as_str(), w.1, w.2)).collect();
+        assert_eq!(got[0], (" in", 5.0, 5.24));
+        assert_eq!(got[1], (" length.", 5.24, 5.56), "own end, not the stop's");
+        // 1.68 s after a full stop is a pause: capped at twice the median.
+        assert_eq!((got[2].0, got[2].2), (" I", 7.48));
+        assert!((got[2].1 - 6.84).abs() < 1e-9, "{}", got[2].1);
+        assert_eq!(got[3], (" suppose", 7.48, 7.92));
+    }
+
+    #[test]
+    fn stray_full_stop_does_not_stretch_the_word() {
+        // "length" ends at 5.95 s, whisper.cpp stamps the "." at 7.00 s.
+        let segs = parse(&lines(
+            0.0,
+            &[
+                (" length", 518, 595, 0.6),
+                (".", 700, 700, 0.9),
+                (" I", 700, 711, 1.0),
+            ],
+        ));
+        let w = segments_to_words(&segs);
+        assert_eq!(w[0], (" length.".into(), 5.18, 5.95, 0.6));
+        assert_eq!(w[1].0, " I");
     }
 
     #[test]
     fn split_utf8_character_is_rejoined() {
         // "é" = C3 A9 split over two tokens.
         let text = format!(
-            "S\t0\nT\t0\t10\t1\t{}\nT\t10\t20\t1\tc3\nT\t20\t30\t1\ta9\n",
+            "S\t0\t0\t30\nT\t0\t10\t-1\t1\t{}\nT\t10\t20\t-1\t1\tc3\nT\t20\t30\t-1\t1\ta9\n",
             hex(" caf")
         );
         let w = segments_to_words(&parse(&text));
@@ -454,7 +513,7 @@ mod tests {
 
     #[test]
     fn malformed_lines_are_skipped() {
-        assert!(parse("T\t0\t1\t0.5\t41\nX\nS\tx\n").len() <= 1);
+        assert!(parse("T\t0\t1\t-1\t0.5\t41\nX\nS\tx\t0\t0\n").len() <= 1);
         assert!(segments_to_words(&parse("")).is_empty());
     }
 
