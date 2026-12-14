@@ -164,3 +164,14 @@ def test_auto_select_config_roundtrip():
 def test_auto_select_rejects_non_bool():
     cfg = Config.from_dict({"contextual": {"auto_select": "yes"}})
     assert cfg.contextual.auto_select is True and cfg.warnings
+
+
+def test_report_runs_with_and_without_config(capsys):
+    """`wl-dictate --check-models`: the device/GPU lines come from the whole
+    Config, not the contextual section (which has neither)."""
+    app = Config()
+    out = hw._report(app.contextual, _res(vram_mb=24000, gpu_name="RTX"), app)
+    assert "Parakeet backend (device 'auto')" in out and "Auto-select ->" in out
+    assert "Contextual profiles:" not in hw._report(None, _res())
+    assert hw.main([]) == 0
+    assert "Hardware:" in capsys.readouterr().out

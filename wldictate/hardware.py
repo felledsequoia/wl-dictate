@@ -413,7 +413,9 @@ def autoselect_profile(cfg, *, res: SystemResources | None = None) -> list[str]:
 # ── Reporting / CLI ───────────────────────────────────────────────────────────
 
 
-def _report(cfg, res: SystemResources) -> str:
+def _report(cfg, res: SystemResources, app=None) -> str:
+    """``cfg``: the contextual config (or None); ``app``: the whole Config,
+    for the speech-model device and GPU choice (or None: defaults)."""
     lines = ["Hardware:"]
     if res.has_gpu:
         lines.append(f"  GPU : {res.gpu_name} ({res.vram_mb} MB VRAM)")
@@ -426,13 +428,12 @@ def _report(cfg, res: SystemResources) -> str:
 
     from .gpus import find
 
-    chosen = find(cfg.gpu) if cfg.gpu else None
-    backend = parakeet_backend(cfg.device, chosen.vendor if chosen else "")
-    lines.append(f"GPU: {chosen.label if chosen else 'automatic'}")
+    device = app.device if app is not None else "auto"
+    gpu = find(app.gpu) if app is not None and app.gpu else None
+    backend = parakeet_backend(device, gpu.vendor if gpu else "")
+    lines.append(f"GPU: {gpu.label if gpu else 'automatic'}")
     label = {"cuda": "ONNX Runtime + CUDA", "vulkan": "parakeet.cpp + Vulkan"}
-    lines.append(
-        f"Parakeet backend (device '{cfg.device}') -> {label.get(backend, 'CPU')}"
-    )
+    lines.append(f"Parakeet backend (device '{device}') -> {label.get(backend, 'CPU')}")
     lines.append("")
     wm, _ = select_whisper_model(WHISPER_AUTO, res, cuda=cuda)
     lines.append(f"Transcription (Whisper) model 'auto' -> {wm}")
@@ -512,10 +513,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from .config import Config
 
-        cfg = Config.load().contextual
+        app = Config.load()
     except Exception:
-        cfg = None
-    print(_report(cfg, res))
+        app = None
+    print(_report(app.contextual if app is not None else None, res, app))
     return 0
 
 
