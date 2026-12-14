@@ -75,7 +75,9 @@ impl Normalized {
 
 /// Set `obj[key] = value` if it has the field's type, else warn.
 fn assign(obj: &mut Map, key: &Key, value: &Raw, path: &str, warnings: &mut Vec<String>) {
-    let known = key.is_str && !NESTED.contains(&key.text.as_str()) && key.text != "contextual";
+    // `contextual` is a section at the root only; `hotkeys.contextual` is a key.
+    let section = path == key.text && key.text == "contextual";
+    let known = key.is_str && !NESTED.contains(&key.text.as_str()) && !section;
     let Some(current) = raw::get(obj, &key.text).filter(|_| known) else {
         warnings.push(format!("unknown config key ignored: {path}"));
         return;
@@ -123,6 +125,37 @@ mod tests {
         let n = normalize(&d);
         assert!(n.warnings.is_empty(), "{:?}", n.warnings);
         assert_eq!(Raw::Map(n.config), d);
+    }
+
+    #[test]
+    fn hotkeys_normalize_off_and_invalid() {
+        let sec = |k: &str, v: &str| Raw::Map(map(vec![(k, Raw::str(v))]));
+        let got = |n: &Normalized, k: &str| match get(&n.config, "hotkeys") {
+            Some(Raw::Map(h)) => text(h, k).to_owned(),
+            _ => panic!(),
+        };
+        let n = norm(vec![("hotkeys", sec("dictation", "alt+control+pause"))]);
+        assert!(n.warnings.is_empty(), "{:?}", n.warnings);
+        assert_eq!(got(&n, "dictation"), "CTRL + ALT + pause");
+        assert_eq!(got(&n, "dictation_mode"), "toggle");
+        let n = norm(vec![("hotkeys", sec("dictation_mode", "hold"))]);
+        assert!(n.warnings.is_empty());
+        assert_eq!(got(&n, "dictation_mode"), "hold");
+        let n = norm(vec![("hotkeys", sec("contextual_mode", "tap"))]);
+        assert_eq!(
+            n.warnings,
+            ["invalid hotkeys.contextual_mode 'tap'; using 'toggle'"]
+        );
+        assert_eq!(got(&n, "contextual_mode"), "toggle");
+        let n = norm(vec![("hotkeys", sec("dictation", ""))]);
+        assert!(n.warnings.is_empty());
+        assert_eq!(got(&n, "dictation"), "");
+        let n = norm(vec![("hotkeys", sec("contextual", "CTRL + + D"))]);
+        assert_eq!(n.warnings.len(), 1);
+        assert!(n.warnings[0].starts_with("invalid hotkeys.contextual"));
+        assert_eq!(got(&n, "contextual"), "CTRL + ALT + D");
+        let n = norm(vec![("hotkeys", sec("dictation", "CTRL"))]);
+        assert_eq!(got(&n, "dictation"), "CTRL + ALT + F");
     }
 
     #[test]

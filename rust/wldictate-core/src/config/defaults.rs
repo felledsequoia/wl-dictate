@@ -17,7 +17,14 @@ pub const NESTED: &[&str] = &[
     "hands_free",
     "cloud",
     "lexicon",
+    "hotkeys",
 ];
+
+/// Default keys, in Hyprland Lua syntax ("" would be off).
+pub const DEFAULT_DICTATION: &str = "CTRL + ALT + F";
+pub const DEFAULT_CONTEXTUAL: &str = "CTRL + ALT + D";
+/// What a hotkey does: press to start and press to stop, or hold.
+pub const HOTKEY_MODES: &[&str] = &["toggle", "hold"];
 
 fn s(v: &str) -> Raw {
     Raw::str(v)
@@ -219,6 +226,15 @@ pub fn config() -> Map {
                 // Empty: the standard `$XDG_DATA_HOME/wl-dictate/lexicon.txt`.
                 ("mined_path", s("")),
                 ("words", Raw::List(vec![])),
+            ])),
+        ),
+        (
+            "hotkeys",
+            Raw::Map(map(vec![
+                ("dictation", s(DEFAULT_DICTATION)),
+                ("dictation_mode", s("toggle")),
+                ("contextual", s(DEFAULT_CONTEXTUAL)),
+                ("contextual_mode", s("toggle")),
             ])),
         ),
         ("contextual", Raw::Map(contextual())),

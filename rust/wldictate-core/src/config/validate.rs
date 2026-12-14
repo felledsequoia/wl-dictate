@@ -2,8 +2,11 @@
 //! warning each.
 
 use super::contextual;
-use super::defaults::{DEVICES, ENGINES, VULKAN_PRECISIONS};
+use super::defaults::{
+    DEFAULT_CONTEXTUAL, DEFAULT_DICTATION, DEVICES, ENGINES, HOTKEY_MODES, VULKAN_PRECISIONS,
+};
 use super::raw::{self, Map, Raw, num, set, text};
+use crate::hotkey;
 use crate::pycompat::{collapse_spaces, strip};
 
 const COMPUTE_TYPES: &[&str] = &["auto", "float16", "float32", "int8", "int8_float16"];
@@ -84,7 +87,31 @@ pub fn all(cfg: &mut Map, w: &mut Vec<String>) {
     typing_and_vad(cfg, w);
     streaming(raw::section(cfg, "streaming"), w);
     vad_numbers(raw::section(cfg, "vad"), w);
+    hotkeys(raw::section(cfg, "hotkeys"), w);
     contextual::validate(raw::section(cfg, "contextual"), w);
+}
+
+/// Each hotkey must parse (or be empty = off); stored in canonical form.
+fn hotkeys(h: &mut Map, w: &mut Vec<String>) {
+    for mode in ["dictation_mode", "contextual_mode"] {
+        let msg = format!("invalid hotkeys.{mode} '{{}}'; using 'toggle'");
+        check_choice(h, mode, HOTKEY_MODES, "toggle", &msg, w);
+    }
+    for (key, fallback) in [
+        ("dictation", DEFAULT_DICTATION),
+        ("contextual", DEFAULT_CONTEXTUAL),
+    ] {
+        match hotkey::normalize(text(h, key)) {
+            Ok(canon) => set(h, key, Raw::Str(canon)),
+            Err(why) => {
+                let bad = text(h, key).to_owned();
+                w.push(format!(
+                    "invalid hotkeys.{key} '{bad}' ({why}); using '{fallback}'"
+                ));
+                set(h, key, Raw::str(fallback));
+            }
+        }
+    }
 }
 
 fn gpu(cfg: &mut Map, w: &mut Vec<String>) {

@@ -7,6 +7,7 @@ pub mod config;
 pub mod coverage;
 pub mod difflib;
 pub mod handsfree;
+pub mod hotkey;
 pub mod ipc;
 pub mod lexicon;
 pub mod lexicon_live;
