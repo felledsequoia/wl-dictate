@@ -97,3 +97,30 @@ times). Both workers exit 0 with no errors; warmup 0.22-0.30 s (Rust) vs
 - Only sm_86, only CUDA 13.5; no AMD/Vulkan, no CPU run, no `distil-*` model.
 - Bench was not run on a fully quiet host.
 - Word-timestamp quality vs the streaming engine (see above).
+
+## Re-run with DTW word times (large-v3-turbo, GPU 1 idle, host load 10-26)
+
+Same 320 clips, CT2 fp16 vs whisper.cpp (sm_86 build of the ABI 2 shim,
+DTW on). Host was loaded by other builds (load average 10-26, worker ran
+under `nice -n 19`), so absolute numbers are noisy.
+
+| impl | WER % | per-clip p50 / p95 ms | final 2/5/10/20 s p50 ms |
+|---|---|---|---|
+| CT2 | 2.648 | 170.5 / 441.9 | 131.9 / 149.9 / 175.3 / 330.5 |
+| cpp, DTW | **2.471** | **316.0** / 828.6 | 228.7 / 301.9 / 362.7 / 501.5 |
+| cpp, `WLW_DTW=0` (live-shape only) | not scored | not run | 119.5 / 161.6 / 259.7 / 315.2 |
+
+WER still passes (-0.18 points). **The p50 rule (<= +5 %) fails with DTW**:
+DTW needs flash attention off and adds a CPU alignment pass (about +100 ms
+per decode in the 2 s interim case). Without DTW the live-shape numbers are
+at CT2's level, but the streaming engine then re-types/drops words at trim
+points (e2e below), so DTW stays on. Open: cut the DTW cost (threads for the
+alignment graph, fewer heads), or decide to accept the latency. Owner call.
+
+## End to end, large-v3-turbo, 61 s fixture, clean sink
+
+- whisper.cpp heuristic times (main f59045e): "length length.",
+  "eighteenth 18th." and 5 dropped words.
+- punctuation fix only (`WLW_DTW=0`): "side to side to side", more drops.
+- DTW (shipped): no repeats or drops; text matches Python except
+  "Liedenbrock"/"Lidenbrock", one comma, and a lower-case "i" (prompt style).
