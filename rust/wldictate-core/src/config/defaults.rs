@@ -192,7 +192,7 @@ pub fn config() -> Map {
     map(vec![
         ("engine", s("parakeet")),
         ("parakeet_model", s("nemo-parakeet-tdt-0.6b-v2")),
-        ("model", s("small.en")),
+        ("model", s("large-v3-turbo")),
         ("device", s("auto")),
         ("vulkan_precision", s("f16")),
         ("gpu", s("")),
@@ -213,7 +213,13 @@ pub fn config() -> Map {
         ("cloud", Raw::Map(cloud())),
         (
             "lexicon",
-            Raw::Map(map(vec![("enabled", b(false)), ("use_mined", b(true))])),
+            Raw::Map(map(vec![
+                ("enabled", b(false)),
+                ("use_mined", b(true)),
+                // Empty: the standard `$XDG_DATA_HOME/wl-dictate/lexicon.txt`.
+                ("mined_path", s("")),
+                ("words", Raw::List(vec![])),
+            ])),
         ),
         ("contextual", Raw::Map(contextual())),
     ])

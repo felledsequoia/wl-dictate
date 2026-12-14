@@ -126,6 +126,58 @@ mod tests {
     }
 
     #[test]
+    fn lexicon_words_default_validate_round_trip() {
+        let d = defaults::config();
+        let Some(Raw::Map(lex)) = get(&d, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "words"), Some(&Raw::List(vec![])));
+        let good = Raw::List(vec![Raw::str("Liedenbrock"), Raw::str("Hyprland")]);
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("words", good.clone())])),
+        )]);
+        assert!(n.warnings.is_empty(), "{:?}", n.warnings);
+        let Some(Raw::Map(lex)) = get(&n.config, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "words"), Some(&good));
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("words", Raw::Int(3))])),
+        )]);
+        assert!(n.warnings.iter().any(|w| w.contains("lexicon.words")));
+    }
+
+    #[test]
+    fn lexicon_mined_path_default_validate_round_trip() {
+        let d = defaults::config();
+        let Some(Raw::Map(lex)) = get(&d, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&Raw::str("")));
+        let mine = Raw::str("~/words/mine.txt");
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("mined_path", mine.clone())])),
+        )]);
+        assert!(n.warnings.is_empty(), "{:?}", n.warnings);
+        let Some(Raw::Map(lex)) = get(&n.config, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&mine));
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("mined_path", Raw::Int(3))])),
+        )]);
+        assert!(n.warnings.iter().any(|w| w.contains("lexicon.mined_path")));
+        let Some(Raw::Map(lex)) = get(&n.config, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&Raw::str("")));
+    }
+
+    #[test]
     fn bad_types_and_unknown_keys_warn() {
         let n = norm(vec![
             ("model", Raw::Int(5)),
@@ -142,7 +194,7 @@ mod tests {
                 "unknown config key ignored: vad.bogus",
             ]
         );
-        assert_eq!(text(&n.config, "model"), "small.en");
+        assert_eq!(text(&n.config, "model"), "large-v3-turbo");
     }
 
     #[test]

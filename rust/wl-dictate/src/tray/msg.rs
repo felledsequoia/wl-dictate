@@ -16,6 +16,8 @@ pub enum Msg {
     Action(Action),
     /// A helper window (`--settings`, `--wordfix-dialog`) ended.
     ChildExited(Child),
+    /// A helper window reported a save while still open.
+    ChildSaved,
     /// SIGINT / SIGTERM.
     Signal,
 }

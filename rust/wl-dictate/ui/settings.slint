@@ -1,276 +1,8 @@
-import { LineEdit, TextEdit, ComboBox, ScrollView } from "std-widgets.slint";
-import { Theme, Btn, Switch } from "widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { Theme, Btn } from "widgets.slint";
+import { Group, Card } from "rows.slint";
 
-// One row of a card. `kind` is one of: bool number line choice combo text
-// button linebutton note. `id` addresses the Rust-side binding.
-export struct Row {
-    id: int,
-    kind: string,
-    label: string,
-    help: string,
-    text: string,
-    on: bool,
-    choices: [string],
-    index: int,
-    suffix: string,
-    placeholder: string,
-    secret: bool,
-    caption: string,
-}
-
-export struct Group {
-    title: string,
-    rows: [Row],
-}
-
-component LabelBlock inherits VerticalLayout {
-    in property <string> label;
-    in property <string> help;
-    spacing: 2px;
-    Text {
-        text: root.label;
-        color: Theme.text;
-        wrap: word-wrap;
-    }
-
-    if root.help != "": Text {
-        text: root.help;
-        color: Theme.dim;
-        font-size: 12px;
-        wrap: word-wrap;
-    }
-}
-
-// Number editor: typed text is parsed and clamped by Rust (`commit`), the
-// buttons step by the setting's step.
-component NumberField inherits HorizontalLayout {
-    in property <string> shown;
-    in property <string> suffix;
-    callback edited(string);
-    callback commit(string) -> string;
-    callback step(int) -> string;
-    spacing: 4px;
-    alignment: end;
-    le := LineEdit {
-        width: 104px;
-        text: root.shown;
-        horizontal-alignment: right;
-        edited(t) => {
-            root.edited(t);
-        }
-        accepted(t) => {
-            self.text = root.commit(t);
-        }
-    }
-
-    // Focus leaving the field commits what was typed.
-    property <bool> focused: le.has-focus;
-    changed focused => {
-        if !root.focused {
-            le.text = root.commit(le.text);
-        }
-    }
-    if root.suffix != "": Text {
-        text: root.suffix;
-        color: Theme.dim;
-        vertical-alignment: center;
-    }
-    Btn {
-        text: "−";
-        clicked => {
-            le.text = root.step(-1);
-        }
-    }
-
-    Btn {
-        text: "+";
-        clicked => {
-            le.text = root.step(1);
-        }
-    }
-}
-
-component SettingRow inherits VerticalLayout {
-    in property <Row> r;
-    callback toggled(int, bool);
-    callback number-edited(int, string);
-    callback number-commit(int, string) -> string;
-    callback number-step(int, int) -> string;
-    callback text-edited(int, string);
-    callback chosen(int, int);
-    callback pressed(int);
-    if root.r.kind == "text": VerticalLayout {
-        spacing: 6px;
-        LabelBlock {
-            label: root.r.label;
-            help: root.r.help;
-        }
-
-        TextEdit {
-            height: 96px;
-            text: root.r.text;
-            placeholder-text: root.r.placeholder;
-            edited(t) => {
-                root.text-edited(root.r.id, t);
-            }
-        }
-    }
-    if root.r.kind == "note": Text {
-        text: root.r.label;
-        color: Theme.dim;
-        font-size: 12px;
-        wrap: word-wrap;
-    }
-    if root.r.kind != "text" && root.r.kind != "note": HorizontalLayout {
-        spacing: 16px;
-        LabelBlock {
-            horizontal-stretch: 1;
-            label: root.r.label;
-            help: root.r.help;
-        }
-
-        if root.r.kind == "bool": Switch {
-            checked: root.r.on;
-            toggled(v) => {
-                root.toggled(root.r.id, v);
-            }
-        }
-        if root.r.kind == "number": NumberField {
-            width: 240px;
-            shown: root.r.text;
-            suffix: root.r.suffix;
-            edited(t) => {
-                root.number-edited(root.r.id, t);
-            }
-            commit(t) => {
-                return root.number-commit(root.r.id, t);
-            }
-            step(d) => {
-                return root.number-step(root.r.id, d);
-            }
-        }
-        if root.r.kind == "line": LineEdit {
-            width: 300px;
-            text: root.r.text;
-            placeholder-text: root.r.placeholder;
-            edited(t) => {
-                root.text-edited(root.r.id, t);
-            }
-        }
-        if root.r.kind == "choice": ComboBox {
-            width: 360px;
-            model: root.r.choices;
-            current-index: root.r.index;
-            selected(v) => {
-                root.chosen(root.r.id, self.current-index);
-            }
-        }
-        if root.r.kind == "combo": HorizontalLayout {
-            width: 300px;
-            spacing: 4px;
-            LineEdit {
-                text: root.r.text;
-                placeholder-text: root.r.placeholder;
-                edited(t) => {
-                    root.text-edited(root.r.id, t);
-                }
-            }
-
-            ComboBox {
-                width: 40px;
-                model: root.r.choices;
-                current-index: -1;
-                selected(v) => {
-                    root.chosen(root.r.id, self.current-index);
-                }
-            }
-        }
-        if root.r.kind == "button": Btn {
-            text: root.r.caption;
-            clicked => {
-                root.pressed(root.r.id);
-            }
-        }
-        if root.r.kind == "linebutton": HorizontalLayout {
-            width: 400px;
-            spacing: 6px;
-            LineEdit {
-                text: root.r.text;
-                placeholder-text: root.r.placeholder;
-                input-type: root.r.secret ? InputType.password : InputType.text;
-                edited(t) => {
-                    root.text-edited(root.r.id, t);
-                }
-            }
-
-            Btn {
-                text: root.r.caption;
-                clicked => {
-                    root.pressed(root.r.id);
-                }
-            }
-        }
-    }
-}
-
-component Card inherits Rectangle {
-    in property <Group> group;
-    callback toggled(int, bool);
-    callback number-edited(int, string);
-    callback number-commit(int, string) -> string;
-    callback number-step(int, int) -> string;
-    callback text-edited(int, string);
-    callback chosen(int, int);
-    callback pressed(int);
-    background: Theme.surface;
-    border-radius: 12px;
-    border-width: 1px;
-    border-color: Theme.border;
-    VerticalLayout {
-        padding: 16px;
-        padding-left: 18px;
-        padding-right: 18px;
-        spacing: 10px;
-        Text {
-            text: root.group.title.to-uppercase();
-            color: Theme.accent;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        for row[i] in root.group.rows: VerticalLayout {
-            spacing: 10px;
-            if i > 0: Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-            SettingRow {
-                r: row;
-                toggled(id, v) => {
-                    root.toggled(id, v);
-                }
-                number-edited(id, t) => {
-                    root.number-edited(id, t);
-                }
-                number-commit(id, t) => {
-                    return root.number-commit(id, t);
-                }
-                number-step(id, d) => {
-                    return root.number-step(id, d);
-                }
-                text-edited(id, t) => {
-                    root.text-edited(id, t);
-                }
-                chosen(id, n) => {
-                    root.chosen(id, n);
-                }
-                pressed(id) => {
-                    root.pressed(id);
-                }
-            }
-        }
-    }
-}
+export { Row, Group } from "rows.slint";
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -322,12 +54,18 @@ export component SettingsWindow inherits Window {
     callback text-edited(int, string);
     callback chosen(int, int);
     callback pressed(int);
+    callback prompt-accepted(string);
+    callback file-picked(string);
+    // Python's QInputDialog for "Add endpoint".
+    in-out property <bool> prompt-open;
 
     init => {
         keys.focus();
     }
+
     keys := FocusScope {
-        key-pressed(e) => {
+        capture-key-pressed(e) => {
+            debug("key", e.text, e.modifiers.control, e.text.character-count);
             if e.text == Key.Escape {
                 root.close-window();
                 return accept;
@@ -361,7 +99,7 @@ export component SettingsWindow inherits Window {
                         text: name;
                         active: i == root.page;
                         clicked => {
-                            sv.viewport-y = 0px;
+                            sv.content-y = 0px;
                             root.page-selected(i);
                         }
                     }
@@ -469,6 +207,70 @@ export component SettingsWindow inherits Window {
                         enabled: root.can-save;
                         clicked => {
                             root.save();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.prompt-open: Rectangle {
+        background: #000000a0;
+        TouchArea { }
+
+        FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    root.prompt-open = false;
+ keys.focus();
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                width: 380px;
+                height: 150px;
+                background: Theme.surface;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: "Endpoint name:";
+                        color: Theme.text;
+                    }
+
+                    name := LineEdit {
+                        init => {
+                            self.focus();
+                        }
+                        accepted(t) => {
+                            root.prompt-open = false;
+ keys.focus();
+                            root.prompt-accepted(t);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Btn {
+                            text: "Cancel";
+                            clicked => {
+                                root.prompt-open = false;
+ keys.focus();
+                            }
+                        }
+
+                        Btn {
+                            text: "OK";
+                            variant: "primary";
+                            clicked => {
+                                root.prompt-open = false;
+ keys.focus();
+                                root.prompt-accepted(name.text);
+                            }
                         }
                     }
                 }

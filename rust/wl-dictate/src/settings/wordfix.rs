@@ -93,6 +93,7 @@ fn run(words: &[String]) -> Result<(), slint::PlatformError> {
         let _ = slint::quit_event_loop();
     });
     dialog.show()?;
+    dialog.invoke_focus_heard(i32::try_from(first.len()).unwrap_or(0));
     slint::run_event_loop()?;
     if !*done.borrow() {
         print_result(false, "", "");

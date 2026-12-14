@@ -2,7 +2,7 @@
 //! lexicon entry list for a config, and the fixer/corrector decision.
 //! File reads and the reload cache live in `wldictate-io::lexicon_live`.
 //!
-//! The lexicon is the union of the "wanted" side of Word fixes,
+//! The lexicon is the union of `lexicon.words` ("My words"), the "wanted" side of Word fixes,
 //! `contextual.vocabulary` and the mined word list. With `lexicon.enabled`
 //! off the result is the plain Word fixes object.
 
@@ -86,13 +86,17 @@ pub fn entries_for<E>(
     cfg: &Map,
     mined: impl FnOnce() -> Result<Vec<String>, E>,
 ) -> Result<Vec<String>, E> {
-    let mut out: Vec<String> = word_fixes(cfg).into_iter().map(|(_, w)| w).collect();
+    let mut out: Vec<String> =
+        strs(section(cfg, "lexicon").and_then(|l| get(l, "words"))).collect();
+    out.extend(word_fixes(cfg).into_iter().map(|(_, w)| w));
     out.extend(strs(
         section(cfg, "contextual").and_then(|c| get(c, "vocabulary")),
     ));
     if use_mined(cfg) {
         out.extend(mined()?);
     }
+    let mut seen = HashSet::new();
+    out.retain(|w| seen.insert(w.clone()));
     Ok(out)
 }
 
@@ -179,5 +183,58 @@ mod tests {
             common_words("a\n\nb\nc", 3),
             HashSet::from(["a".into(), "b".into()])
         );
+    }
+
+    fn with_words(enabled: bool, words: &[&str]) -> Map {
+        let raw = Raw::Map(map(vec![
+            (
+                "lexicon",
+                Raw::Map(map(vec![
+                    ("enabled", Raw::Bool(enabled)),
+                    ("use_mined", Raw::Bool(false)),
+                    (
+                        "words",
+                        Raw::List(words.iter().map(|w| Raw::str(w)).collect()),
+                    ),
+                ])),
+            ),
+            (
+                "contextual",
+                Raw::Map(map(vec![(
+                    "vocabulary",
+                    Raw::List(vec![Raw::str("Hyprland")]),
+                )])),
+            ),
+        ]));
+        normalize(&raw).config
+    }
+
+    #[test]
+    fn my_words_feed_the_lexicon_deduped() {
+        let none = || Ok::<_, ()>(vec![]);
+        let on = with_words(true, &["Liedenbrock", "Hyprland", "Liedenbrock"]);
+        assert_eq!(
+            entries_for(&on, none),
+            Ok(vec!["Liedenbrock".into(), "Hyprland".into()])
+        );
+    }
+
+    #[test]
+    fn my_words_replace_sound_alikes_only_when_enabled() {
+        let none = || Ok::<_, ()>(vec![]);
+        let empty = || (HashSet::new(), HashSet::new());
+        let on = with_words(true, &["Liedenbrock"]);
+        let Ok(Built::Corrector(f, m)) = build(&on, none, empty) else {
+            panic!("expected a corrector")
+        };
+        assert_eq!(
+            m.apply(&f.apply("ask Lidenbrock now")),
+            "ask Liedenbrock now"
+        );
+        let off = with_words(false, &["Liedenbrock"]);
+        let Ok(Built::Fixer(f)) = build(&off, none, empty) else {
+            panic!("expected a plain fixer")
+        };
+        assert_eq!(f.apply("ask Lidenbrock now"), "ask Lidenbrock now");
     }
 }

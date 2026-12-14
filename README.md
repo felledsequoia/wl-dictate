@@ -190,10 +190,23 @@ spellings you never listed: when a heard word (or a run of two or three words)
 sounds like one of your words and is spelled almost the same, it is replaced.
 Your words are:
 
+- **My words** (Settings > Typing, right under the switches; `lexicon.words`):
+  names and terms you use, one per line. This is the plain list to use when you
+  just want a word remembered, with no "heard" side. It applies at once, with
+  no restart, but only while the switch above is on,
 - the "wanted" side of your word fixes,
 - `contextual.vocabulary`,
-- with **Include words mined from my own text** on, the list in
-  `~/.local/share/wl-dictate/lexicon.txt`.
+- with **Include words mined from my own text** on, the words file: by default
+  `~/.local/share/wl-dictate/lexicon.txt`, or any text file you pick (below).
+
+The **Words file** row under that switch shows which file is in use and how many
+words it holds (or "file not found"). **Open** opens it in your editor (it is
+created empty, mode 0600, if it does not exist yet). **Browse…** opens your
+desktop's file dialog (the XDG desktop portal) to pick another file, which also
+turns the switch on. **Reset** goes back to the default file. The file is plain
+text, one word per line; blank lines are skipped, and there is no comment
+syntax. A new path or an edited file applies on the next sentence, no restart.
+A missing or unreadable file is logged as a warning and skipped.
 
 Build that list from your own writing with:
 
@@ -321,11 +334,12 @@ change:
 | `device` | `auto` | `auto`, `cuda`, `vulkan` or `cpu` (see [GPU choice](#gpu-choice)) |
 | `vulkan_precision` | `f16` | `f16` or `q8_0` |
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
-| `model` | `small.en` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
+| `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
 | `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
-| `lexicon.use_mined` | `true` | also use `~/.local/share/wl-dictate/lexicon.txt` |
+| `lexicon.use_mined` | `true` | also use the words file below |
+| `lexicon.mined_path` | `""` | the words file (`~` allowed). Empty = `~/.local/share/wl-dictate/lexicon.txt` |
 | `typing.mode` | `correcting` | `correcting` fixes words in place. `commit` only appends, about 1 s behind. |
 | `typing.backend` | `auto` | `vkbd` (built-in virtual keyboard), `wtype`, or `auto` (vkbd, then wtype if it fails) |
 | `typing.capitalize_sentences` | `true` | capital letter at the start of each sentence |
@@ -443,6 +457,25 @@ bind = CTRL ALT, f, exec, wl-dictate-toggle --toggle
 
 Logs: `journalctl --user -u wl-dictate -f` and
 `~/.local/state/wl-dictate/worker.log`.
+
+## Faster development builds
+
+Ship only the `release` profile (full LTO, one codegen unit: slowest to build).
+For tests, benches and e2e runs:
+
+- `cargo build --profile fast -p wl-dictate` gives `target/fast/wl-dictate`:
+  release opt-levels with no LTO, 16 codegen units and incremental builds.
+  A cold build took 160–192 s here, against 534 s for `release`.
+- `utils/cargo_cranelift.sh build -p wl-dictate` gives a debug build with the
+  Cranelift backend (nightly toolchain; the header shows the install command).
+  A clean build took 55 s against 87 s with LLVM, and an edit to `main.rs`
+  rebuilt in 5.3 s against 10.9 s. The output runs slower, so never ship it.
+- Optional machine-wide settings in `$CARGO_HOME/config.toml` (not in the repo):
+  `build.rustc-wrapper = "sccache"` shares compiled crates between worktrees and
+  target dirs. A new target dir with a warm cache built in 42 s, with 527 of 527
+  cache hits. `-C link-arg=-fuse-ld=mold` gives faster links. sccache hashes the
+  `CARGO_*` environment, so keep it the same between builds: prefer `-j N` over
+  `CARGO_BUILD_JOBS`.
 
 ## Project layout
 

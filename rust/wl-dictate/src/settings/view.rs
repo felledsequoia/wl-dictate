@@ -2,7 +2,7 @@
 //! slint types so the form logic is unit-testable.
 
 /// Mirrors the slint `Row` struct (kind: bool number line choice combo text
-/// button linebutton note).
+/// button file linebutton pickeradd note).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RowView {
     pub id: i32,
@@ -13,7 +13,6 @@ pub struct RowView {
     pub on: bool,
     pub choices: Vec<String>,
     pub index: i32,
-    pub suffix: String,
     pub placeholder: String,
     pub secret: bool,
     pub caption: String,
@@ -23,6 +22,8 @@ pub struct RowView {
 pub struct GroupView {
     pub title: String,
     pub rows: Vec<RowView>,
+    /// No dividers between rows (the extra cards of the Python window).
+    pub plain: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

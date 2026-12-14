@@ -10,9 +10,26 @@ Off by default. Turn it on in Settings (*Personal lexicon*)
 
 ## Where the words come from
 
-1. The "wanted" side of your Word fixes.
-2. `contextual.vocabulary`.
-3. Words mined from your own text: Hermes chat messages, Obsidian vaults and git
+1. `lexicon.words`: the **My words** list (Settings > Typing, under the
+   switches). Plain words, one per line. Live: a change applies on the next
+   sentence, no restart. Needs `lexicon.enabled`.
+2. The "wanted" side of your Word fixes.
+3. `contextual.vocabulary`.
+4. The words file (`lexicon.use_mined`): one word per line, blank lines skipped,
+   no comment syntax (a `#` line would be taken as a word). By default
+   `$XDG_DATA_HOME/wl-dictate/lexicon.txt`; `lexicon.mined_path` points it at
+   another file (`~` allowed; empty = the default). In Settings > Typing the
+   **Words file** row shows the path and word count and has **Open** (creates
+   the file empty, mode 0600, if missing, then `xdg-open`), **Browse…** (the
+   desktop portal's file dialog, filter `*.txt` or all files; picking a file also
+   turns `use_mined` on) and **Reset** (back to the default). Live: the
+   worker re-reads the file when its modification time or the path changes, so
+   an edit applies on the next sentence. A missing or unreadable file is
+   logged as a warning in the worker log and skipped; dictation carries on. A
+   file that is not valid UTF-8 is logged and the word fixes and lexicon stay
+   off until it is fixed (as before).
+   The standard file is written by `utils/mine_lexicon.py` from your own text:
+   Hermes chat messages, Obsidian vaults and git
    commit subjects. Run `python3 utils/mine_lexicon.py`. It writes
    `~/.local/share/wl-dictate/lexicon.txt` (mode 0600), prints counts only, and
    never writes into the repo. Ordinary English, emails, URLs, paths, hashes and
@@ -26,7 +43,7 @@ All of these must hold, otherwise the text is left alone:
 - the word is not among the 25,000 most common English words;
 - one word needs 5+ letters; a run of words needs 7+ letters and at least one
   word outside the 8,000 most common (so "rate limit" and "the only" are safe);
-- the sound keys (`wldictate/phonetic.py`) match, or differ by one edit (4+ letters,
+- the sound keys (`rust/wldictate-core/src/phonetic.rs`) match, or differ by one edit (4+ letters,
   same first letter);
 - spelling similarity is at least 0.75 (one word) or 0.8 (a run);
 - two different entries are not equally good.
@@ -71,7 +88,7 @@ say now keeps it (WER 4.93% -> 5.21% terms only, 5.75% -> 6.03% with mined).
 - 73 LibriSpeech clips is a small sample; zero false changes is not a proof of
   zero.
 - A sound-alike swap can only pick a word already in your lexicon.
-- `wldictate/data/common_words.txt` (50k words, 409 KB, from `wordfreq`) is the
+- `rust/wl-dictate/assets/common_words.txt` (50k words, 409 KB, from `wordfreq`) is the
   filter for mining and protection. Protection uses the top 25k; mining needs
   the full 50k so rarer ordinary words are not mined as "yours". Eval:
   `utils/eval_lexicon.py` (transcribe, then score) (removed with the Python program; `git show python-final:utils/eval_lexicon.py`, see docs/python-removal.md).

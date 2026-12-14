@@ -9,7 +9,7 @@ contextual mode against ``utils/llm_stub.py`` on that port (the stub must
 already be running); ``--idle-unload S`` sets ``model_idle_unload_s``.
 Default worker: ``dist/wl-dictate --worker``. Prints the commit events
 and the reconstructed screen text as JSON. Creates and removes a null sink
-named ``wld_e2e`` (silent: nothing reaches the speakers).
+named ``wld_e2e_<pid>`` (silent: nothing reaches the speakers).
 """
 
 from __future__ import annotations
@@ -28,8 +28,10 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 ROOT = Path(__file__).resolve().parents[1]
-SINK = "wld_e2e"
+# One sink per process: two runs at once (other worktrees) must not mix audio.
+SINK = f"wld_e2e_{os.getpid()}"
 FIXTURE = ROOT / "rust/wldictate-core/tests/fixtures/replay/correcting_trim.pcm"
 REWRITE = re.compile(r"^\[rewrite\] -(\d+) \+(.*)$")
 EMIT = re.compile(r"^\[emit\] (.*)$")
@@ -46,19 +48,30 @@ def screen(stderr_lines: list[str]) -> str:
     return text
 
 
-def contextual_cfg(port: int, stream: bool = True) -> dict:
-    profile = {
-        "backend": "openai",
-        "base_url": f"http://127.0.0.1:{port}/v1",
-        "model": "stub",
-    }
+DUMMY_KEY = "sk-ant-dummy-e2e"  # never a real key
+KEY_ENV = "WLD_E2E_DUMMY_KEY"
+
+
+def contextual_cfg(
+    port: int,
+    stream: bool = True,
+    backend: str = "openai",
+    screenshot: str = "off",
+) -> dict:
+    """Contextual config against the stub. ``anthropic`` points at the stub
+    through ``WL_DICTATE_ANTHROPIC_URL`` (set by :func:`run`) with a dummy key."""
+    profile = {"backend": backend, "model": "stub"}
+    if backend == "anthropic":
+        profile["api_key_env"] = KEY_ENV
+    else:
+        profile["base_url"] = f"http://127.0.0.1:{port}/v1"
     return {
         "contextual": {
             "enabled": True,
             "profile": "stub",
             "auto_select": False,
             "profiles": {"stub": profile},
-            "screenshot": "off",
+            "screenshot": screenshot,
             "notify": False,
             "stream": stream,
         }
@@ -85,8 +98,11 @@ def run(
     start_mode: str = "standard",
     tail_wait: float = 0.0,
     pre_wait: float = 0.0,
+    pcm: np.ndarray | None = None,
+    env_extra: dict[str, str] | None = None,
 ) -> dict:
-    pcm = np.fromfile(FIXTURE, "<i2")
+    if pcm is None:
+        pcm = np.fromfile(FIXTURE, "<i2")
     if seconds:
         pcm = pcm[: int(seconds * 16000)]
     home = Path(tempfile.mkdtemp(prefix="wld-e2e-"))
@@ -110,6 +126,8 @@ def run(
         "HF_HUB_OFFLINE": "1",
         "PULSE_SOURCE": f"{SINK}.monitor",
         "PIPEWIRE_NODE": f"{SINK}.monitor",
+        KEY_ENV: DUMMY_KEY,
+        **(env_extra or {}),
     }
     p = subprocess.Popen(
         cmd,
@@ -177,7 +195,7 @@ def run(
         wait_for("stopped", 60)
         time.sleep(tail_wait)  # e.g. let the idle unload fire
         send({"cmd": "quit"})
-        p.wait(30)
+        p.wait(120)
         pumper.join(5)  # events after "stopped" (e.g. the idle unload log)
     finally:
         if p.poll() is None:
@@ -206,6 +224,41 @@ def run(
     }
 
 
+def say(text: str, tmp: Path, rate: int = 16000) -> np.ndarray:
+    """``text`` spoken by espeak-ng, 16 kHz int16 (as utils/handsfree_e2e.py)."""
+    import wave
+
+    wav = tmp / "say.wav"
+    subprocess.run(
+        [
+            "espeak-ng",
+            "-v",
+            "en-us",
+            "-s",
+            os.environ.get("WLD_ESPEAK_SPEED", "140"),
+            "-w",
+            str(wav),
+            text,
+        ],
+        check=True,
+    )
+    with wave.open(str(wav)) as w:
+        src = w.getframerate()
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32)
+    step = src / rate
+    return np.interp(np.arange(0, len(a), step), np.arange(len(a)), a).astype("<i2")
+
+
+def utterances(phrases: list[str], gap_s: float) -> np.ndarray:
+    """Phrases spoken one after another, ``gap_s`` of silence between them."""
+    tmp = Path(tempfile.mkdtemp(prefix="wld-say-"))
+    gap = np.zeros(int(gap_s * 16000), "<i2")
+    parts = [np.zeros(8000, "<i2")]
+    for p in phrases:
+        parts += [say(p, tmp), gap]
+    return np.concatenate(parts)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="*")
@@ -215,6 +268,12 @@ def main() -> int:
     ap.add_argument("--stub", type=int, default=None)
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--idle-unload", type=float, default=0.0)
+    ap.add_argument("--model", default=None, help="Whisper model (config 'model')")
+    ap.add_argument("--backend", default="openai", choices=["openai", "anthropic"])
+    ap.add_argument("--screenshot", default="off", help="off | local | always")
+    ap.add_argument("--say", help="utterances spoken by espeak-ng, separated by '|'")
+    ap.add_argument("--gap", type=float, default=2.0, help="silence between --say")
+    ap.add_argument("--shims", metavar="LOG", help="hyprctl/wl-paste/grim shims; log")
     a = ap.parse_args()
     cmd = a.cmd or [str(ROOT / "dist" / "wl-dictate"), "--worker"]
     if len(cmd) == 1:
@@ -233,11 +292,28 @@ def main() -> int:
     ).stdout.strip()
     try:
         extra: dict = {"model_idle_unload_s": a.idle_unload}
+        if a.model:
+            extra["model"] = a.model
         start = "standard"
+        env_extra: dict[str, str] = {}
         if a.stub:
-            extra.update(contextual_cfg(a.stub, not a.no_stream))
+            extra.update(
+                contextual_cfg(a.stub, not a.no_stream, a.backend, a.screenshot)
+            )
             start = "contextual"
-        out = run(cmd, a.mode, a.seconds, a.engine, extra, start)
+            url = f"http://127.0.0.1:{a.stub}/v1/messages"
+            env_extra["WL_DICTATE_ANTHROPIC_URL"] = url
+        if a.shims:
+            from ctx_shims import make_shims
+
+            shim_dir = Path(tempfile.mkdtemp(prefix="wld-shims-"))
+            make_shims(shim_dir, Path(a.shims))
+            env_extra["PATH"] = f"{shim_dir}:{os.environ['PATH']}"
+            env_extra["HYPRLAND_INSTANCE_SIGNATURE"] = ""
+        pcm = utterances(a.say.split("|"), a.gap) if a.say else None
+        out = run(
+            cmd, a.mode, a.seconds, a.engine, extra, start, pcm=pcm, env_extra=env_extra
+        )
         print(json.dumps(out, indent=1))
     finally:
         subprocess.run(["pactl", "unload-module", mod], check=False)

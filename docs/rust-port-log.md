@@ -66,7 +66,7 @@ this and `git log --oneline -20` at the start of every session.
 | batch.py (parakeet-batch session) | rust/wl-dictate src/worker/batch.rs, model.rs recognize | done | a8066ec | wldictate-core::batch flow with the shared capture manager, VAD, Model::recognize (ONNX tokens / parakeet.cpp doc text through parakeet_words::recognize split_long; cloud in CLOUD_CHUNK_S requests), fresh TextFormatter + lexicon fixes, one commit-mode emitter per session. E2E (utils/live_session_e2e.py --engine parakeet-batch, full 61 s clip): commit and screen text identical to the Python worker; decode 0.30 s vs 0.31 s. |
 | handsfree.py (wake word + stop phrase) | rust/wldictate-engines/src/kws_model.rs, rust/wl-dictate src/worker/handsfree.rs | done | 0fec842 | HandsFree controller: background spotter build (sherpa-onnx add-on install, KWS model download + sha256 + .tar.bz2 extract via the pure-Rust bzip2 crate), wake listener thread on the shared capture (emits wake, keeps queued audio), pause/WAKE_KEEP_AUDIO_S, wake_on/off, in-session stop-phrase stream. E2E (utils/handsfree_e2e.py: espeak-ng phrases + clip through a PipeWire null sink, script acts as tray): events, commits and screen identical to the Python worker. |
 | worker.py contextual + model_holder.py (idle unload) | rust/wl-dictate src/worker/{transformer,llm,coord,managed}.rs | done | (this commit) | Contextual mode in the Rust worker: Transformer (profile checks, key resolution, backend pick, screen-context capture, prewarm, history turns) over wldictate-core::transform::{backend,transformer,prompt}; llm.rs is the HTTP/SSE transport (wldictate-engines http/sse) with Python's reply-parse error names; coord.rs is the TransformCoordinator thread/channel shell over core::transform::coordinator (submit, stream, poll, drain, cancel_pending, timeout, notify, history of 4). Idle unload: managed.rs wraps the model in wldictate-engines::model_holder (lock per decode, reload via load_named, touch at session end, maybe_unload between sessions). E2E vs the Python worker, same stub server (utils/llm_stub.py): contextual commits/screen/errors identical (streaming and --no-stream), stub request bodies identical (18 requests, clipboard masked); dead-server run gives the same `transform failed (keeping dictated text): HttpError: ...` errors and plain screen. Idle unload (utils/idle_unload_e2e.py, 3 s): identical log lines. nvidia-smi: after unload the Rust worker drops 3560 -> 274 MiB. Not yet: Whisper (other agent), tray, settings window. |
-| transcriber.py (Whisper) | rust/wldictate-engines src/whisper_cpp.rs + whisper-shim/, rust/wl-dictate worker/{model,load}.rs | **gate failed, disabled** | (this branch) | Whisper on whisper.cpp as a `dlopen` add-on (`libwlwhisper.so`, C shim + CUDA build, 90 MB, not in the main binary: main +25,400 B) instead of whisper-rs static linking (>= +80 MB). Gate on the 320 clips, same model, idle GPU 1 (details docs/rust-whisper-gate.md): small.en (default) WER 4.549 CT2 vs 4.780 cpp (+0.231, FAIL), p50 178.2 vs 150.7 ms; large-v3-turbo 2.662 vs 2.512, p50 174.9 vs 139.3; large-v3 4.794 (CT2 hallucinates trailing phrases) vs 2.309, p50 327.0 vs 257.2. E2E (live_session_e2e --engine whisper): runs, but words differ from Python and show repeats. Worker path off unless WLD_WHISPER_CPP=1 (docs/rust-rewrite.md step 8: owner decides). Not done: add-on pin/hosting, CPU build. |
+| transcriber.py (Whisper) | rust/wldictate-engines src/whisper_cpp.rs + whisper-shim/, rust/wl-dictate worker/{model,load}.rs | **gate failed, disabled** | (this branch) | Whisper on whisper.cpp as a `dlopen` add-on (`libwlwhisper.so`, C shim + CUDA build, 90 MB, not in the main binary: main +25,400 B) instead of whisper-rs static linking (>= +80 MB). Gate on the 320 clips, same model, idle GPU 1 (details docs/rust-whisper-gate.md): small.en (default) WER 4.549 CT2 vs 4.780 cpp (+0.231, FAIL), p50 178.2 vs 150.7 ms; large-v3-turbo 2.662 vs 2.512, p50 174.9 vs 139.3; large-v3 4.794 (CT2 hallucinates trailing phrases) vs 2.309, p50 327.0 vs 257.2. E2E (live_session_e2e --engine whisper): runs, but words differ from Python and show repeats. Gate decision: owner accepted (see Behaviour changes). Not done: add-on pin/hosting, CPU build. |
 | tray.py + tray_menu.py + osd.py | rust/wl-dictate src/tray/ | partial | (this commit) | `wl-dictate` with no arguments is the tray: ksni StatusNotifierItem + dbusmenu (status, start/contextual, wake word, Quick Settings, devices, settings, word fix, log, restart, quit), slint recording pill placed through Hyprland IPC, toggle socket (SO_PEERCRED), worker supervised as `wl-dictate --worker` with exponential backoff and worker.log rotation, config apply via needs_worker_restart. `--settings` / `--wordfix-dialog WORD [RECENT...]` are spawned as own-executable children (still 'not ported' here); config is reloaded when they exit. Not yet the service entry point. E2E (utils/tray_e2e.py, temp XDG dirs, WL_DICTATE_EMIT=stdout): item registered on the watcher, GetLayout labels, start/stop/hold verbs, killed worker restarted, pill screenshot. Binary 53,765,304 bytes; tray RSS 43 MB idle (+worker 57 MB tray after sessions); `--toggle` CLI round trip 7-28 ms. |
 | settings_ui.py + settings_widgets.py + settings_extras.py + settings_schema.py + wordfix_dialog.py | rust/wl-dictate src/settings/, ui/*.slint | done | (rp-settings) | `wl-dictate --settings` and `wl-dictate --wordfix-dialog [WORD...]` in slint (winit Wayland + femtovg, software fonts via fontique). Schema table generated from settings_schema.py (utils/dump_settings_schema.py, fixture tests/fixtures/settings_schema.json); all 8 pages + About, every widget kind (switch, int/float spin with limits/suffix, choice, device/GPU/profile pickers, combo, multi-line list/map/fixes editors), LLM-endpoint editor (add/edit), API key store (mode 600), reset page, live dirty/restart status line, Esc closes, Ctrl+S saves. Save merges the changed paths into a fresh read of config.json and writes via wldictate-io save_to; load-then-save is byte-identical to Python Config.save (utils/dump_config_roundtrip.py fixtures). Real runs under a temp XDG_CONFIG_HOME on the live Hyprland session: every page screenshotted, switch click + Save wrote only the changed key (stdout `{"event":"saved",...}`), word-fix dialog replaced/added a rule. Binary 54,466,720 B vs 42,414,472 B without the UI (+12.05 MB, slint+winit+femtovg+wayland); first frame ~460-650 ms from launch (devices scan ~140-230 ms of it), RSS ~194 MB. |
 
@@ -216,6 +216,27 @@ this and `git log --oneline -20` at the start of every session.
   OverflowError (load crashed); Rust parses it to inf, which the range
   check resets with a warning or, for unchecked fields, stores as inf.
   Not reachable from a hand-written config.
+
+## Behaviour changes (owner-approved)
+
+- Whisper: whisper.cpp accepted as the Whisper engine (owner decision after
+  the gate, docs/rust-whisper-gate.md). `WLD_WHISPER_CPP` is gone: engine
+  `whisper` loads by default in the Rust worker. The default `model` is now
+  `large-v3-turbo` (was `small.en`) in the Rust config defaults and the
+  Python reference (`wldictate/config.py`, `tests/py_reference/config.py`),
+  the README table and the tests that pinned it. The `auto` picker tables are
+  unchanged.
+- Whisper streaming repeated/lost words ("Hamburg Museum Hamburg Museum",
+  "His his watch watch"): whisper.cpp's heuristic token times are up to a
+  second off and it stamps "." at the next segment's start. The streaming
+  engine cuts audio at word ends, so a word ending past the cut was heard and
+  typed again, and a word before it could be dropped. Fixed: the shim enables
+  DTW on the model's alignment heads (ABI 2, `t_dtw`), `whisper_align.rs`
+  turns them into faster-whisper-style word times, punctuation no longer
+  stretches a word. Unknown/distil models fall back to the heuristic times.
+  Cost: DTW needs flash attention off in whisper.cpp (see bench).
+- `hf.rs` falls back to moving/copying the blob when symlinks are refused
+  (exFAT), as huggingface_hub does.
 
 ## Bugs found
 
@@ -621,3 +642,129 @@ every generated input.
     untested); idle CPU/RSS with `persistent_capture` on (benchmark config
     turns it off); Whisper engine; AMD/Vulkan decode; a decode run through
     the binary itself (needs a file-decode entry point).
+- 2026-12-14 (rp-tray2): tray hardening.
+  - Split under the 300-SLOC gate, no behaviour change: `core.rs` 513 -> 263
+    (tests in `core/tests.rs`), `menu.rs` 360 -> 211 (`menu/tests.rs`),
+    `app.rs` 322 -> 210 (`app/control.rs` holds perform/send/prewarm/
+    ensure_worker/start_dictation). Largest tray file now 263 SLOC.
+  - Bug fixed (`spawn.rs`, `msg.rs`, `app.rs`): the tray inherited the
+    helper windows' stdout and only reloaded the config when the window
+    closed. Python applies each save at once (`saved` signal), so a worker
+    restart that a Settings save needs waited for the window to close. The
+    tray now reads the helper's stdout, echoes it, and on
+    `{"event":"saved",..}` (`--settings`) or `{"saved":true,..}`
+    (`--wordfix-dialog`) reloads the config at once (`Msg::ChildSaved`); the
+    reload on exit stays. Unit-tested line parser (`is_saved_line`, 2 tests).
+  - Live e2e, `utils/tray_menu_e2e.py` (35 checks, 35 PASS in the last run):
+    Rust tray beside the running Python service (left untouched, still
+    `active`), temp XDG config/state, a temp runtime dir that symlinks the
+    session sockets (D-Bus, Wayland, Hyprland, PipeWire) but has its own
+    lock/toggle socket, `WL_DICTATE_EMIT=stdout`, `WL_DICTATE_NO_HYPR_SETUP=1`,
+    shim `systemctl`/`xdg-open`/`paplay` first in PATH (Restart/Reload/Open Log
+    are recorded, never executed). Item found on the StatusNotifierWatcher by
+    PID, layout via GetLayout, every item triggered with dbusmenu
+    `Event(id,"clicked",<s "">,0)`:
+    | item | verified effect |
+    |---|---|
+    | Start/Stop Dictation | worker.log `dictation started (standard)`, `listening`, then `stopped`; label flips |
+    | Start/Stop Contextual | same with `(contextual)` |
+    | Wake Word on/off | `hands_free.wake_word` true/false only; worker kept; log `wake word on`, `wake word ready`, `wake word off` |
+    | Engine Parakeet batch / Parakeet | only `engine` changed; worker restarted |
+    | Typing Append only / Live correcting | only `typing.mode`; restarted |
+    | Unload After 5 minutes / Never | only `model_idle_unload_s`; restarted |
+    | Show dictating pill, Start/stop sounds | only `ui.osd` / `ui.sound_cues`; NOT restarted (live paths) |
+    | Keep microphone open, Type while I talk | only `audio.persistent_capture` / `streaming.enabled`; restarted |
+    | Input Device row | `input_device` + `input_device_name` set; worker kept |
+    | Settings… | child `--settings`, window `wl-dictate Settings` in `hyprctl clients`, closed; config edited on disk while open is reloaded on close (worker restarted, menu radio follows); reopens |
+    | Add word fix… | child `--wordfix-dialog` (empty word, no recent), window `Add word fix`, closed, helper prints `{"saved":false,..}` |
+    | Open Log | `xdg-open <state>/worker.log` |
+    | Restart wl-dictate, Reload Devices | `systemctl --user restart wl-dictate.service` (Python's `reload_action` also calls `restart_service`) |
+    | Quit | exit 0, worker gone, socket removed |
+    Restart expectations are Python's `needs_worker_restart` (LIVE_PATHS from
+    `wldictate/settings_schema.py`: wake_word, input_device(_name), lexicon,
+    ui.idle_stop_s/osd/osd_x/osd_y/sound_cues, word_fixes).
+  - RSS after the sessions above: tray 34.8-40.5 MB (two runs), worker
+    1.40 GB (Parakeet loaded, `persistent_capture` toggled during the run).
+  - Hyprland here evaluates `dispatch` as Lua: `hyprctl dispatch closewindow
+    pid:N` is a syntax error; the e2e closes windows with
+    `hl.dsp.window.close({ window = "pid:N" })` (classic form as fallback).
+  - Not verified: a real save inside the Settings window (only the line
+    parser is unit-tested; the e2e cannot press its buttons); word-fix
+    prefill with recent words (no speech was fed); contextual commits;
+    Whisper and Cloud API engine radios (config key not clicked: the
+    worker would restart onto engines this run did not load); the other
+    input-device rows; the pill itself (osd toggled, not screenshotted);
+    Restart actually restarting a service (shimmed on purpose).
+- 2026-12-14 (46): settings window / word-fix dialog parity pass (branch
+  rp-settings2). Compared the PyQt window (offscreen grab of every page,
+  text dump of every widget) with the slint one (grim of every page) under
+  temp configs. Labels, help text, placeholders, choices and suffixes match
+  (schema generated). Differences found and fixed: spin boxes had -/+
+  buttons and an outside suffix (Python hides the buttons, suffix is inside
+  the text, width 160; now Up/Down step); choices were 360 px (now 300);
+  LLM endpoints card had an "Endpoint" label, an inline name field and
+  dividers, and hid fields with no endpoint (now picker + "Add endpoint"
+  on one row, name asked in a prompt like QInputDialog, no dividers, rows
+  always shown); Store API key card had an "API key" label and a 400 px
+  field (now full-width field + button, no label). Real bug: "Add endpoint"
+  and "Store key" pressed ids never matched the handler (the buttons did
+  nothing); ids reworked (button = row id + 1), tests updated. Word-fix
+  dialog: focus now starts in Heard with the cursor at the end of the
+  prefilled word (typed text appends there, as Python's combo does; checked
+  live in both), editable-combo style recent list (button + list) replaces
+  the "Recent" row, Ctrl+Enter saves. Files split: form.rs (form/edit.rs,
+  form/render.rs), schema per page (utils/dump_settings_schema.py writes
+  page_<key>.rs), settings.slint (rows.slint); every file <= 300 lines.
+  Live (debug build, temp HOME, input only while `hyprctl activewindow` was
+  our pid): word-fix recent list click, existing-rule note + prefilled
+  wanted, Ctrl+Enter wrote word_fixes and printed saved=true; settings
+  Up key stepped Trigger threshold 0.15 -> 0.16 and the status line showed
+  1 unsaved change; Whisper-model drop-down list opened. Not verified: Ctrl+S
+  while a field has focus did not save in the live run (not fixed: a
+  candidate edit, matching the control character, was not built because
+  the machine was overloaded); Add endpoint prompt, Store key, About Open
+  buttons and Reset page not exercised live; PyQt sidebar icons, line-edit
+  clear button and wheel stepping not ported; release build and the
+  nice/-j3 clippy/test re-run after the last edits not done. Note for
+  input tests: a top bar layer covers y<~56, so test windows go lower.
+
+## Contextual: Anthropic backend, screenshot capture, revise/history (rp-ctx)
+
+Harness: `utils/ctx_parity.py` runs the Python worker (`utils/py_worker_stub_url.py`,
+main venv) and the Rust release binary through `utils/live_session_e2e.py`
+against `utils/llm_stub.py` (now also the Anthropic Messages API: JSON and the
+`message_start` .. `message_stop` SSE events, faults via `--fault KIND:WORD`),
+with `hyprctl`/`wl-paste`/`grim` PATH shims (`utils/ctx_shims.py`: log argv + the
+Wayland env, answer deterministically, `grim` emits a 3 MB blob) so no real screen
+or clipboard is touched and no screenshot is ever written. Dummy key from env
+(`sk-ant-dummy-e2e`); no real key or .env read. The Anthropic endpoint is
+redirected by `WL_DICTATE_ANTHROPIC_URL` (loopback `http://` only; a Python
+wrapper patches `AnthropicBackend.URL`, the Rust worker reads the variable).
+Compared per run: commits, screen, errors, exit, every stub request (headers,
+body, and a hash of the exact request bytes), and every shim call. A pair is
+rerun when the dictated commits differ (segmentation under machine load).
+
+Results (Python vs Rust): all IDENTICAL
+- Anthropic stream and `--no-stream`, 20 s fixture: 4 requests each (prewarm
+  `max_tokens: 0` + real), 6 shim calls.
+- Screenshot `always` (Anthropic, stream and non-stream) and `local` (OpenAI
+  stub): same hyprctl/wl-paste/grim calls (`grim -s 0.500 -g "10,20 2240x1000" -`),
+  same Wayland env, same image part (base64 hash equal); Anthropic with `local`
+  sends no image and never calls grim; `SHIM_GRIM_FAIL` run: no image, same text.
+- Faults on Anthropic: HTTP 500 (`HttpError: HTTP 500: stub failure`), mid-stream
+  error event (`HttpError: stream error: stub overloaded`), `stop_reason:
+  max_tokens`; same errors, plain text kept on screen.
+- Revise/history (espeak-ng in contextual mode, 8 utterances): "make that shorter"
+  answered `@@REVISE@@ ...` replaces the previous output; history turns (cap 4)
+  appear in later requests; "new line", "press enter", "scratch that", "undo that"
+  executed without an LLM call; Anthropic stream and OpenAI non-stream.
+
+Bug fixed (aba61ec): Rust request bodies went through serde_json (sorted keys,
+compact separators), so they differed byte-wise from Python's `json.dumps`
+(e.g. Anthropic image `source` key order, Content-Length). Bodies are now built in
+insertion order and dumped with `pyjson` (ensure_ascii, `", "` / `": "`).
+
+Not verified: the real `api.anthropic.com` (TLS, real key, prompt-cache hits);
+real grim/Hyprland on the live screen (shims only); ASR missed some espeak
+phrases ("delete that", "copy that" is a no-op on the stdout emitter), so those
+were not driven end to end; Python-side `unicode`/escape cases only unit-tested.

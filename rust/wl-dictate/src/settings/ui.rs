@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -43,7 +44,6 @@ fn row(r: RowView) -> Row {
         on: r.on,
         choices: shared(r.choices),
         index: r.index,
-        suffix: r.suffix.into(),
         placeholder: r.placeholder.into(),
         secret: r.secret,
         caption: r.caption.into(),
@@ -54,6 +54,7 @@ fn group(g: GroupView) -> Group {
     let rows: Vec<Row> = g.rows.into_iter().map(row).collect();
     Group {
         title: g.title.into(),
+        plain: g.plain,
         rows: ModelRc::new(VecModel::from(rows)),
     }
 }
@@ -106,11 +107,40 @@ fn open_path(path: &str) {
     }
 }
 
+/// Show the portal's file dialog off the UI thread; the answer comes back
+/// through the window's `file-picked` callback.
+fn browse(win: &SettingsWindow, start_dir: &str) {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if OPEN.swap(true, Ordering::SeqCst) {
+        return; // one dialog at a time (the portal request token is fixed)
+    }
+    let (weak, dir) = (win.as_weak(), start_dir.to_owned());
+    let spawned = std::thread::Builder::new()
+        .name("file-dialog".into())
+        .spawn(move || {
+            let answer = super::portal::choose_file(&dir);
+            OPEN.store(false, Ordering::SeqCst);
+            match answer {
+                Ok(Some(path)) => {
+                    let _ = weak.upgrade_in_event_loop(move |w| w.invoke_file_picked(path.into()));
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("wl-dictate: file dialog: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        OPEN.store(false, Ordering::SeqCst);
+        eprintln!("wl-dictate: could not start the file dialog: {e}");
+    }
+}
+
 fn apply(win: &SettingsWindow, form: &Shared, effect: Effect) {
     match effect {
         Effect::None => {}
+        Effect::AskName => win.set_prompt_open(true),
         Effect::Rebuild => render(win, form),
         Effect::Open(path) => open_path(&path),
+        Effect::Browse(dir) => browse(win, &dir),
     }
     refresh_status(win, form);
 }
@@ -180,6 +210,16 @@ fn wire_actions(win: &SettingsWindow, form: &Shared) {
     let (w, f) = (win.as_weak(), form.clone());
     win.on_pressed(move |id| {
         let effect = f.borrow_mut().pressed(id);
+        apply(&w.unwrap(), &f, effect);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_prompt_accepted(move |name| {
+        let effect = f.borrow_mut().add_profile(&name);
+        apply(&w.unwrap(), &f, effect);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_file_picked(move |path| {
+        let effect = f.borrow_mut().words_file_picked(&path);
         apply(&w.unwrap(), &f, effect);
     });
     let (w, f) = (win.as_weak(), form.clone());

@@ -1,9 +1,15 @@
 //! Declarative description of every setting (port of
-//! `wldictate/settings_schema.py`; the tables in `data_a`/`data_b` are
-//! generated from it by `utils/dump_settings_schema.py`).
+//! `wldictate/settings_schema.py`; the `page_*` tables are generated from
+//! it by `utils/dump_settings_schema.py`).
 
-mod data_a;
-mod data_b;
+mod page_cloud;
+mod page_contextual;
+mod page_detection;
+mod page_general;
+mod page_handsfree;
+mod page_interface;
+mod page_streaming;
+mod page_typing;
 
 /// What editor a setting gets (`Setting.kind` in Python).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +34,8 @@ pub enum Kind {
     Gpu,
     /// Word fixes, `a -> b` lines.
     Fixes,
+    /// A file path with Open / Browse / Reset buttons.
+    File,
 }
 
 /// One editable value.
@@ -83,8 +91,19 @@ pub struct Page {
 
 /// Every page, in sidebar order.
 pub fn pages() -> impl Iterator<Item = &'static Page> {
-    data_a::PAGES_A.iter().chain(data_b::PAGES_B.iter())
+    PAGES.iter().copied()
 }
+
+static PAGES: [&Page; 8] = [
+    &page_general::PAGE,
+    &page_handsfree::PAGE,
+    &page_typing::PAGE,
+    &page_detection::PAGE,
+    &page_streaming::PAGE,
+    &page_contextual::PAGE,
+    &page_cloud::PAGE,
+    &page_interface::PAGE,
+];
 
 /// Dict settings whose keys are user data, not setting names.
 pub const OPAQUE_MAPS: &[&str] = &["app_hints", "word_fixes"];
@@ -127,6 +146,7 @@ mod tests {
             Kind::Profile => "profile",
             Kind::Gpu => "gpu",
             Kind::Fixes => "fixes",
+            Kind::File => "file",
         }
     }
 

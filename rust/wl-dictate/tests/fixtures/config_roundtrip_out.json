@@ -77,7 +77,9 @@
   },
   "lexicon": {
     "enabled": false,
-    "use_mined": true
+    "use_mined": true,
+    "mined_path": "",
+    "words": []
   },
   "contextual": {
     "enabled": true,

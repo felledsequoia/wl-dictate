@@ -43,3 +43,16 @@ strip = true
 # Per-frame energy math runs on every decode window: speed over size.
 [profile.release.package.wldictate-core]
 opt-level = 3
+
+# Optimized build for tests, benches and e2e runs: same opt-levels as release,
+# no LTO, parallel codegen, incremental. Several times faster to build; ship
+# only `release`. Output: target/fast/. [PA]
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+
+[profile.fast.package.wldictate-core]
+opt-level = 3
