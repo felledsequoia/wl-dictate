@@ -529,8 +529,8 @@ every generated input.
     figure is mostly the live session's endpoint wait, not decode.
     pacat buffering adds ~0.1 s of uncertainty.
   - Context: 1-min load average 8-19 (other agents building/benchmarking
-    on the box). CLI timings were taken in the second
-    full run (1-min load 10.8 at start); the first attempt under load 46 gave
+    on the box). CLI timings come from the second full
+    run (1-min load 10.8 at start); the first attempt under load 46 gave
     `--help` 15 s for the PyInstaller binary and was discarded as
     uncontrolled. GPU 1 was idle (0-1 %, 22 MiB, 3 samples) at the start
     of the full run and at the e2e start; it was busy again (other jobs)

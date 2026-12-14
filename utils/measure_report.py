@@ -73,8 +73,7 @@ def main(argv: list[str]) -> int:
     if "ref" in dec:
         out += [
             "",
-            "| Decode (GPU %s) | ref (onnx-asr, Python) | native (Rust engine) |"
-            % dec["gpu"],
+            f"| Decode (GPU {dec['gpu']}) | ref (onnx-asr, Python) | native (Rust engine) |",
             "|---|---|---|",
         ]
         for sec in ("2", "5", "10", "20"):
