@@ -84,16 +84,21 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         target=lambda: err.extend(x.rstrip("\n") for x in stderr), daemon=True
     ).start()
 
-    def wait_for(ev: str, timeout: float) -> None:
-        end = time.monotonic() + timeout
+    def pump() -> None:
         for line in stdout:
             if line.startswith("{"):
                 e = json.loads(line)
+                e["_t"] = time.monotonic()
                 events.append(e)
-                if e["ev"] == ev:
-                    return
-            if time.monotonic() > end:
-                break
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    def wait_for(ev: str, timeout: float) -> None:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if any(e["ev"] == ev for e in events):
+                return
+            time.sleep(0.005)
         raise RuntimeError(f"no {ev!r} event; got {events[-5:]}")
 
     def send(cmd_: dict) -> None:
@@ -104,6 +109,7 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         wait_for("ready", 120)
         send({"cmd": "start", "mode": "standard", "device_name": "pulse"})
         wait_for("listening", 30)
+        n_before = len(events)
         time.sleep(0.5)
         subprocess.run(
             [
@@ -118,7 +124,9 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
             input=pcm.astype("<i2").tobytes(),
             check=True,
         )
+        t_play_end = time.monotonic()
         time.sleep(3.0)
+        t_stop = time.monotonic()
         send({"cmd": "stop"})
         wait_for("stopped", 60)
         send({"cmd": "quit"})
@@ -127,7 +135,17 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         if p.poll() is None:
             p.kill()
     time.sleep(0.2)
+    stopped = next(e["_t"] for e in events if e["ev"] == "stopped")
     return {
+        "timing": {  # seconds on one monotonic clock, relative to play end
+            "stop_sent": t_stop - t_play_end,
+            "stopped": stopped - t_play_end,
+            "commits": [
+                round(e["_t"] - t_play_end, 3)
+                for e in events[n_before:]
+                if e["ev"] == "commit"
+            ],
+        },
         "commits": [e["text"] for e in events if e["ev"] == "commit"],
         "errors": [e["msg"] for e in events if e["ev"] == "error"],
         "screen": screen(err),
