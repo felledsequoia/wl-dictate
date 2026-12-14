@@ -11,6 +11,8 @@ name = "wl-dictate"
 path = "src/main.rs"
 
 [dependencies]
+libc = "0.2"
+serde_json.workspace = true
 rustix.workspace = true
 wldictate-core.workspace = true
 wldictate-io.workspace = true

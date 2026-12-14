@@ -2,13 +2,15 @@
 //! (port of `wl_dictate.py`; plan step 7 in `docs/rust-rewrite.md`).
 //!
 //! Every flag of the Python entry point is kept, with the same output and
-//! exit codes. The tray and the worker are not ported yet: until they are,
+//! exit codes. The tray is not ported yet and the worker only boots: until they are,
 //! the Python program stays the one the service runs.
 
+mod assets;
 mod cfg;
 mod check_models;
 mod devices;
 mod toggle;
+mod worker;
 
 use std::process::ExitCode;
 
@@ -46,7 +48,7 @@ fn main() -> ExitCode {
         return not_ported("tray");
     };
     match first.as_str() {
-        "--worker" => not_ported("worker"),
+        "--worker" => worker::main(),
         "--toggle" => toggle::main("toggle"),
         "--toggle-contextual" => toggle::main("toggle-contextual"),
         v @ ("--hold-start" | "--hold-start-contextual" | "--hold-stop") => {

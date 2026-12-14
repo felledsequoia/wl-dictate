@@ -147,7 +147,7 @@ fn json(res: &Resources) -> String {
 
 /// `hardware.cuda_available()` without CTranslate2 (the Rust program has
 /// no Whisper add-on): an NVIDIA driver is the signal.
-fn cuda_available() -> bool {
+pub(crate) fn cuda_available() -> bool {
     nvidia_gpu_present(Path::new(NVIDIA_GPUS))
 }
 
@@ -208,7 +208,7 @@ fn tier_lines(res: &Resources) -> Vec<String> {
     lines
 }
 
-fn profiles(cfg: &wldictate_core::config::raw::Map) -> Vec<Profile> {
+pub(crate) fn profiles(cfg: &wldictate_core::config::raw::Map) -> Vec<Profile> {
     map_at(cfg, &["contextual", "profiles"])
         .iter()
         .map(|(k, v)| {

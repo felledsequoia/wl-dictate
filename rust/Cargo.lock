@@ -1554,7 +1554,9 @@ dependencies = [
 name = "wl-dictate"
 version = "1.8.0"
 dependencies = [
+ "libc",
  "rustix",
+ "serde_json",
  "wldictate-core",
  "wldictate-engines",
  "wldictate-io",

@@ -27,3 +27,30 @@ pub fn map_at<'a>(m: &'a Map, path: &[&str]) -> &'a [(wldictate_core::config::ra
         _ => &[],
     }
 }
+
+/// A bool setting; `default` when absent or not a bool.
+pub fn bool_at(m: &Map, path: &[&str], default: bool) -> bool {
+    match at(m, path) {
+        Some(Raw::Bool(b)) => *b,
+        _ => default,
+    }
+}
+
+/// A number setting (int or float); `default` when absent or not a number.
+pub fn f64_at(m: &Map, path: &[&str], default: f64) -> f64 {
+    match at(m, path) {
+        Some(Raw::Float(f)) => *f,
+        Some(Raw::Int(i)) => *i as f64,
+        _ => default,
+    }
+}
+
+/// An optional device index (`input_device`): None when absent, null or
+/// out of range.
+pub fn device_at(m: &Map, path: &[&str]) -> Option<i32> {
+    match at(m, path) {
+        Some(Raw::Int(i)) => i32::try_from(*i).ok(),
+        Some(Raw::Bool(b)) => Some(i32::from(*b)),
+        _ => None,
+    }
+}

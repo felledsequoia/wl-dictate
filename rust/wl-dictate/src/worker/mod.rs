@@ -1,0 +1,401 @@
+//! `wl-dictate --worker` (`wldictate/worker.py`): load the speech model,
+//! report `ready`, then act on the tray's stdin commands until `quit` or
+//! EOF. Startup order, the command loop and the messages are
+//! `wldictate-core::worker::run`; this module supplies the objects.
+//!
+//! Ported so far: startup (config, GPU pin, contextual profile pick, engine
+//! load + warmup, mic pre-open) and the command loop. Dictation sessions,
+//! hands-free wake word, idle model unload and Whisper are not: a start
+//! command reports an error.
+
+mod load;
+mod model;
+
+use std::io::{BufRead, Write};
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use wldictate_core::config::raw::{Map, Raw};
+use wldictate_core::ipc::{self, Command, Device};
+use wldictate_core::pycompat::{py_repr, strip};
+use wldictate_core::worker::capture::{Capture as CaptureT, CaptureManager};
+use wldictate_core::worker::engine::{BATCH_ENGINE, pin_message};
+use wldictate_core::worker::run::{self as core, Boot, Launch, Next, Settings, Worker};
+use wldictate_core::worker::session_join_timeout;
+use wldictate_engines::gpus::{DRM, NVIDIA_INFO, cuda_visible_devices, find, list_gpus};
+use wldictate_engines::hardware::{probe, select_profile};
+use wldictate_io::audio::{self, Capture};
+use wldictate_io::config_file::{legacy_paths, load as load_config};
+
+use crate::cfg::{bool_at, device_at, f64_at, str_at};
+use model::Model;
+
+pub const NOTIFY_TITLE: &str = "Dictation Tool";
+pub const NOTIFY_MS: u32 = 3000;
+/// `hardware._AUTOSELECT_ENV`: "1" turns the contextual profile pick off.
+const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
+const NOT_PORTED: &str = "dictation sessions are not available in the Rust worker yet";
+
+/// parakeet.cpp + Vulkan was loaded: skip C++ static teardown at exit
+/// (ggml's Vulkan cleanup segfaults).
+pub static VULKAN_LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Event lines on stdout, one writer at a time (`_emit`).
+#[derive(Clone, Default)]
+pub struct Out(Arc<Mutex<()>>);
+
+impl Out {
+    pub fn emit(&self, ev: &str, text: Option<&str>, msg: Option<&str>) {
+        let _g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = std::io::stdout().lock();
+        // A closed stdout means the tray is gone; EOF on stdin ends us.
+        let _ = writeln!(out, "{}", ipc::format_event(ev, text, msg));
+        let _ = out.flush();
+    }
+
+    pub fn log(&self, msg: &str) {
+        self.emit("log", None, Some(msg));
+    }
+}
+
+/// The mic stream the capture manager owns.
+pub struct Mic(Capture);
+
+impl CaptureT for Mic {
+    type Err = String;
+    type Device = Option<i32>;
+    fn active(&self) -> Result<bool, String> {
+        Ok(self.0.active())
+    }
+    fn has_name(&self, name: &str) -> Result<bool, String> {
+        Ok(self.0.device_name().as_deref() == Some(name))
+    }
+    fn is_device(&self, device: &Option<i32>) -> Result<bool, String> {
+        Ok(self.0.device() == *device)
+    }
+    fn flush(&self) -> Result<(), String> {
+        self.0.flush();
+        Ok(())
+    }
+    fn stop(&self) -> Result<(), String> {
+        self.0.stop();
+        Ok(())
+    }
+}
+
+fn open_capture(device: &Option<i32>) -> Result<Mic, String> {
+    let c = Capture::new(*device);
+    c.start()?;
+    Ok(Mic(c))
+}
+
+/// A command's device as `int | None` (a bool counts as 0/1).
+fn device_of(d: Option<&Device>) -> Option<i32> {
+    match d? {
+        Device::Int(s) => s.parse().ok(),
+        Device::Bool(b) => Some(i32::from(*b)),
+    }
+}
+
+/// `audio.resolve_device(name)`: an index, or Err (Python's ValueError).
+fn resolve_name(name: &str) -> Result<Option<i32>, String> {
+    if let Ok(i) = name.parse::<i32>() {
+        return Ok(Some(i));
+    }
+    match audio::resolve_name(name) {
+        Ok(Some(i)) => Ok(Some(i)),
+        Ok(None) => Err(format!("no matching input device for: {}", py_repr(name))),
+        Err(e) => Err(format!("cannot query audio devices: {e}")),
+    }
+}
+
+/// Stdin lines to commands; `None` at EOF (the tray died).
+fn read_commands(tx: Sender<Option<Command>>, out: Out) {
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        match ipc::parse_command(&line) {
+            Ok(Some(cmd)) => {
+                if tx.send(Some(cmd)).is_err() {
+                    return;
+                }
+            }
+            Ok(None) if !strip(&line).is_empty() => {
+                out.log(&format!(
+                    "ignoring malformed command: {}",
+                    py_repr(strip(&line))
+                ));
+            }
+            Ok(None) => {}
+            Err(_) => break, // the Python reader stops on a parse exception
+        }
+    }
+    let _ = tx.send(None);
+}
+
+struct Run {
+    cfg: Map,
+    warnings: Vec<String>,
+    out: Out,
+    model: Option<Model>,
+    captures: CaptureManager<Mic>,
+    mic: (Option<i32>, Option<String>),
+    commands: Option<Receiver<Option<Command>>>,
+}
+
+impl Run {
+    fn new(cfg: Map, warnings: Vec<String>) -> Self {
+        let persistent = bool_at(&cfg, &["audio", "persistent_capture"], true);
+        let mic = (
+            device_at(&cfg, &["input_device"]),
+            Some(str_at(&cfg, &["input_device_name"]).to_owned()).filter(|s| !s.is_empty()),
+        );
+        Self {
+            cfg,
+            warnings,
+            out: Out::default(),
+            model: None,
+            captures: CaptureManager::new(persistent),
+            mic,
+            commands: None,
+        }
+    }
+
+    fn set_str(&mut self, path: &[&str], value: &str) {
+        let (last, sections) = path.split_last().expect("non-empty path");
+        let mut cur = &mut self.cfg;
+        for name in sections {
+            match cur.iter_mut().find(|(k, _)| k.text == *name) {
+                Some((_, Raw::Map(m))) => cur = m,
+                _ => return,
+            }
+        }
+        if let Some((_, v)) = cur.iter_mut().find(|(k, _)| k.text == *last) {
+            *v = Raw::str(value);
+        }
+    }
+
+    fn contextual_profiles(&self) -> Vec<wldictate_engines::hardware::Profile> {
+        crate::check_models::profiles(&self.cfg)
+    }
+}
+
+impl Boot for Run {
+    type Err = String;
+    fn log(&mut self, msg: String) -> Result<(), String> {
+        self.out.log(&msg);
+        Ok(())
+    }
+    fn config_warnings(&mut self) -> Result<Vec<String>, String> {
+        Ok(std::mem::take(&mut self.warnings))
+    }
+    fn pin_gpu(&mut self) -> Result<(), String> {
+        let pci = str_at(&self.cfg, &["gpu"]).to_owned();
+        if pci.is_empty() {
+            return Ok(());
+        }
+        let gpus = list_gpus(Path::new(DRM), Path::new(NVIDIA_INFO));
+        let Some(gpu) = find(&pci, &gpus) else {
+            self.out.log(&pin_message(Err(&pci)));
+            self.set_str(&["gpu"], "");
+            return Ok(());
+        };
+        // SAFETY: boot runs before any other thread of this process starts.
+        unsafe {
+            std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+            std::env::set_var("CUDA_VISIBLE_DEVICES", cuda_visible_devices(gpu, &gpus));
+        }
+        self.out.log(&pin_message(Ok(&gpu.label())));
+        Ok(())
+    }
+    fn autoselect_profile(&mut self) -> Result<Vec<String>, String> {
+        if !bool_at(&self.cfg, &["contextual", "auto_select"], true)
+            || std::env::var(AUTOSELECT_ENV).as_deref() == Ok("1")
+        {
+            return Ok(vec![]);
+        }
+        let current = str_at(&self.cfg, &["contextual", "profile"]).to_owned();
+        let (chosen, reason) = select_profile(&current, &self.contextual_profiles(), &probe());
+        let Some(reason) = reason else {
+            return Ok(vec![]);
+        };
+        self.set_str(&["contextual", "profile"], &chosen);
+        Ok(vec![reason])
+    }
+    fn load_engine(&mut self) -> Result<Option<String>, String> {
+        let out = self.out.clone();
+        let (m, engine) = load::load_engine(&mut load::Host::new(&self.cfg, &out))?;
+        self.model = m;
+        Ok(self.model.is_some().then_some(engine))
+    }
+    fn set_engine(&mut self, engine: &str) -> Result<(), String> {
+        self.set_str(&["engine"], engine);
+        Ok(())
+    }
+    fn manage_model(&mut self, _engine: &str, _idle_unload: bool) -> Result<(), String> {
+        if f64_at(&self.cfg, &["model_idle_unload_s"], 0.0) > 0.0 {
+            self.out
+                .log("model_idle_unload_s: idle unload is not available in the Rust worker yet");
+        }
+        Ok(())
+    }
+    fn emit_ready(&mut self) -> Result<(), String> {
+        self.out.emit("ready", None, None);
+        Ok(())
+    }
+    fn resolve_mic(&mut self) -> Result<(), String> {
+        let name = str_at(&self.cfg, &["input_device_name"]).to_owned();
+        if !name.is_empty() {
+            let fallback = self.mic.0;
+            self.mic.0 = self.resolve_by_name(&name, fallback)?;
+        }
+        Ok(())
+    }
+    fn preopen(&mut self) -> Result<bool, String> {
+        if !bool_at(&self.cfg, &["audio", "persistent_capture"], true) {
+            return Ok(false);
+        }
+        let (device, name) = self.mic.clone();
+        self.captures
+            .acquire(&device, name.as_deref(), true, open_capture)?;
+        Ok(true)
+    }
+    fn start_inputs(&mut self) -> Result<(), String> {
+        if bool_at(&self.cfg, &["hands_free", "wake_word"], false) {
+            self.out
+                .log("hands_free.wake_word: the wake word is not available in the Rust worker yet");
+        }
+        let (tx, rx) = channel();
+        let out = self.out.clone();
+        std::thread::Builder::new()
+            .name("stdin-reader".into())
+            .spawn(move || read_commands(tx, out))
+            .map_err(|e| e.to_string())?;
+        self.commands = Some(rx);
+        Ok(())
+    }
+}
+
+impl Worker for Run {
+    type Err = String;
+    type D = Option<i32>;
+    type T = ();
+    fn transform_unavailable(&self, _e: &String) -> bool {
+        true
+    }
+    fn log(&mut self, msg: String) -> Result<(), String> {
+        self.out.log(&msg);
+        Ok(())
+    }
+    fn emit_error(&mut self, msg: String) -> Result<(), String> {
+        self.out.emit("error", None, Some(&msg));
+        Ok(())
+    }
+    fn notify(&mut self, msg: String) -> Result<(), String> {
+        wldictate_io::notify::notify(&msg, NOTIFY_TITLE, NOTIFY_MS);
+        Ok(())
+    }
+    fn next(&mut self, timeout: f64) -> Result<Next<Option<i32>>, String> {
+        let rx = self.commands.as_ref().ok_or("stdin reader not started")?;
+        let cmd = match rx.recv_timeout(Duration::from_secs_f64(timeout)) {
+            Ok(Some(c)) => c,
+            Err(RecvTimeoutError::Timeout) => return Ok(Next::Empty),
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => return Ok(Next::Quit),
+        };
+        Ok(match cmd.cmd.as_str() {
+            "quit" => Next::Quit,
+            "stop" => Next::Stop,
+            "wake_on" | "wake_off" => Next::Wake(cmd.cmd == "wake_on"),
+            "start" => Next::Start {
+                device: device_of(cmd.device.as_ref()),
+                mode: cmd.mode,
+                device_name: cmd.device_name,
+            },
+            _ => Next::Other,
+        })
+    }
+    fn session_running(&mut self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn idle(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_wake(&mut self, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn has_session(&mut self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn stop_and_join(&mut self, _timeout: f64) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn reap(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn make_transformer(&mut self) -> Result<(), String> {
+        Err("not available in the Rust worker yet".into())
+    }
+    fn resolve_by_name(
+        &mut self,
+        name: &str,
+        fallback: Option<i32>,
+    ) -> Result<Option<i32>, String> {
+        let out = self.out.clone();
+        let shown = fallback.map_or_else(|| "None".to_owned(), |d| d.to_string());
+        let mut host = load::Host::new(&self.cfg, &out);
+        wldictate_core::worker::engine::resolve_by_name(&mut host, name, fallback, &shown, |_| {
+            resolve_name(name)
+        })
+    }
+    fn set_mic(&mut self, device: &Option<i32>, name: Option<&str>) -> Result<(), String> {
+        self.mic = (*device, name.map(str::to_owned));
+        Ok(())
+    }
+    fn pause_wake(&mut self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn start(&mut self, _launch: Launch<Option<i32>, ()>) -> Result<(), String> {
+        self.out.emit("error", None, Some(NOT_PORTED));
+        Ok(())
+    }
+    fn shutdown_captures(&mut self) -> Result<(), String> {
+        self.captures.shutdown()
+    }
+}
+
+fn run() -> Result<u8, String> {
+    let loaded = load_config(&legacy_paths());
+    let mut r = Run::new(loaded.config, loaded.warnings);
+    let contextual = bool_at(&r.cfg, &["contextual", "enabled"], false);
+    if !core::boot(&mut r, contextual)? {
+        return Ok(1);
+    }
+    let engine = str_at(&r.cfg, &["engine"]);
+    let s = Settings {
+        contextual_enabled: contextual,
+        batch_engine: engine == BATCH_ENGINE,
+        join_timeout_s: session_join_timeout(
+            f64_at(&r.cfg, &["contextual", "timeout_s"], 10.0),
+            engine == BATCH_ENGINE,
+        ),
+    };
+    core::command_loop(&mut r, &s)?;
+    Ok(0)
+}
+
+pub fn main() -> ExitCode {
+    let code = run().unwrap_or_else(|e| {
+        Out::default().emit("error", None, Some(&format!("worker crashed: {e}")));
+        1
+    });
+    wldictate_io::notify::flush(Duration::from_secs(2));
+    if VULKAN_LOADED.load(Ordering::SeqCst) {
+        let _ = std::io::stdout().flush();
+        // SAFETY: ends the process without running C++ static destructors.
+        unsafe { libc::_exit(i32::from(code)) };
+    }
+    ExitCode::from(code)
+}
