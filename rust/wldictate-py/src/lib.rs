@@ -26,6 +26,7 @@ mod model_holder;
 mod notify;
 mod parakeet;
 mod parakeet_cpp;
+mod parakeet_words;
 mod phonetic;
 mod render;
 mod single_instance;
@@ -60,6 +61,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     model_holder::register(m)?;
     parakeet::register(m)?;
     parakeet_cpp::register(m)?;
+    parakeet_words::register(m)?;
     commands::register(m)?;
     config::register(m)?;
     config_file::register(m)?;

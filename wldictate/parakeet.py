@@ -18,7 +18,6 @@ and built-in punctuation/capitalization.
 from __future__ import annotations
 
 import json
-import math
 import os
 import time
 from pathlib import Path
@@ -27,35 +26,42 @@ from typing import Any
 import numpy as np
 
 from wldictate_native import BATCH_DECODE_BUDGET_S as _BATCH_DECODE_BUDGET_S
+from wldictate_native import (
+    PARAKEET_MAX_CHUNK_S,
+    PARAKEET_PAD_BUCKET_S,
+    PARAKEET_SPLIT_SEARCH_S,
+    PARAKEET_WARM_MAX_S,
+    parakeet_drop_trailing_stop,
+    parakeet_split_points,
+    parakeet_tokens_to_words,
+    parakeet_transcribe,
+)
 
-from .coverage import MAX_UNCOVERED_S, lost_speech
+from .coverage import MAX_UNCOVERED_S  # noqa: F401 - asserted equal in tests
 from .transcriber import SAMPLE_RATE, Transcriber, Word
 
 PARAKEET_DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
 _CUDA_EP = "CUDAExecutionProvider"
 # Parakeet uses full attention: memory grows with input length, so long
 # recordings are decoded in chunks cut at the quietest point near the limit.
-MAX_CHUNK_S = 120.0
-SPLIT_SEARCH_S = 20.0
-_QUIET_WINDOW = SAMPLE_RATE // 10  # 0.1 s energy windows for split search
+# The transcribe/split logic and its constants live in Rust
+# (wldictate-core::parakeet_words).
+MAX_CHUNK_S: float = PARAKEET_MAX_CHUNK_S
+SPLIT_SEARCH_S: float = PARAKEET_SPLIT_SEARCH_S
 # Upper bound for decoding one recording, used by the worker's join timeout
 # (CPU worst case: RTF ~0.06, so 10 min of audio ≈ 36 s). Defined in Rust
 # (wldictate-core::worker) next to the join timeout that uses it.
 BATCH_DECODE_BUDGET_S: float = _BATCH_DECODE_BUDGET_S
-# Encoder frame: 10 ms feature step x 8 subsampling.
-_FRAME_S = 0.08
-# Silent leads for the shifted retry variants (two and four encoder frames).
-_RETRY_LEADS_S = (0.16, 0.32)
 # Live decodes are zero-padded up to a multiple of this. onnxruntime's CUDA
 # encoder runs ~4x slower whenever the input shape differs from the previous
 # call (measured: 118 ms median on a growing window vs 41 ms bucketed); the
 # live window grows ~0.5 s per decode, so 2 s buckets keep shapes repeating.
 # Trailing silence does not change the transcript (LibriSpeech 320 clips:
 # WER 2.36 % unpadded vs 2.31 % padded).
-PAD_BUCKET_S = 2.0
+PAD_BUCKET_S: float = PARAKEET_PAD_BUCKET_S
 # Bucket shapes warmed at load: a force-trimmed buffer (2 x max_buffer_s)
 # plus trim context and join, plus the one-bucket-longer retry shape.
-WARM_MAX_S = 24.0
+WARM_MAX_S: float = PARAKEET_WARM_MAX_S
 
 
 class _Text:
@@ -189,19 +195,7 @@ class ParakeetTranscriber(Transcriber):
         """
         if self._timestamped is None:
             raise RuntimeError("model not loaded")
-        best: tuple[float, int, list[Word]] | None = None
-        for padded, lead_s in _decode_variants(audio):
-            words = [w.rebased(lead_s) for w in self._words(padded)]
-            lost = lost_speech(audio, words)
-            if lost <= MAX_UNCOVERED_S:
-                best = (lost, -len(words), words)
-                break
-            if best is None or (lost, -len(words)) < best[:2]:
-                best = (lost, -len(words), words)
-        words = best[2] if best is not None else []
-        if not final:
-            words = drop_trailing_stop(words)
-        return words
+        return [Word(*w) for w in parakeet_transcribe(audio, final, self._words)]
 
     def _words(self, audio: np.ndarray) -> list[Word]:
         result = self._timestamped.recognize(audio, sample_rate=SAMPLE_RATE)
@@ -211,17 +205,6 @@ class ParakeetTranscriber(Transcriber):
             result.end_timestamps,
             result.logprobs,
         )
-
-
-def _decode_variants(audio: np.ndarray):
-    """(input, lead seconds) to try in order: the bucketed input, then
-    shapes the collapse is not tied to; one more bucket of tail silence, or
-    a short silent lead (shifts every frame boundary). All bucketed: an
-    unwarmed input shape costs ~0.5 s on the CUDA EP."""
-    yield pad_to_bucket(audio), 0.0
-    yield np.pad(pad_to_bucket(audio), (0, int(PAD_BUCKET_S * SAMPLE_RATE))), 0.0
-    for lead_s in _RETRY_LEADS_S:
-        yield pad_to_bucket(np.pad(audio, (int(lead_s * SAMPLE_RATE), 0))), lead_s
 
 
 def pad_to_bucket(audio: np.ndarray, bucket_s: float = PAD_BUCKET_S) -> np.ndarray:
@@ -237,24 +220,8 @@ def drop_trailing_stop(words: list[Word]) -> list[Word]:
     """Remove a single trailing '.' (not an ellipsis) from the last word."""
     if not words:
         return words
-    last = words[-1]
-    text = last.text.rstrip()
-    if not text.endswith(".") or text.endswith(".."):
-        return words
-    stripped = text[:-1]
-    if not stripped.strip():
-        return words[:-1]
-    return [*words[:-1], Word(stripped, last.start, last.end, last.prob)]
-
-
-def _quietest(audio: np.ndarray, lo: int, hi: int) -> int:
-    """Sample index at the centre of the lowest-energy window in [lo, hi)."""
-    n = (hi - lo) // _QUIET_WINDOW
-    if n < 1:
-        return hi
-    windows = audio[lo : lo + n * _QUIET_WINDOW].reshape(n, _QUIET_WINDOW)
-    best = int(np.argmin(np.mean(windows * windows, axis=1)))
-    return lo + best * _QUIET_WINDOW + _QUIET_WINDOW // 2
+    out = parakeet_drop_trailing_stop([(w.text, w.start, w.end, w.prob) for w in words])
+    return [*words[: len(out) - 1], Word(*out[-1])] if out else []
 
 
 def split_long(
@@ -262,16 +229,8 @@ def split_long(
 ) -> list[np.ndarray]:
     """Cut audio longer than ``max_s`` at the quietest point of the last
     ``search_s`` before each limit, so cuts land in pauses, not words."""
-    max_n = int(max_s * SAMPLE_RATE)
-    search_n = min(int(search_s * SAMPLE_RATE), max_n // 2)
-    chunks: list[np.ndarray] = []
-    start = 0
-    while len(audio) - start > max_n:
-        cut = _quietest(audio, start + max_n - search_n, start + max_n)
-        chunks.append(audio[start:cut])
-        start = cut
-    chunks.append(audio[start:])
-    return chunks
+    cuts = parakeet_split_points(_f32(audio), max_s, search_s)
+    return np.split(audio, cuts) if cuts else [audio]
 
 
 def tokens_to_words(
@@ -287,31 +246,9 @@ def tokens_to_words(
     Whisper's " length.". Word prob = exp(mean token logprob); word end =
     end of its last non-punctuation token (at most one frame long).
     """
-    words: list[Word] = []
-    group: list[int] = []
-
-    def flush() -> None:
-        if not group:
-            return
-        text = "".join(tokens[i] for i in group)
-        # End at the last spoken token: TDT emits punctuation late (often
-        # inside the following silence), and the live engine splits its
-        # audio-context words from new words on word END.
-        spoken = [i for i in group if any(c.isalnum() for c in tokens[i])] or group
-        last = spoken[-1]
-        # A TDT end time is the start of the next decoding step, which can
-        # skip up to 4 frames into the following word: cap it at one frame.
-        end = starts[last] + _FRAME_S
-        if ends:
-            end = min(ends[last], end)
-        lps = [logprobs[i] for i in group] if logprobs else [0.0]
-        prob = math.exp(sum(lps) / len(lps))
-        words.append(Word(text, starts[group[0]], end, prob))
-        group.clear()
-
-    for i, tok in enumerate(tokens):
-        if tok[:1].isspace():
-            flush()
-        group.append(i)
-    flush()
-    return [w for w in words if w.text.strip()]
+    return [
+        Word(*w)
+        for w in parakeet_tokens_to_words(
+            tokens, starts, ends or None, logprobs or None
+        )
+    ]

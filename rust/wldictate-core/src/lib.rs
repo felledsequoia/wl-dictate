@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod lexicon;
 pub mod lexicon_live;
 pub mod npcompat;
+pub mod parakeet_words;
 pub mod phonetic;
 pub mod pycompat;
 pub mod pyjson;
