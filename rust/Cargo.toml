@@ -1,9 +1,9 @@
 # wl-dictate Rust workspace (plan: docs/rust-rewrite.md, harness:
-# docs/rust-port-harness.md). wl-dictate-toggle stays a standalone crate:
-# Hyprland binds point at rust/wl-dictate-toggle/target/release/.
+# docs/rust-port-harness.md). wl-dictate-toggle stays a standalone crate (a
+# tiny, fast bind target; `wl-dictate --toggle` does the same job).
 [workspace]
 resolver = "3"
-members = ["wldictate-core", "wldictate-io", "wldictate-engines", "wldictate-py", "wl-dictate"]
+members = ["wldictate-core", "wldictate-io", "wldictate-engines", "wl-dictate"]
 exclude = ["wl-dictate-toggle"]
 
 [workspace.package]
@@ -13,7 +13,6 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
 notify-rust = "4.19.0"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
