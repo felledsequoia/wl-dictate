@@ -7,7 +7,7 @@ afterwards with `word_fixes`?
 **Verdict: don't ship. Keep post-recognition fixes.** Boosting only matches
 them when pushed so hard that normal speech starts to break.
 
-## What was built (prototype only, `utils/`)
+## What was built (prototype only, `utils/`; removed with the Python program, recover with `git show python-final:utils/<file>`, see docs/python-removal.md)
 
 - `word_boost.py` — greedy TDT decoder for onnx-asr with a token trie of
   the wanted words. A token that continues (or starts) a wanted word gets
@@ -83,6 +83,6 @@ C++ decoder. Not worth it given the result above.
   two-stage boosting with small bonus (w≈4) on top of the fixes, and
   evaluate with a real voice, not espeak.
 
-Reproduce: `utils/word_boost_clips.py OUT`, then
+Reproduce (at tag `python-final`): `utils/word_boost_clips.py OUT`, then
 `WB_TWO_STAGE=1 utils/word_boost_eval.py OUT <libri_dir> res.json`
 (`WB_CPU=1` for CPU).

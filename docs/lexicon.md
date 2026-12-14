@@ -13,7 +13,7 @@ Off by default. Turn it on in Settings (*Personal lexicon*)
 1. The "wanted" side of your Word fixes.
 2. `contextual.vocabulary`.
 3. Words mined from your own text: Hermes chat messages, Obsidian vaults and git
-   commit subjects. Run `uv run python utils/mine_lexicon.py`. It writes
+   commit subjects. Run `python3 utils/mine_lexicon.py`. It writes
    `~/.local/share/wl-dictate/lexicon.txt` (mode 0600), prints counts only, and
    never writes into the repo. Ordinary English, emails, URLs, paths, hashes and
    one-off typos are dropped; a word needs 3+ uses in 2+ documents. Reads the
@@ -64,7 +64,7 @@ say now keeps it (WER 4.93% -> 5.21% terms only, 5.75% -> 6.03% with mined).
 - espeak-ng speech is a proxy for your voice. A sibling run of other espeak
   clips found plain Parakeet at 18.6% WER, 35.5% term accuracy; this set is
   easier (7.95%, 60.9%), so compare only the with/without delta.
-- The 25 terms are listed in `utils/eval_lexicon.py`, so that run is
+- The 25 terms were listed in `utils/eval_lexicon.py` (removed with the Python program; `git show python-final:utils/eval_lexicon.py`, see docs/python-removal.md), so that run is
   optimistic; the mined-only gain (no hand-made list) is the realistic floor.
 - Mined entries can compete: adding 3000 words cost ~0.9 point of jargon WER
   against terms alone (equal-score entries cancel each other out).
@@ -74,4 +74,4 @@ say now keeps it (WER 4.93% -> 5.21% terms only, 5.75% -> 6.03% with mined).
 - `wldictate/data/common_words.txt` (50k words, 409 KB, from `wordfreq`) is the
   filter for mining and protection. Protection uses the top 25k; mining needs
   the full 50k so rarer ordinary words are not mined as "yours". Eval:
-  `utils/eval_lexicon.py` (transcribe, then score).
+  `utils/eval_lexicon.py` (transcribe, then score) (removed with the Python program; `git show python-final:utils/eval_lexicon.py`, see docs/python-removal.md).
