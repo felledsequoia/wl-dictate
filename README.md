@@ -88,14 +88,25 @@ clean, 3.16 % hard, 2.29 % dictation-style. Whisper large-v3-turbo 1.64 %,
 
 ## Using it
 
-- **Ctrl+Alt+F** starts and stops dictation.
-- **Ctrl+Alt+Tab** is push-to-talk: hold to speak, release to finish.
-- **Ctrl+Alt+D** starts contextual dictation (only when it is enabled).
-- Or say the wake phrase (see [Hands-free](#hands-free)).
+Hotkeys are set in the app, under Settings > Interface > Hotkeys: one key for
+dictation and one for contextual dictation (only bound while that is enabled).
+Press **Set…** and then the new keys (for example just **Pause**), type a combo
+such as `CTRL + ALT + F`, or **Clear** to turn one off. Each key has a
+behaviour: **Toggle** (press to start, press to stop) or **Hold to talk**
+(dictate while held, release to stop). Defaults: Ctrl+Alt+F toggles dictation,
+Ctrl+Alt+D toggles contextual dictation. Saving applies at once, no restart.
+The tray tells you the active keys when it starts and when you change them,
+and each dictation notice says how to stop with the key you chose.
 
-On Hyprland the tray adds these binds for you if the keys are free. On other
-compositors, bind `wl-dictate --toggle` (or `--toggle-contextual`,
-`--hold-start` / `--hold-stop`) yourself.
+Or say the wake phrase (see [Hands-free](#hands-free)).
+
+On Hyprland the tray binds the keys itself at start, while it runs, and again
+after every Hyprland config reload. Nothing goes into your Hyprland config. It
+works with the Lua config of Hyprland 0.55 and later and with `hyprland.conf`.
+A key you already bound to something else is left alone, with a notice. Outside
+Hyprland the hotkeys are not available yet (Settings says so). Manual binds are
+optional; on other compositors bind `wl-dictate --toggle` (or
+`--toggle-contextual`, `--hold-start` / `--hold-stop`) yourself.
 
 For instant key presses, bind `wl-dictate-toggle` instead (same flags, for
 example `wl-dictate-toggle --toggle`). It is a 0.3 MB program with no
@@ -448,11 +459,10 @@ systemctl --user enable --now wl-dictate.service
 If it can't find the display, run this once from your session:
 `systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR`.
 
-Hyprland:
+Hyprland (the hotkeys need no bind lines; this only starts the service):
 
 ```ini
 exec = systemctl --user start wl-dictate.service
-bind = CTRL ALT, f, exec, wl-dictate-toggle --toggle
 ```
 
 Logs: `journalctl --user -u wl-dictate -f` and

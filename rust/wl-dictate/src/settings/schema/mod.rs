@@ -36,6 +36,8 @@ pub enum Kind {
     Fixes,
     /// A file path with Open / Browse / Reset buttons.
     File,
+    /// A Hyprland key combo with Set… (capture) and Clear buttons.
+    Hotkey,
 }
 
 /// One editable value.
@@ -147,6 +149,7 @@ mod tests {
             Kind::Gpu => "gpu",
             Kind::Fixes => "fixes",
             Kind::File => "file",
+            Kind::Hotkey => "hotkey",
         }
     }
 

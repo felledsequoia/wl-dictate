@@ -10,6 +10,7 @@ use ksni::blocking::{Handle, TrayMethods};
 use wldictate_core::config::raw::Map;
 use wldictate_io::config_file::{self, legacy_paths, socket_path};
 
+use super::binds::{HotkeyBackend, backend_for_session};
 use super::core::{Core, Mode};
 use super::item::TrayItem;
 use super::menu::{self, Action, Device};
@@ -40,6 +41,9 @@ pub struct App {
     restart_at: Option<Instant>,
     pub children: [bool; 2],
     socket: Option<std::path::PathBuf>,
+    pub hotkeys: Box<dyn HotkeyBackend>,
+    /// The settings window is capturing a key: our binds are lifted.
+    pub capturing: bool,
 }
 
 impl App {
@@ -48,6 +52,7 @@ impl App {
         for w in &loaded.warnings {
             eprintln!("config: {w}");
         }
+        let hotkeys = backend_for_session(tx.clone());
         let core = Core::new(view::live(&loaded.config), Instant::now());
         let pill = Pill::new(ui_ok && view::flag(&loaded.config, "ui.osd"));
         Self {
@@ -64,6 +69,8 @@ impl App {
             restart_at: None,
             children: [false; 2],
             socket: None,
+            hotkeys,
+            capturing: false,
         }
     }
 
@@ -75,7 +82,7 @@ impl App {
         if self.pill.enabled {
             hyprland::ensure_osd_rules();
         }
-        hyprland::ensure_binds(view::flag(&self.config, "contextual.enabled"));
+        self.sync_binds(Some("Hotkeys"));
         self.devices = mic::devices();
         // At login the bar (the StatusNotifierWatcher) can start after us:
         // wait for it and register when it appears, instead of giving up. [REH]
@@ -151,6 +158,8 @@ impl App {
             Msg::Action(a) => return self.action(a),
             Msg::ChildSaved => self.reload_from_disk(),
             Msg::ChildExited(kind) => self.child_exited(kind),
+            Msg::ConfigReloaded => self.rebind_after_reload(),
+            Msg::HotkeyCapture(on) => self.set_capturing(on),
             Msg::Signal => return false,
             Msg::Event(..) | Msg::Exit(..) => {} // a worker we already replaced
         }
@@ -221,11 +230,15 @@ impl App {
     fn child_exited(&mut self, kind: Child) {
         self.children[kind as usize] = false;
         self.reload_from_disk();
+        if kind == Child::Settings {
+            self.set_capturing(false);
+        }
     }
 
     /// `cleanup`: stop dictating, quit the worker, free the socket.
     fn cleanup(&mut self) {
         self.core.shutting_down = true;
+        self.hotkeys.clear();
         let acts = self.core.stop();
         self.perform(acts);
         if let Some(p) = self.socket.take() {

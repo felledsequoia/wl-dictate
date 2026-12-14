@@ -82,7 +82,7 @@ impl Field {
                 Val::Num(self.fit(raw.and_then(Raw::as_number).unwrap_or(0.0)))
             }
             Kind::Choice | Kind::Device | Kind::Profile | Kind::Gpu => Val::Pick(self.pick(raw)),
-            Kind::Str | Kind::File | Kind::Combo | Kind::Text => {
+            Kind::Str | Kind::File | Kind::Combo | Kind::Text | Kind::Hotkey => {
                 Val::Text(raw.map_or("", Raw::as_str).into())
             }
             Kind::List => Val::Text(match raw {

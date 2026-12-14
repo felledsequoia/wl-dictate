@@ -18,6 +18,10 @@ pub enum Msg {
     ChildExited(Child),
     /// A helper window reported a save while still open.
     ChildSaved,
+    /// Hyprland reloaded its config (our runtime binds are gone).
+    ConfigReloaded,
+    /// The settings window started / finished capturing a hotkey.
+    HotkeyCapture(bool),
     /// SIGINT / SIGTERM.
     Signal,
 }

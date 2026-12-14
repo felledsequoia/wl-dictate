@@ -81,6 +81,12 @@
     "mined_path": "",
     "words": []
   },
+  "hotkeys": {
+    "dictation": "CTRL + ALT + F",
+    "dictation_mode": "toggle",
+    "contextual": "CTRL + ALT + D",
+    "contextual_mode": "toggle"
+  },
   "contextual": {
     "enabled": true,
     "profile": "mine",

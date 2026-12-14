@@ -59,6 +59,15 @@ pub fn is_saved_line(line: &str) -> bool {
         || o.get("saved").and_then(|v| v.as_bool()) == Some(true)
 }
 
+/// `{"event":"capture","on":true}` from `--settings`: the window is waiting
+/// for a hotkey press (`on`), or stopped waiting.
+pub fn capture_line(line: &str) -> Option<bool> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    (v.get("event")?.as_str()? == "capture")
+        .then(|| v.get("on")?.as_bool())
+        .flatten()
+}
+
 /// Run a helper window; each save it reports is announced as it happens
 /// ([`Msg::ChildSaved`], like Python's `saved` signal), and the end too.
 pub fn wait_for(cmd: &mut Command, kind: Child, tx: Sender<Msg>) -> std::io::Result<()> {
@@ -71,6 +80,9 @@ pub fn wait_for(cmd: &mut Command, kind: Child, tx: Sender<Msg>) -> std::io::Res
             if is_saved_line(&line) {
                 let _ = tx.send(Msg::ChildSaved);
             }
+            if let Some(on) = capture_line(&line) {
+                let _ = tx.send(Msg::HotkeyCapture(on));
+            }
         }
         let _ = child.wait();
         let _ = tx.send(Msg::ChildExited(kind));
@@ -80,7 +92,18 @@ pub fn wait_for(cmd: &mut Command, kind: Child, tx: Sender<Msg>) -> std::io::Res
 
 #[cfg(test)]
 mod tests {
-    use super::is_saved_line;
+    use super::{capture_line, is_saved_line};
+
+    #[test]
+    fn capture_lines() {
+        assert_eq!(capture_line(r#"{"event":"capture","on":true}"#), Some(true));
+        assert_eq!(
+            capture_line(r#"{"event":"capture","on":false}"#),
+            Some(false)
+        );
+        assert_eq!(capture_line(r#"{"event":"saved"}"#), None);
+        assert_eq!(capture_line("nope"), None);
+    }
 
     #[test]
     fn settings_and_wordfix_save_lines() {

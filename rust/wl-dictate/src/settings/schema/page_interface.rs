@@ -3,39 +3,84 @@
 
 use super::{DEFAULT, Group, Kind, Page, Setting};
 
+/// How a hotkey drives dictation.
+const MODES: &[(&str, &str)] = &[
+    ("toggle", "Toggle (press to start, press to stop)"),
+    ("hold", "Hold to talk (release to stop)"),
+];
+
 pub static PAGE: Page = Page {
     key: "interface",
     title: "Interface",
     subtitle: "Indicators, sounds and auto-stop",
-    groups: &[Group {
-        title: "Feedback",
-        settings: &[
-            Setting {
-                path: "ui.osd",
-                label: "Show the dictating pill",
-                kind: Kind::Bool,
-                live: true,
-                ..DEFAULT
-            },
-            Setting {
-                path: "ui.sound_cues",
-                label: "Play start/stop sounds",
-                kind: Kind::Bool,
-                live: true,
-                ..DEFAULT
-            },
-            Setting {
-                path: "ui.idle_stop_s",
-                label: "Auto-stop after silence",
-                kind: Kind::Float,
-                maximum: 3600.0,
-                step: 15.0,
-                decimals: 0,
-                suffix: " s",
-                special_zero: "Never",
-                live: true,
-                ..DEFAULT
-            },
-        ],
-    }],
+    groups: &[
+        Group {
+            title: "Hotkeys",
+            settings: &[
+                Setting {
+                    path: "hotkeys.dictation",
+                    label: "Dictation key",
+                    kind: Kind::Hotkey,
+                    help: "Works anywhere in Hyprland. No Hyprland config needed.",
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "hotkeys.dictation_mode",
+                    label: "Dictation behaviour",
+                    kind: Kind::Choice,
+                    choices: MODES,
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "hotkeys.contextual",
+                    label: "Contextual dictation key",
+                    kind: Kind::Hotkey,
+                    help: "Only bound while contextual dictation is enabled.",
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "hotkeys.contextual_mode",
+                    label: "Contextual behaviour",
+                    kind: Kind::Choice,
+                    choices: MODES,
+                    live: true,
+                    ..DEFAULT
+                },
+            ],
+        },
+        Group {
+            title: "Feedback",
+            settings: &[
+                Setting {
+                    path: "ui.osd",
+                    label: "Show the dictating pill",
+                    kind: Kind::Bool,
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "ui.sound_cues",
+                    label: "Play start/stop sounds",
+                    kind: Kind::Bool,
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "ui.idle_stop_s",
+                    label: "Auto-stop after silence",
+                    kind: Kind::Float,
+                    maximum: 3600.0,
+                    step: 15.0,
+                    decimals: 0,
+                    suffix: " s",
+                    special_zero: "Never",
+                    live: true,
+                    ..DEFAULT
+                },
+            ],
+        },
+    ],
 };

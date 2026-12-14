@@ -3,6 +3,15 @@
 use super::*;
 use crate::settings::view::{GroupView, PageView, RowView};
 
+/// Title of the schema group holding the hotkey rows.
+const HOTKEYS_GROUP: &str = "Hotkeys";
+const NO_HYPRLAND: &str = "Hotkeys need Hyprland for now.";
+
+/// Hotkeys are only bound inside Hyprland (see `tray::binds`).
+fn hyprland_session() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
+}
+
 impl Form {
     pub fn view(&mut self, page: usize) -> PageView {
         self.refresh_profile_choices();
@@ -34,6 +43,9 @@ impl Form {
                     _ => field_row(next, f),
                 });
                 next += 1;
+            }
+            if g.title == HOTKEYS_GROUP && !hyprland_session() {
+                rows.insert(0, RowView::new(0, "note", NO_HYPRLAND));
             }
             out.push(GroupView {
                 title: g.title.into(),
@@ -142,6 +154,7 @@ fn field_row(id: usize, f: &Field) -> RowView {
             row
         }
         Kind::Text | Kind::List | Kind::Map | Kind::Fixes => row.text(f.text()).with_kind("text"),
+        Kind::Hotkey => row.text(f.text()).placeholder("Off").with_kind("hotkey"),
         Kind::Str | Kind::File => row.text(f.text()),
     }
 }

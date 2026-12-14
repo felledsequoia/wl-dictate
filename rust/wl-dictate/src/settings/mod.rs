@@ -9,6 +9,7 @@
 mod extras;
 mod fields;
 mod form;
+mod keymap;
 mod model;
 mod portal;
 mod save;

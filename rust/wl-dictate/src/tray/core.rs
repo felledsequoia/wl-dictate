@@ -9,6 +9,7 @@ use wldictate_core::ipc::Event;
 use wldictate_core::wordfix_recent::{MAX_RECENT, RecentWords};
 
 use super::backoff::Backoff;
+use super::notices::{KeyLabel, stop_hint, with_hint};
 
 /// Toast when contextual dictation is switched off in the config.
 pub const CONTEXTUAL_OFF: &str = "Contextual dictation is disabled (contextual.enabled)";
@@ -66,6 +67,9 @@ pub struct Core {
     pub active_mode: Option<Mode>,
     pub recent: RecentWords,
     pub shutting_down: bool,
+    /// The configured key per mode (standard, contextual), for the "how to
+    /// stop" part of the notices.
+    pub hints: [Option<KeyLabel>; 2],
     hold_session: bool,
     listening_notified: bool,
     settings_restart: bool,
@@ -84,6 +88,7 @@ impl Core {
             active_mode: None,
             recent: RecentWords::new(MAX_RECENT),
             shutting_down: false,
+            hints: [None, None],
             hold_session: false,
             listening_notified: false,
             settings_restart: false,
@@ -93,6 +98,12 @@ impl Core {
             spawned_at: now,
             backoff: Backoff::default(),
         }
+    }
+
+    /// How to stop a session of `mode`, from the configured key.
+    fn stop_hint(&self, mode: Mode) -> Option<String> {
+        let label = self.hints[mode as usize].as_ref();
+        stop_hint(label, self.hold_session)
     }
 
     pub fn is_dictating(&self) -> bool {
@@ -124,7 +135,12 @@ impl Core {
         }
         match notice {
             Some(n) => acts.push(Act::Notify(n.to_owned())),
-            None if !was_ready => acts.push(Act::Notify("Warming up dictation…".into())),
+            None if !was_ready => {
+                acts.push(Act::Notify(with_hint(
+                    "Warming up dictation…",
+                    self.stop_hint(mode),
+                )));
+            }
             None => {}
         }
         acts
@@ -202,7 +218,11 @@ impl Core {
             }
             "listening" if self.is_dictating() && !self.listening_notified => {
                 self.listening_notified = true;
-                vec![Act::Notify("Dictation is ready. Speak now.".into())]
+                let hint = self.active_mode.and_then(|m| self.stop_hint(m));
+                vec![Act::Notify(with_hint(
+                    "Dictation is ready. Speak now.",
+                    hint,
+                ))]
             }
             "wake" if !self.is_dictating() => {
                 vec![Act::Start {

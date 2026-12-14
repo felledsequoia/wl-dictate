@@ -302,3 +302,46 @@ fn words_file_buttons_open_browse_reset_and_save() {
     assert_eq!(setting(&form), Some(Raw::str("")));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn hotkey_rows_capture_clear_and_validate() {
+    let path = tmp("hotkeys");
+    std::fs::write(&path, "{}").unwrap();
+    let mut form = form_from(&path);
+    let key = id(&form, "hotkeys.dictation");
+    assert_eq!(form.fields[key as usize].text(), "CTRL + ALT + F");
+    assert_eq!(form.pressed(key), Effect::CaptureKey(key as usize));
+    assert_eq!(form.hotkey_captured(key as usize, "Pause"), Effect::Rebuild);
+    let mode = id(&form, "hotkeys.dictation_mode");
+    assert_eq!(form.chosen(mode, 1), Effect::None); // Hold to talk
+    let ctx = id(&form, "hotkeys.contextual");
+    assert_eq!(form.chosen(ctx, 0), Effect::Rebuild); // Clear
+    assert_eq!(form.fields[ctx as usize].text(), "");
+    let SaveResult::Saved(saved) = form.save(&path) else {
+        panic!("not saved");
+    };
+    assert_eq!(
+        saved.changed,
+        [
+            "hotkeys.contextual",
+            "hotkeys.dictation",
+            "hotkeys.dictation_mode"
+        ]
+    );
+    assert!(!saved.restart); // live: no worker restart
+    let text = std::fs::read_to_string(&path).unwrap();
+    for want in [
+        "\"dictation\": \"Pause\"",
+        "\"dictation_mode\": \"hold\"",
+        "\"contextual\": \"\"",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    // Typed text that is not a combo blocks the save with the warning.
+    form.text_edited(key, "CTRL + + x");
+    let SaveResult::Failed(msg) = form.save(&path) else {
+        panic!("saved a bad combo");
+    };
+    assert!(msg.contains("invalid hotkeys.dictation"), "{msg}");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

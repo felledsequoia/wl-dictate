@@ -63,6 +63,8 @@ pub enum Effect {
     Browse(String),
     /// Ask for a new endpoint name (Python's `QInputDialog`).
     AskName,
+    /// Capture the next key press for this hotkey field.
+    CaptureKey(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
