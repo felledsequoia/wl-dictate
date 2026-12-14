@@ -374,3 +374,13 @@ class KeywordSpotterCore:
         score: float,
     ) -> None: ...
     def create_stream(self) -> KeywordStreamCore: ...
+
+# wldictate/gpus.py
+
+def gpus_list(
+    drm: str | os.PathLike[str] | None = None,
+    nvidia_info: str | os.PathLike[str] | None = None,
+) -> list[tuple[int, str, str, str]]: ...
+def gpus_cuda_visible(
+    gpu: tuple[int, str, str, str], gpus: list[tuple[int, str, str, str]]
+) -> str: ...

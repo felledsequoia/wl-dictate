@@ -14,3 +14,4 @@ crate-type = ["cdylib"]
 pyo3.workspace = true
 wldictate-core.workspace = true
 wldictate-io.workspace = true
+wldictate-engines.workspace = true

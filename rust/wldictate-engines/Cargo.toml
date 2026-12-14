@@ -1,0 +1,10 @@
+[package]
+name = "wldictate-engines"
+description = "wl-dictate engines: GPU detection, add-ons, ASR back-ends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wldictate-core.workspace = true

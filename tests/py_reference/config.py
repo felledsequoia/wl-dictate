@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from wldictate.gpus import PCI_ADDRESS
+from tests.py_reference.gpus import PCI_ADDRESS
 
 APP_NAME = "wl-dictate"
 ENGINES = ("parakeet", "whisper", "parakeet-batch", "cloud")

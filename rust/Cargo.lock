@@ -1007,6 +1007,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wldictate-engines"
+version = "1.8.0"
+dependencies = [
+ "wldictate-core",
+]
+
+[[package]]
 name = "wldictate-io"
 version = "1.8.0"
 dependencies = [
@@ -1024,6 +1031,7 @@ version = "1.8.0"
 dependencies = [
  "pyo3",
  "wldictate-core",
+ "wldictate-engines",
  "wldictate-io",
 ]
 

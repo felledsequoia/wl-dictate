@@ -34,6 +34,7 @@ this and `git log --oneline -20` at the start of every session.
 | vad.py | wldictate-core::vad + wldictate-io::vad | done | 4fbe008 | parity (tests/test_vad_parity.py): Silero and energy probabilities on all 1,875 frames of both recordings + 400 synthetic frames: identical (exact float equality); gate on each with production-like settings and on 40 seeded probability streams under swept settings (incl. float and half-frame values for half-to-even rounding): identical outputs and frame identity. test_vad unchanged and passing. Silero 96.9 → 87.8 µs/frame; RSS grows 43 MB on load (reference 60 MB). `ort` 2.0.0-rc.15 with `load-dynamic` on the onnxruntime wheel's own libonnxruntime.so.1.32.0 (same version as the Python binding, which links ORT statically). That .so was dropped from the bundle; it now ships: binary 96,904,288 bytes (+13.1 MB until step 7 removes Python's ORT). Not verified: Silero load inside the bundled binary (needs a dictation session); the build guard checks the .so is at the path the shim computes |
 | audio.py | wldictate-core::audio + wldictate-io::audio | done | e651f9e | parity (tests/test_audio_parity.py): both recordings (20 s each) at 48/32 kHz (FIR) and 44.1/22.05 kHz (linear), fixed 512 and random chunking: native and reference resampler outputs identical sample for sample (16 cases); taps identical (4); queue sizing identical; input-device list and name resolution identical to sounddevice on this machine. test_audio_resample + test_worker_capture unchanged and passing. Live: 1 s capture from the default input gave 31 frames at 16 kHz, 0 dropped. Per 512-sample chunk: 48 kHz 19.1 → 17.9 µs, 44.1 kHz 11.2 → 2.4 µs. Binary 96,921,904 bytes (+17 KB). Service: persistent capture pre-opened through Rust (worker has no sounddevice/cffi loaded), PortAudio node running in pw-top, wake word ready |
 | handsfree.py | wldictate-core::{handsfree,spm,difflib} + wldictate-io::kws | done | 03228ab | parity (tests/test_handsfree_parity.py): Rust SentencePiece encoder vs sentencepiece on bpe.model, 20,005 strings (random letters + words from the model's pieces): identical; keyword lines identical (3 phrase sets); spotting: 62.8 s clip (replay speech + espeak-ng "hey dictate" / "stop dictation" / near misses, 3 voices x 2 speeds) gives the same 5 hits on the same frames as the Python spotter; strip/normalize identical on the replay transcripts. test_handsfree unchanged and passing. CPU 724 us/frame both (model-bound); load 0.78 -> 0.73 s. Binary 96,950,280 bytes. Service: wake word ready, worker maps libsherpa-onnx-c-api.so, not the _sherpa_onnx extension nor sentencepiece. Spoken mic test not run (owner's desk). |
+| gpus.py | wldictate-engines::gpus | done | TBD | parity (tests/test_gpus_parity.py): this machine's sysfs (2 x RTX 3090) and a fake tree with upper-case address/vendor, missing vendor, broken link, non-PCI device, connector/render nodes, empty Model line, CRLF info, empty product_name: identical lists, labels and CUDA_VISIBLE_DEVICES. test_gpus unchanged and passing. Binary 96,959,776 bytes. Service: "using GPU 0: NVIDIA GeForce RTX 3090 (09:00.0)", ready, wake word ready. New crate wldictate-engines (no new deps). |
 
 ## Deviations from the harness
 
@@ -242,3 +243,11 @@ every generated input.
   active, ready, wake word ready via the C API. Step 4 done. Also restored
   the dropped first docstring line of tests/py_reference/audio.py.
   Next: step 5 (parakeet first).
+- 2026-12-13 (11): gpus TBD; new crate wldictate-engines. Gates: cargo
+  fmt --check, clippy -D warnings, cargo test (84), full pytest, ruff
+  check + format --check, gpus parity, build ok, binary 96,959,776 bytes.
+  Smoke: service active, ready, GPU 0 pinned, wake word ready.
+  Step 5 order deviates from "smallest first": model_holder and batch wrap
+  Python transcriber objects, so they move with the worker after the
+  engines (gpus, cloud, addons, hardware, parakeet, parakeet_cpp).
+  Next: cloud.
