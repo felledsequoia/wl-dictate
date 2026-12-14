@@ -2,6 +2,7 @@
 //! for the typing helpers (wtype, wl-copy, wl-paste, hyprctl).
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -46,6 +47,23 @@ fn reader(mut r: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
+/// The process environment's UTF-8 entries (what the Rust code reads and
+/// edits). `std::env::vars()` panics on a non-Unicode entry; Python's
+/// `os.environ.copy()` does not.
+pub fn process_env() -> HashMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
+/// Entries of the process environment that are not valid UTF-8: they ride
+/// along untouched, as in Python's `subprocess` env copy.
+fn non_utf8_process_env() -> Vec<(OsString, OsString)> {
+    std::env::vars_os()
+        .filter(|(k, v)| k.to_str().is_none() || v.to_str().is_none())
+        .collect()
+}
+
 /// Run `argv` with `env` (replacing the environment), `input` on stdin.
 pub fn run(
     argv: &[String],
@@ -58,6 +76,7 @@ pub fn run(
         .args(args)
         .env_clear()
         .envs(env)
+        .envs(non_utf8_process_env())
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -130,7 +149,7 @@ mod tests {
     use super::*;
 
     fn env() -> HashMap<String, String> {
-        std::env::vars().collect()
+        process_env()
     }
 
     #[test]

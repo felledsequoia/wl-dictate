@@ -96,7 +96,7 @@ impl PhraseSpotter {
 }
 
 type Captures = Arc<Mutex<CaptureManager<Mic>>>;
-type MicSel = Arc<Mutex<(Option<i32>, Option<String>)>>;
+type MicSel = Arc<Mutex<(Option<i64>, Option<String>)>>;
 
 /// The listener thread between sessions (`WakeListener`). It stops
 /// consuming audio the moment the phrase is spotted, so speech right after

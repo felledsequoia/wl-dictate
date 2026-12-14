@@ -17,7 +17,7 @@ mod llm;
 mod load;
 mod managed;
 mod model;
-mod proc;
+pub(crate) mod proc;
 mod render;
 mod transformer;
 
@@ -54,8 +54,8 @@ const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
 /// Poll step while joining a session thread.
 const JOIN_POLL: Duration = Duration::from_millis(10);
 
-/// parakeet.cpp + Vulkan was loaded: skip C++ static teardown at exit
-/// (ggml's Vulkan cleanup segfaults).
+/// parakeet.cpp + Vulkan was loaded (kept for diagnostics; the worker now
+/// always skips C++ static teardown, see [`main`]).
 pub static VULKAN_LOADED: AtomicBool = AtomicBool::new(false);
 
 /// Event lines on stdout, one writer at a time (`_emit`).
@@ -85,15 +85,15 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl CaptureT for Mic {
     type Err = String;
-    type Device = Option<i32>;
+    type Device = Option<i64>;
     fn active(&self) -> Result<bool, String> {
         Ok(self.0.active())
     }
     fn has_name(&self, name: &str) -> Result<bool, String> {
         Ok(self.0.device_name().as_deref() == Some(name))
     }
-    fn is_device(&self, device: &Option<i32>) -> Result<bool, String> {
-        Ok(self.0.device() == *device)
+    fn is_device(&self, device: &Option<i64>) -> Result<bool, String> {
+        Ok(self.0.device().map(i64::from) == *device)
     }
     fn flush(&self) -> Result<(), String> {
         self.0.flush();
@@ -105,27 +105,62 @@ impl CaptureT for Mic {
     }
 }
 
-fn open_capture(device: &Option<i32>) -> Result<Mic, String> {
-    let c = Capture::new(*device);
+fn open_capture(device: &Option<i64>) -> Result<Mic, String> {
+    let device = device.map(c_int_device).transpose()?;
+    let c = Capture::new(device);
     c.start()?;
     Ok(Mic(Arc::new(c)))
 }
 
-/// A command's device as `int | None` (a bool counts as 0/1).
-fn device_of(d: Option<&Device>) -> Option<i32> {
+/// PyO3's `i32` extraction of a Python int (the audio layer's device).
+fn c_int_device(d: i64) -> Result<i32, String> {
+    i32::try_from(d).map_err(|_| {
+        let side = if d < 0 { "small" } else { "large" };
+        format!("number too {side} to fit in target type")
+    })
+}
+
+/// Python's `int(s)` for a device string (saturating at the `i64` ends,
+/// which overflow the audio layer's `i32` the same way a bigger int
+/// does): surrounding whitespace, one sign, `_` between digits.
+fn py_int(s: &str) -> Option<i64> {
+    let s = strip(s);
+    let (neg, digits) = match s.as_bytes().first()? {
+        b'-' => (true, &s[1..]),
+        b'+' => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let ok = !digits.is_empty()
+        && !digits.starts_with('_')
+        && !digits.ends_with('_')
+        && !digits.contains("__")
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_');
+    if !ok {
+        return None;
+    }
+    let mut v: i64 = 0;
+    for b in digits.bytes().filter(|b| *b != b'_') {
+        v = v.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+    }
+    Some(if neg { -v } else { v })
+}
+
+/// A command's device as `int | None` (a bool counts as 0/1). A JSON
+/// int beyond the `i64` range saturates (it overflows the audio layer).
+fn device_of(d: Option<&Device>) -> Option<i64> {
     match d? {
-        Device::Int(s) => s.parse().ok(),
-        Device::Bool(b) => Some(i32::from(*b)),
+        Device::Int(s) => py_int(s),
+        Device::Bool(b) => Some(i64::from(*b)),
     }
 }
 
 /// `audio.resolve_device(name)`: an index, or Err (Python's ValueError).
-fn resolve_name(name: &str) -> Result<Option<i32>, String> {
-    if let Ok(i) = name.parse::<i32>() {
+fn resolve_name(name: &str) -> Result<Option<i64>, String> {
+    if let Some(i) = py_int(name) {
         return Ok(Some(i));
     }
     match audio::resolve_name(name) {
-        Ok(Some(i)) => Ok(Some(i)),
+        Ok(Some(i)) => Ok(Some(i64::from(i))),
         Ok(None) => Err(format!("no matching input device for: {}", py_repr(name))),
         Err(e) => Err(format!("cannot query audio devices: {e}")),
     }
@@ -164,7 +199,7 @@ struct Run {
     captures: Arc<Mutex<CaptureManager<Mic>>>,
     stop: Arc<AtomicBool>,
     session: Option<JoinHandle<()>>,
-    mic: Arc<Mutex<(Option<i32>, Option<String>)>>,
+    mic: Arc<Mutex<(Option<i64>, Option<String>)>>,
     handsfree: Option<handsfree::HandsFree>,
     commands: Option<Receiver<Option<Command>>>,
 }
@@ -173,7 +208,7 @@ impl Run {
     fn new(cfg: Map, warnings: Vec<String>) -> Self {
         let persistent = bool_at(&cfg, &["audio", "persistent_capture"], true);
         let mic = (
-            device_at(&cfg, &["input_device"]),
+            device_at(&cfg, &["input_device"]).map(i64::from),
             Some(str_at(&cfg, &["input_device_name"]).to_owned()).filter(|s| !s.is_empty()),
         );
         Self {
@@ -326,7 +361,7 @@ impl Boot for Run {
 
 impl Worker for Run {
     type Err = String;
-    type D = Option<i32>;
+    type D = Option<i64>;
     type T = Arc<Transformer>;
     fn transform_unavailable(&self, _e: &String) -> bool {
         true
@@ -343,7 +378,7 @@ impl Worker for Run {
         wldictate_io::notify::notify(&msg, NOTIFY_TITLE, NOTIFY_MS);
         Ok(())
     }
-    fn next(&mut self, timeout: f64) -> Result<Next<Option<i32>>, String> {
+    fn next(&mut self, timeout: f64) -> Result<Next<Option<i64>>, String> {
         let rx = self.commands.as_ref().ok_or("stdin reader not started")?;
         let cmd = match rx.recv_timeout(Duration::from_secs_f64(timeout)) {
             Ok(Some(c)) => c,
@@ -413,8 +448,8 @@ impl Worker for Run {
     fn resolve_by_name(
         &mut self,
         name: &str,
-        fallback: Option<i32>,
-    ) -> Result<Option<i32>, String> {
+        fallback: Option<i64>,
+    ) -> Result<Option<i64>, String> {
         let out = self.out.clone();
         let shown = fallback.map_or_else(|| "None".to_owned(), |d| d.to_string());
         let mut host = load::Host::new(&self.cfg, &out);
@@ -422,7 +457,7 @@ impl Worker for Run {
             resolve_name(name)
         })
     }
-    fn set_mic(&mut self, device: &Option<i32>, name: Option<&str>) -> Result<(), String> {
+    fn set_mic(&mut self, device: &Option<i64>, name: Option<&str>) -> Result<(), String> {
         *lock(&self.mic) = (*device, name.map(str::to_owned));
         Ok(())
     }
@@ -432,7 +467,7 @@ impl Worker for Run {
             .as_mut()
             .is_some_and(handsfree::HandsFree::pause))
     }
-    fn start(&mut self, launch: Launch<Option<i32>, Arc<Transformer>>) -> Result<(), String> {
+    fn start(&mut self, launch: Launch<Option<i64>, Arc<Transformer>>) -> Result<(), String> {
         let model = self.model.clone().ok_or("no model loaded")?;
         self.stop.store(false, Ordering::SeqCst);
         if launch.batch {
@@ -495,10 +530,40 @@ pub fn main() -> ExitCode {
         1
     });
     wldictate_io::notify::flush(Duration::from_secs(2));
-    if VULKAN_LOADED.load(Ordering::SeqCst) {
-        let _ = std::io::stdout().flush();
-        // SAFETY: ends the process without running C++ static destructors.
-        unsafe { libc::_exit(i32::from(code)) };
+    // Always end without C++ static destructors: ggml's Vulkan cleanup
+    // segfaults, and a still-building `kws-prepare` thread (sherpa's own
+    // onnxruntime copy) would otherwise race onnxruntime's global
+    // destructors run by `exit()` (SIGSEGV / bogus "invalid model" error
+    // when `quit` lands during the wake-word build).
+    let _ = std::io::stdout().flush();
+    // SAFETY: nothing after this point needs Rust or C++ destructors.
+    unsafe { libc::_exit(i32::from(code)) }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn py_int_matches_python_int() {
+        assert_eq!(py_int(" 5 "), Some(5));
+        assert_eq!(py_int("+3"), Some(3));
+        assert_eq!(py_int("-7"), Some(-7));
+        assert_eq!(py_int("1_0"), Some(10));
+        for bad in ["", " ", "_1", "1_", "1__0", "--1", "1.0", "x", "-"] {
+            assert_eq!(py_int(bad), None, "{bad:?}");
+        }
+        assert_eq!(py_int("99999999999999999999999"), Some(i64::MAX));
+        assert_eq!(py_int("-99999999999999999999999"), Some(-i64::MAX));
     }
-    ExitCode::from(code)
+
+    #[test]
+    fn out_of_range_device_errors_like_pyo3() {
+        assert_eq!(c_int_device(i64::from(i32::MAX)), Ok(i32::MAX));
+        assert_eq!(c_int_device(i64::from(i32::MIN)), Ok(i32::MIN));
+        let big = c_int_device(i64::from(i32::MAX) + 1).unwrap_err();
+        assert_eq!(big, "number too large to fit in target type");
+        let small = c_int_device(i64::from(i32::MIN) - 1).unwrap_err();
+        assert_eq!(small, "number too small to fit in target type");
+    }
 }
