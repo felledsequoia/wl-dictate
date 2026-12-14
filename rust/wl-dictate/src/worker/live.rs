@@ -205,7 +205,7 @@ pub struct Spec {
     pub cfg: Map,
     pub model: Arc<Managed>,
     pub captures: Arc<Mutex<CaptureManager<Mic>>>,
-    pub device: Option<i32>,
+    pub device: Option<i64>,
     pub device_name: Option<String>,
     pub stop: Arc<AtomicBool>,
     pub keep_buffer: bool,
@@ -219,7 +219,7 @@ pub struct Spec {
 struct LiveRun {
     out: Out,
     captures: Arc<Mutex<CaptureManager<Mic>>>,
-    device: Option<i32>,
+    device: Option<i64>,
     device_name: Option<String>,
     capture: Option<Arc<Capture>>,
     stop: Arc<AtomicBool>,

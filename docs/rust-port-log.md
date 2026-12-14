@@ -244,6 +244,39 @@ every generated input.
   reference and the port). Only reachable when the worker's environment
   lacks WAYLAND_DISPLAY. Ported as is; fixed in both places: only
   `wayland-<N>` names, lowest first (Rust test + test_vkbd case).
+- Parity audit gaps (rp-gaps), Rust worker/CLI vs Python:
+  - **Wake word crash/"keyword spotter failed to load" around boot.**
+    Root cause (gdb, `thread apply all bt` on a SIGSEGV): `quit` (or EOF)
+    arriving while the `kws-prepare` thread is inside
+    `SherpaOnnxCreateKeywordSpotter`. `main()` returned, Rust called
+    `exit()`, and sherpa's own `libonnxruntime.so` ran its global
+    destructors (the `onnx::TypeProto` type-string hashtable) under the
+    still-running build: SIGSEGV in `onnx::Utils::DataTypeUtils::ToType`,
+    or bogus ORT errors ("Invalid tensor data type 1", "GetElementType is
+    not implemented", "This is an invalid model") and sometimes SIGFPE or a
+    hang. Not the two ORT copies: the worker's 1.32 and the add-on's 1.28
+    have different sonames and versioned symbols and coexisted in 13/13
+    boots that were not quit during the build. Fix: the worker always ends
+    with `_exit` after flushing (it already did so for Vulkan). The audit's
+    runs quit within 0-1.5 s of `ready`, inside the ~1 s build window.
+    Python daemon threads die with the interpreter, so it never ran into
+    this.
+  - `--toggle`: connect had no timeout (Python `settimeout(1.0)`); now a
+    non-blocking connect with a 1 s poll. A full backlog fails at once with
+    EAGAIN, as in Python.
+  - Non-UTF-8 environment entries panicked `std::env::vars()` in the audio
+    session thread (wtype emitter, transformer context, hypr IPC). Now
+    `vars_os`; non-UTF-8 entries are passed to child processes unchanged.
+  - `device` / `device_name` numeric strings: Python's `int()` strips
+    whitespace and accepts `+`/`_`; Rust used `i32::parse` and silently fell
+    back to the default input for ` 5 ` or out-of-range values. Now parsed
+    like Python (saturating i64) and an out-of-`i32` device fails the
+    session with PyO3's "number too large/small to fit in target type".
+    Not covered: non-ASCII Unicode digits that `int()` accepts.
+  - SIGINT/SIGTERM exit codes 130/143: not a Rust gap. Those codes come
+    from the `uv run` wrapper. The Python worker run directly dies with
+    -2/-15 (SIGINT also prints a KeyboardInterrupt traceback), the same
+    status as the Rust worker. The tray handles both signals in both ports.
 
 ## Sessions
 
