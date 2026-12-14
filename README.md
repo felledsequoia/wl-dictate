@@ -100,13 +100,23 @@ and each dictation notice says how to stop with the key you chose.
 
 Or say the wake phrase (see [Hands-free](#hands-free)).
 
-On Hyprland the tray binds the keys itself at start, while it runs, and again
-after every Hyprland config reload. Nothing goes into your Hyprland config. It
-works with the Lua config of Hyprland 0.55 and later and with `hyprland.conf`.
-A key you already bound to something else is left alone, with a notice. Outside
-Hyprland the hotkeys are not available yet (Settings says so). Manual binds are
-optional; on other compositors bind `wl-dictate --toggle` (or
-`--toggle-contextual`, `--hold-start` / `--hold-stop`) yourself.
+How the keys get bound depends on the desktop:
+
+- **Hyprland**: the tray binds the keys itself at start, while it runs, and
+  again after every Hyprland config reload. Nothing goes into your Hyprland
+  config. It works with the Lua config of Hyprland 0.55 and later and with
+  `hyprland.conf`. A key you already bound to something else is left alone,
+  with a notice.
+- **KDE Plasma 6 and GNOME 48+**: through the XDG GlobalShortcuts portal. The
+  first time (and whenever you change a key in Settings) the desktop shows its
+  own dialog, "Confirm the shortcuts in the system dialog": accept it, or pick
+  another key there. The tray then shows the key the desktop actually bound.
+  If you dismiss the dialog, the keys stay off until you set them again; the
+  tray menu keeps working. To identify itself to the desktop the tray writes
+  `~/.local/share/applications/wl-dictate.desktop` (a hidden entry, no root).
+- **Anything else** (no shortcuts portal): the hotkeys are not available and
+  Settings says so. Bind `wl-dictate --toggle` (or `--toggle-contextual`,
+  `--hold-start` / `--hold-stop`) in your compositor yourself.
 
 For instant key presses, bind `wl-dictate-toggle` instead (same flags, for
 example `wl-dictate-toggle --toggle`). It is a 0.3 MB program with no

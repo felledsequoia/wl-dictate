@@ -51,6 +51,18 @@ fn report_hotkeys(result: Result<ApplyReport, String>) {
     }
 }
 
+/// The toast after (re)binding: the portal's wait note, the bound keys, or why not.
+fn sync_notice(prefix: &str, binds: &[Bind], result: &Result<ApplyReport, String>) -> String {
+    match result {
+        Ok(ApplyReport {
+            pending: Some(note),
+            ..
+        }) => note.clone(),
+        Ok(report) => summary(prefix, binds, report),
+        Err(why) => why.clone(),
+    }
+}
+
 impl App {
     /// One setting changed from the tray menu.
     pub fn apply_change(&mut self, path: &str, value: Raw) {
@@ -121,20 +133,45 @@ impl App {
     /// result ("Hotkeys" at start, "Hotkeys updated" on a change).
     pub fn sync_binds(&mut self, toast_prefix: Option<&str>) {
         let all = self.config_binds();
-        self.core.hints = labels(&all);
         if let Some(why) = self.hotkeys.unsupported() {
             eprintln!("hotkeys: {why}");
             self.core.hints = [None, None];
             return;
         }
-        let want = if self.capturing {
+        let kept = self.hotkeys.set_muted(self.capturing);
+        let want = if self.capturing && !kept {
             Vec::new()
         } else {
             all.clone()
         };
         let result = self.hotkeys.apply(&want);
-        if let (Some(prefix), Ok(report)) = (toast_prefix, &result) {
-            toast(&summary(prefix, &all, report));
+        let empty = ApplyReport::default();
+        let report = result.as_ref().unwrap_or(&empty);
+        self.core.hints = match &report.pending {
+            Some(_) => [None, None], // keys not confirmed yet
+            None => labels(&all, report),
+        };
+        if let Some(prefix) = toast_prefix {
+            toast(&sync_notice(prefix, &all, &result));
+        }
+        report_hotkeys(result);
+    }
+
+    /// The desktop answered the key confirmation (portal backends): show
+    /// the keys it ACTUALLY bound. Stale answers (config moved on) are dropped.
+    pub fn hotkeys_bound(&mut self, binds: &[Bind], result: Result<ApplyReport, String>) {
+        if binds != self.config_binds() {
+            return;
+        }
+        match &result {
+            Ok(report) => {
+                self.core.hints = labels(binds, report);
+                toast(&summary("Hotkeys", binds, report));
+            }
+            Err(why) => {
+                self.core.hints = [None, None];
+                toast(why);
+            }
         }
         report_hotkeys(result);
     }

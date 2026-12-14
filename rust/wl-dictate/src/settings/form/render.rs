@@ -5,11 +5,24 @@ use crate::settings::view::{GroupView, PageView, RowView};
 
 /// Title of the schema group holding the hotkey rows.
 const HOTKEYS_GROUP: &str = "Hotkeys";
-const NO_HYPRLAND: &str = "Hotkeys need Hyprland for now.";
+const CONFIRM_KEYS: &str = "Your desktop will ask you to confirm these keys once.";
+const NO_PORTAL: &str = "This desktop has no global shortcuts portal; use the tray menu.";
 
-/// Hotkeys are only bound inside Hyprland (see `tray::binds`).
-fn hyprland_session() -> bool {
-    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
+/// What to tell the user about hotkeys here: nothing on Hyprland (bound
+/// directly, see `tray::binds`), a confirmation hint where the desktop's
+/// shortcuts portal is, else why they do not work. The portal check talks
+/// to D-Bus, so it is done once.
+fn hotkeys_note() -> Option<&'static str> {
+    static NOTE: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *NOTE.get_or_init(|| {
+        if crate::tray::binds::is_hyprland_session() {
+            None
+        } else if crate::tray::binds::portal_available() {
+            Some(CONFIRM_KEYS)
+        } else {
+            Some(NO_PORTAL)
+        }
+    })
 }
 
 impl Form {
@@ -44,8 +57,8 @@ impl Form {
                 });
                 next += 1;
             }
-            if g.title == HOTKEYS_GROUP && !hyprland_session() {
-                rows.insert(0, RowView::new(0, "note", NO_HYPRLAND));
+            if let (HOTKEYS_GROUP, Some(note)) = (g.title, hotkeys_note()) {
+                rows.insert(0, RowView::new(0, "note", note));
             }
             out.push(GroupView {
                 title: g.title.into(),
