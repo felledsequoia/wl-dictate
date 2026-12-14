@@ -3,7 +3,7 @@
 import os
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 # wldictate/notify.py
 
@@ -553,3 +553,36 @@ def worker_execute_voice_command(action: str, emitter: Any, formatter: Any) -> N
 def worker_session_join_timeout(
     contextual_timeout_s: float, batch_engine: bool
 ) -> float: ...
+
+class CaptureManagerCore:
+    def __new__(cls, persistent: bool, open: Callable[[int | None], Any]) -> Self: ...
+    def acquire(
+        self, device: int | None, device_name: str | None = None, *, flush: bool = True
+    ) -> Any: ...
+    def release(self) -> None: ...
+    def invalidate(self) -> None: ...
+    def shutdown(self) -> None: ...
+    @property
+    def _capture(self) -> Any | None: ...
+
+def worker_run_session(
+    *,
+    emit: Callable[..., None],
+    log: Callable[[str], None],
+    captures: Any,
+    device: int | None,
+    device_name: str | None,
+    keep_buffer: bool,
+    ensure_model: Callable[[], None],
+    stop_event: Any,
+    gate: Any,
+    session: Any,
+    emitter: Any,
+    formatter: Any,
+    coordinator: Any | None,
+    correcting: bool,
+    stop_phrase: str,
+    stop_stream: Any | None,
+    stop_key: str,
+    clock: Any,
+) -> None: ...

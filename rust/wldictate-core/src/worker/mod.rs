@@ -4,7 +4,9 @@
 //! escape, stop phrase, contextual transform). [`session_join_timeout`]:
 //! how long a stopping session may take.
 
+pub mod capture;
 pub mod route;
+pub mod session;
 
 use crate::streaming::FINAL_DECODE_TIMEOUT_S;
 

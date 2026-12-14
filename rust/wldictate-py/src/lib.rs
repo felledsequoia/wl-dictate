@@ -31,6 +31,7 @@ mod vad;
 mod vkbd;
 mod wordfix;
 mod worker;
+mod worker_session;
 
 #[pymodule]
 fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -59,5 +60,6 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     textproc::register(m)?;
     wordfix::register(m)?;
     worker::register(m)?;
+    worker_session::register(m)?;
     Ok(())
 }

@@ -15,9 +15,11 @@ import time
 from queue import Empty, Queue
 
 from wldictate_native import (
+    CaptureManagerCore,
     worker_execute_voice_command,
     worker_finish_voice_stop,
     worker_handle_final,
+    worker_run_session,
     worker_session_join_timeout,
 )
 
@@ -115,59 +117,20 @@ def session_join_timeout(cfg: Config) -> float:
     )
 
 
-class _CaptureManager:
-    """Owns the AudioCapture; in persistent mode the mic stream stays open
-    across dictation toggles.
+def _open_capture(device: int | None) -> AudioCapture:
+    capture = AudioCapture(device)
+    capture.start()
+    return capture
 
-    Rationale: opening/closing a USB microphone renegotiates isochronous
-    bandwidth on its USB controller, audibly glitching other audio devices on
-    the same controller (e.g. a USB output interface). Persistent capture
-    pays that cost once. Idle audio is discarded by the bounded queue and
-    flushed on session start.
+
+class _CaptureManager(CaptureManagerCore):
+    """Owns the AudioCapture; in persistent mode the mic stream stays open
+    across dictation toggles (USB bandwidth renegotiation glitches other
+    devices on the controller). Rust: ``wldictate-core::worker::capture``.
     """
 
-    def __init__(self, persistent: bool) -> None:
-        self._persistent = persistent
-        self._capture: AudioCapture | None = None
-
-    def acquire(
-        self, device: int | None, device_name: str | None = None, *, flush: bool = True
-    ) -> AudioCapture:
-        if self._capture is not None and self._capture.active:
-            # Identity is the device *name*: Pulse/PipeWire indices drift as
-            # streams appear/disappear, and reopening on a mere index change
-            # is exactly the USB renegotiation glitch this manager prevents.
-            current = self._capture.device_name
-            same = (device_name is not None and current == device_name) or (
-                device_name is None and self._capture.device == device
-            )
-            if same:
-                if flush:
-                    self._capture.flush()
-                return self._capture
-            self._close()  # genuinely different device: reopen
-        else:
-            self._close()
-        capture = AudioCapture(device)
-        capture.start()
-        self._capture = capture
-        return capture
-
-    def release(self) -> None:
-        if not self._persistent:
-            self._close()
-
-    def invalidate(self) -> None:
-        """Session hit an audio error: force a clean reopen next time."""
-        self._close()
-
-    def _close(self) -> None:
-        if self._capture is not None:
-            self._capture.stop()
-            self._capture = None
-
-    def shutdown(self) -> None:
-        self._close()
+    def __new__(cls, persistent: bool):
+        return super().__new__(cls, persistent, _open_capture)
 
 
 def _run_session(
@@ -259,139 +222,36 @@ def _run_session(
             on_error=lambda msg: _emit("error", msg=msg),
         )
 
-    stop_phrase = cfg.hands_free.stop_phrase
     stop_stream = (
         spotter.new_stream() if spotter is not None and spotter.has(STOP_KEY) else None
     )
-    voice_stop: str | None = None  # "kws" (spotter) | "command" (ASR text)
 
-    try:
-        # keep_buffer: started by the wake phrase; the queued audio is the
-        # user's first words, not stale idle audio.
-        capture = captures.acquire(device, device_name, flush=not keep_buffer)
-        try:
-            if capture.sample_rate_in != 16000:
-                _log(f"capturing at {capture.sample_rate_in} Hz (resampling to 16 kHz)")
-            _emit("listening")
-            if isinstance(transcriber, ManagedTranscriber) and not transcriber.loaded:
-                # Idle-unloaded: reload now. The mic is already capturing into
-                # its 30 s queue, so speech during the reload is not lost.
-                transcriber.ensure()
-            last_drop_warn = 0.0
-            # Transcripts of forced-rollover chunks (long speech split across
-            # engine utterances but ONE logical message for the transform).
-            chunk_parts: list[str] = []
-            while not stop_event.is_set() and voice_stop is None:
-                # 50ms cap: even with a silent queue the loop still drains
-                # completed decodes / transforms promptly.
-                for frame in capture.get_frames(timeout=0.05):
-                    if stop_stream is not None and stop_stream.feed(frame) == STOP_KEY:
-                        voice_stop = "kws"
-                    result = gate.process(frame)
-                    if result.utterance_started:
-                        if coordinator is not None:
-                            # A late transform must never rewrite into the new
-                            # utterance's region: cancel BEFORE the baseline
-                            # reset in start_utterance().
-                            coordinator.cancel_pending()
-                        session.start_utterance()
-                        if coordinator is not None:
-                            # Capture screen context + prewarm the LLM while
-                            # the user is speaking.
-                            coordinator.prefetch()
-                    if result.speech_frames:
-                        session.feed(result.speech_frames)
-                    if result.speculation_cancelled:
-                        session.cancel_speculation()
-                    if result.utterance_maybe_ended:
-                        session.speculate_final()
-                    if result.utterance_ended:
-                        final = session.finalize()
-                        if result.utterance_restarted:
-                            # Long-speech rollover: keep speaking seamlessly;
-                            # hold the transform until the real pause.
-                            if final:
-                                chunk_parts.append(final)
-                            session.start_utterance(carry=True)
-                        else:
-                            merge_all = bool(chunk_parts)
-                            if merge_all:
-                                if final:
-                                    final = "".join(chunk_parts) + final
-                                else:
-                                    final = None  # chain tail unknown: keep raw
-                                chunk_parts.clear()
-                            if (
-                                _handle_final(
-                                    final,
-                                    emitter,
-                                    formatter,
-                                    coordinator,
-                                    merge_all,
-                                    stop_phrase,
-                                )
-                                == "stop"
-                            ):
-                                voice_stop = "command"
-                    if voice_stop is not None:
-                        break  # stop now; the flush below finalizes the tail
-                session.tick()
-                if coordinator is not None:
-                    coordinator.poll()
-                dropped = capture.take_dropped()
-                if dropped:
-                    now = time.monotonic()
-                    if now - last_drop_warn > 5.0:
-                        _emit("error", msg=f"audio overrun: dropped {dropped} chunks")
-                        last_drop_warn = now
-            # Session stop: flush any in-flight utterance so trailing words
-            # are not lost.
-            flush = gate.flush()
-            if flush.utterance_ended:
-                final = session.finalize()
-                merge_all = bool(chunk_parts)
-                if merge_all:
-                    final = ("".join(chunk_parts) + final) if final else None
-                    chunk_parts.clear()
-                if voice_stop == "kws":
-                    if _finish_voice_stop(
-                        final, emitter, formatter, coordinator, stop_phrase, merge_all
-                    ):
-                        session.discard_pending_period()  # the phrase's stop
-                elif (
-                    _handle_final(
-                        final, emitter, formatter, coordinator, merge_all, stop_phrase
-                    )
-                    == "stop"
-                ):
-                    voice_stop = "command"
-            if voice_stop == "command":
-                session.discard_pending_period()  # the erased command's stop
-            if voice_stop is not None:
-                _log(f"stop phrase heard ({voice_stop}): ending dictation")
-                _emit("voice_stop")
-            if coordinator is not None:
-                # Toggle-off right after speaking is the common case: give the
-                # in-flight transform its full budget, then apply or give up.
-                coordinator.drain()
-            captures.release()
-        except Exception:
-            captures.invalidate()
-            raise
-    except Exception as e:
-        _emit("error", msg=f"session failed: {e}")
-    finally:
-        if coordinator is not None:
-            coordinator.shutdown()
-        try:
-            session.stop()
-        except Exception:
-            pass
-        try:
-            emitter.close()  # drain + stop the render thread
-        except Exception:
-            pass
-        _emit("stopped")
+    def ensure_model() -> None:
+        if isinstance(transcriber, ManagedTranscriber) and not transcriber.loaded:
+            transcriber.ensure()
+
+    # The loop, routing, stop flush and teardown order run in Rust
+    # (wldictate-core::worker::session).
+    worker_run_session(
+        emit=lambda ev, **kw: _emit(ev, **kw),
+        log=lambda msg: _log(msg),
+        captures=captures,
+        device=device,
+        device_name=device_name,
+        keep_buffer=keep_buffer,
+        ensure_model=ensure_model,
+        stop_event=stop_event,
+        gate=gate,
+        session=session,
+        emitter=emitter,
+        formatter=formatter,
+        coordinator=coordinator,
+        correcting=_is_correcting(emitter),
+        stop_phrase=cfg.hands_free.stop_phrase or "",
+        stop_stream=stop_stream,
+        stop_key=STOP_KEY,
+        clock=time,
+    )
 
 
 def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
