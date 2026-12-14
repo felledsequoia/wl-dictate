@@ -75,3 +75,54 @@ pub fn tooltip(c: &Map, core: &Core) -> String {
     let dev = device(c).map_or(String::new(), |d| format!(" ({d})"));
     format!("Dictation: {status}{dev}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::experimental::test_force;
+    use crate::tray::binds::wanted;
+    use crate::tray::core::Mode;
+    use crate::tray::schema::set_path;
+    use std::time::Instant;
+    use wldictate_core::config::{defaults, raw::Raw};
+
+    fn enabled() -> Map {
+        let mut c = defaults::config();
+        set_path(&mut c, "contextual.enabled", Raw::Bool(true));
+        c
+    }
+
+    #[test]
+    fn locked_ignores_contextual_enabled_in_the_config() {
+        let c = enabled();
+        test_force::set(true);
+        assert!(contextual_on(&c) && live(&c).contextual_enabled);
+        test_force::set(false);
+        assert!(!contextual_on(&c));
+        assert!(!live(&c).contextual_enabled);
+        let core = Core::new(live(&c), Instant::now());
+        assert!(!menu_state(&c, &core, &[]).contextual_enabled);
+        // No contextual bind is requested, whatever the hotkey config says.
+        let binds = wanted(
+            ("CTRL + ALT + F", "toggle"),
+            ("CTRL + ALT + D", "hold"),
+            contextual_on(&c),
+        );
+        assert!(binds.iter().all(|b| b.id != "contextual"), "{binds:?}");
+        assert_eq!(binds.len(), 1);
+        test_force::set(true);
+    }
+
+    #[test]
+    fn locked_contextual_verbs_get_the_neutral_toast() {
+        use crate::tray::core::Act;
+        test_force::set(false);
+        let c = enabled();
+        let mut core = Core::new(live(&c), Instant::now());
+        let want = vec![Act::Notify(crate::experimental::UNAVAILABLE.into())];
+        assert_eq!(core.toggle(Mode::Contextual), want);
+        assert_eq!(core.hold_start(Mode::Contextual), want);
+        assert!(!crate::experimental::UNAVAILABLE.contains("contextual.enabled"));
+        test_force::set(true);
+    }
+}

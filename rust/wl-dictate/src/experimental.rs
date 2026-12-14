@@ -5,6 +5,9 @@
 //! worker's LLM rewrite. Without it, `contextual.enabled` reads as false
 //! everywhere, whatever the config file says. [SFT][CA]
 
+/// What a locked contextual verb answers (no mention of config keys).
+pub const UNAVAILABLE: &str = "Contextual dictation is not available in this build";
+
 /// Comma-separated feature names, or `1` for all.
 pub const ENV: &str = "WL_DICTATE_EXPERIMENTAL";
 
@@ -35,12 +38,20 @@ pub mod test_force {
 }
 
 fn unlocks(value: &str, feature: &str) -> bool {
-    value.split(',').map(str::trim).any(|f| f == "1" || f == feature)
+    value
+        .split(',')
+        .map(str::trim)
+        .any(|f| f == "1" || f == feature)
 }
+
+/// The one `contextual.*` setting that Whisper also reads.
+pub const VOCABULARY: &str = "contextual.vocabulary";
 
 /// Setting paths that belong to contextual dictation.
 pub fn is_contextual_path(path: &str) -> bool {
-    path.starts_with("contextual.") || path.starts_with("hotkeys.contextual")
+    // `contextual.vocabulary` also biases Whisper, so it stays editable.
+    (path.starts_with("contextual.") && path != VOCABULARY)
+        || path.starts_with("hotkeys.contextual")
 }
 
 #[cfg(test)]
@@ -62,5 +73,6 @@ mod tests {
         assert!(is_contextual_path("contextual.enabled"));
         assert!(is_contextual_path("hotkeys.contextual_mode"));
         assert!(!is_contextual_path("hotkeys.dictation"));
+        assert!(!is_contextual_path(VOCABULARY));
     }
 }

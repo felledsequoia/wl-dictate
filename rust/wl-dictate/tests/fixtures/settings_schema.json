@@ -484,6 +484,21 @@
        "placeholder": ""
       },
       {
+       "path": "contextual.vocabulary",
+       "label": "Vocabulary",
+       "kind": "list",
+       "help": "Names and jargon, one per line. Biases Whisper towards them and feeds the word fixing above.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
        "path": "typing.sentence_trailing_space",
        "label": "Space after a finished sentence",
        "kind": "bool",
@@ -1127,21 +1142,6 @@
        "special_zero": "",
        "live": false,
        "placeholder": "I'm Taz. Casual with friends. Sign work emails 'T'."
-      },
-      {
-       "path": "contextual.vocabulary",
-       "label": "Vocabulary",
-       "kind": "list",
-       "help": "Names and jargon, one per line. Also biases Whisper.",
-       "choices": [],
-       "minimum": 0,
-       "maximum": 0,
-       "step": 1,
-       "decimals": 2,
-       "suffix": "",
-       "special_zero": "",
-       "live": false,
-       "placeholder": ""
       },
       {
        "path": "contextual.app_hints",

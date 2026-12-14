@@ -52,6 +52,10 @@ fn main() -> ExitCode {
     match first.as_str() {
         "--worker" => worker::main(),
         "--toggle" => toggle::main("toggle"),
+        "--toggle-contextual" | "--hold-start-contextual" if !experimental::contextual() => {
+            eprintln!("wl-dictate: {}", experimental::UNAVAILABLE);
+            ExitCode::from(USAGE_ERROR)
+        }
         "--toggle-contextual" => toggle::main("toggle-contextual"),
         v @ ("--hold-start" | "--hold-start-contextual" | "--hold-stop") => {
             toggle::main(v.trim_start_matches('-'))

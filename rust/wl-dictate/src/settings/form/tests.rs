@@ -358,8 +358,14 @@ fn contextual_is_hidden_unless_unlocked() {
         let view = form.view(shown);
         assert_eq!(&view.title, title, "page {shown} of {all:?}");
         let text = format!("{:?}", view.groups);
-        assert!(!text.contains("Contextual dictation key"), "{title}: {text}");
+        assert!(
+            !text.contains("Contextual dictation key"),
+            "{title}: {text}"
+        );
     }
+    // The Whisper vocabulary stays editable on the Typing page.
+    let typing = nav.iter().position(|t| t == "Typing").unwrap();
+    assert!(format!("{:?}", form.view(typing).groups).contains("Vocabulary"));
     crate::experimental::test_force::set(true);
     assert!(form.nav().iter().any(|t| t == "Contextual"));
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
