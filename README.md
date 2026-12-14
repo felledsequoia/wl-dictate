@@ -192,6 +192,10 @@ spellings you never listed: when a heard word (or a run of two or three words)
 sounds like one of your words and is spelled almost the same, it is replaced.
 Your words are:
 
+- **My words** (Settings > Typing, right under the switches; `lexicon.words`):
+  names and terms you use, one per line. This is the plain list to use when you
+  just want a word remembered, with no "heard" side. It applies at once, with
+  no restart, but only while the switch above is on,
 - the "wanted" side of your word fixes,
 - `contextual.vocabulary`,
 - with **Include words mined from my own text** on, the list in

@@ -213,7 +213,11 @@ pub fn config() -> Map {
         ("cloud", Raw::Map(cloud())),
         (
             "lexicon",
-            Raw::Map(map(vec![("enabled", b(false)), ("use_mined", b(true))])),
+            Raw::Map(map(vec![
+                ("enabled", b(false)),
+                ("use_mined", b(true)),
+                ("words", Raw::List(vec![])),
+            ])),
         ),
         ("contextual", Raw::Map(contextual())),
     ])
