@@ -17,6 +17,7 @@ use wldictate_engines::addons::{self, AddOn};
 use wldictate_engines::gpus::{DRM, NVIDIA_INFO, find, list_gpus};
 use wldictate_engines::parakeet::{ModelFiles, Parakeet};
 use wldictate_engines::parakeet_cpp::Lib;
+use wldictate_engines::whisper_cpp;
 use wldictate_engines::{cloud, parakeet_models};
 
 use super::Out;
@@ -198,7 +199,7 @@ impl Loader for Host<'_> {
         load_parakeet(self, &model)
     }
     fn load_whisper(&mut self) -> Result<Model, String> {
-        Err("Whisper is not available in this build yet".into())
+        self.load_whisper_cpp()
     }
     fn warmup(&mut self, m: &Model) -> Result<f64, String> {
         let _ = m; // warmed at load by `Warming` (decoding needs `&mut`)
@@ -206,6 +207,43 @@ impl Loader for Host<'_> {
     }
     fn device(&mut self, m: &Model) -> Result<String, String> {
         Ok(m.device())
+    }
+}
+
+impl Host<'_> {
+    /// `_load_whisper`: resolve the model, pick CUDA or the CPU (the GPU
+    /// chosen in Settings is already pinned through CUDA_VISIBLE_DEVICES),
+    /// load the ggml file through the whisper.cpp add-on library.
+    fn load_whisper_cpp(&mut self) -> Result<Model, String> {
+        let cuda = cuda_available();
+        let res = wldictate_engines::hardware::probe();
+        let (name, note) =
+            wldictate_engines::hardware::select_whisper_model(&self.s(&["model"]), &res, cuda);
+        for msg in core::whisper_messages(&name, note.as_deref().unwrap_or("")) {
+            self.out.log(&msg);
+        }
+        let want = core::whisper_device(&self.s(&["device"])).to_owned();
+        let gpu = match want.as_str() {
+            "cpu" => None,
+            "cuda" if !cuda => {
+                self.out.log("WARNING: CUDA not available, using CPU");
+                None
+            }
+            _ => cuda.then_some(0),
+        };
+        let lib = whisper_cpp::Lib::open(&whisper_cpp::locate_lib(&addons::root())?)?;
+        let file = whisper_cpp::resolve_model(&name)?;
+        let vocab = crate::cfg::strs_at(self.cfg, &["contextual", "vocabulary"]).join(" ");
+        let (ctx, gpu) = match lib.load(&file, gpu) {
+            Ok(c) => (c, gpu),
+            Err(e) if gpu.is_some() => {
+                let msg = format!("WARNING: failed to load on cuda, retrying on CPU: {e}");
+                self.out.log(&msg);
+                (lib.load(&file, None)?, None)
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(Model::Whisper(whisper_cpp::Whisper::new(ctx, gpu, &vocab)))
     }
 }
 

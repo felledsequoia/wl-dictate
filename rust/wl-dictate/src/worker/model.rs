@@ -9,6 +9,7 @@ use wldictate_core::word::{SAMPLE_RATE, Word};
 use wldictate_engines::cloud;
 use wldictate_engines::parakeet::Parakeet;
 use wldictate_engines::parakeet_cpp::{Context, doc_to_words};
+use wldictate_engines::whisper_cpp::Whisper;
 
 /// The cloud transcription API (`CloudTranscriber`).
 pub struct Cloud {
@@ -37,8 +38,13 @@ impl Cloud {
 
 pub enum Model {
     Onnx(Parakeet),
-    Cpp { ctx: Context, device: String },
+    Cpp {
+        ctx: Context,
+        device: String,
+    },
     Cloud(Cloud),
+    /// Whisper on whisper.cpp (`FasterWhisperTranscriber`).
+    Whisper(Whisper),
 }
 
 /// Deterministic low-level noise for warmup decodes (content does not
@@ -60,6 +66,7 @@ impl Model {
             Model::Onnx(p) => p.device().into(),
             Model::Cpp { device, .. } => device.clone(),
             Model::Cloud(_) => "cloud".into(),
+            Model::Whisper(w) => w.device.clone(),
         }
     }
 
@@ -88,7 +95,7 @@ impl Model {
                     .map(|(t, s, e, p)| Word::new(t, s, e, p))
                     .collect())
             }
-            Model::Cloud(_) => Err("the cloud engine has no local decode".into()),
+            Model::Cloud(_) | Model::Whisper(_) => Err("no token-level local decode".into()),
         }
     }
 
@@ -101,6 +108,11 @@ impl Model {
                 let text = doc.get("text").and_then(|t| t.as_str()).unwrap_or_default();
                 Ok(vec![text.to_owned()])
             }),
+            Model::Whisper(w) => {
+                let words = w.transcribe(audio, true, None)?;
+                let text: String = words.into_iter().map(|w| w.0).collect();
+                Ok(text.trim().to_owned())
+            }
             Model::Cloud(c) => {
                 let step = (cloud::CLOUD_CHUNK_S * SAMPLE_RATE as f64) as usize;
                 let mut parts = vec![];
@@ -134,6 +146,13 @@ impl Model {
                 .map(|(t, s, e)| Word::new(t, s, e, 1.0))
                 .collect());
         }
+        if let Model::Whisper(w) = self {
+            let words = w.transcribe(audio, final_, prompt)?;
+            return Ok(words
+                .into_iter()
+                .map(|(t, s, e, p)| Word::new(t, s, e, p))
+                .collect());
+        }
         pw::transcribe(audio, final_, |a| self.words(a))
     }
 
@@ -141,6 +160,11 @@ impl Model {
     pub fn warmup(&mut self) -> Result<f64, String> {
         if let Model::Cloud(_) = self {
             return Ok(0.0); // a probe request would cost money
+        }
+        if let Model::Whisper(w) = self {
+            let t0 = Instant::now();
+            w.warmup()?;
+            return Ok(t0.elapsed().as_secs_f64());
         }
         let t0 = Instant::now();
         let mut seed = 0x9e37_79b9_7f4a_7c15;
