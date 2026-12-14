@@ -3,23 +3,30 @@
 //! system prompt, app hints, screenshot policy) are
 //! `wldictate-core::transform::transformer`; the call flow is here.
 
-use serde_json::{Value, json};
 use wldictate_core::config::raw::{Map, Raw};
-use wldictate_core::transform::backend::{self as be, Choice};
+use wldictate_core::transform::backend::{self as be, Choice, J};
 use wldictate_core::transform::prompt::{self, Context, clean_output};
 use wldictate_core::transform::transformer as tf;
 use wldictate_io::context::{self as ctx, Out as CtxOut, Read, ScreenContext};
 
 use super::emit::{Env, focused_window, guess_wayland_env};
-use super::llm::{Backend, TErr};
+use super::llm::{Backend, TErr, dumps};
 use super::load::Keys;
 use super::proc::{self, Fail};
 use crate::cfg::{at, ctx_key, f64_at, i64_at, map_at, str_at, strs_at};
 
+/// One chat message as `json.dumps({"role": ..., "content": ...})`.
+fn message(role: &str, content: J<String>) -> String {
+    dumps(J::Obj(vec![
+        ("role", J::Str(role.to_owned())),
+        ("content", content),
+    ]))
+}
+
 /// Prior (transcript, output) exchanges as chat turns, so follow-up
 /// commands ("make that shorter") can resolve what "that" is.
-fn history_messages(history: &[(String, String)]) -> Vec<Value> {
-    let turn = |role: &str, content: &str| json!({"role": role, "content": content});
+fn history_messages(history: &[(String, String)]) -> Vec<String> {
+    let turn = |role: &str, content: &str| message(role, J::Str(content.to_owned()));
     history
         .iter()
         .flat_map(|(t, o)| [turn("user", t), turn("assistant", o)])
@@ -112,7 +119,7 @@ impl Transformer {
     /// ending at "TRANSCRIPT:") is byte-identical between the prewarm
     /// request and the real one, so backend prompt caches cover all but
     /// the words actually spoken.
-    fn user_message(&self, c: &ScreenContext, transcript: &str) -> Value {
+    fn user_message(&self, c: &ScreenContext, transcript: &str) -> String {
         let view = Context {
             window_class: &c.window_class,
             window_title: &c.window_title,
@@ -124,10 +131,10 @@ impl Transformer {
         let content = self
             .backend
             .user_content(&prefix, transcript, c.screenshot.as_deref());
-        json!({"role": "user", "content": content})
+        message("user", J::Host(content))
     }
 
-    fn messages(&self, history: &[(String, String)], c: &ScreenContext, t: &str) -> Vec<Value> {
+    fn messages(&self, history: &[(String, String)], c: &ScreenContext, t: &str) -> Vec<String> {
         let mut m = history_messages(history);
         m.push(self.user_message(c, t));
         m
@@ -137,7 +144,7 @@ impl Transformer {
     pub fn prewarm(&self, c: &ScreenContext, history: &[(String, String)]) {
         let m = self.messages(history, c, "");
         self.backend
-            .prewarm(&self.system, m, &self.model, self.timeout_s);
+            .prewarm(&self.system, &m, &self.model, self.timeout_s);
     }
 
     fn context(&self, given: Option<ScreenContext>) -> ScreenContext {
@@ -155,7 +162,7 @@ impl Transformer {
             .backend
             .complete(
                 &self.system,
-                m,
+                &m,
                 &self.model,
                 self.max_tokens,
                 self.timeout_s,
@@ -180,7 +187,7 @@ impl Transformer {
         self.backend
             .complete_stream(
                 &self.system,
-                m,
+                &m,
                 &self.model,
                 self.max_tokens,
                 self.timeout_s,
@@ -265,7 +272,7 @@ mod tests {
         let req = req.join().unwrap();
         assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
         assert!(
-            req.contains("\"role\":\"assistant\"") && req.contains("TRANSCRIPT:\\nhello there")
+            req.contains("\"role\": \"assistant\"") && req.contains("TRANSCRIPT:\\nhello there")
         );
 
         let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" you\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n";
@@ -279,7 +286,7 @@ mod tests {
         );
         assert_eq!(got, ["Hi", " you"]);
         assert_eq!(r.unwrap_err(), "output hit max_output_tokens mid-rewrite");
-        assert!(req.join().unwrap().contains("\"stream\":true"));
+        assert!(req.join().unwrap().contains("\"stream\": true"));
     }
 
     #[test]
