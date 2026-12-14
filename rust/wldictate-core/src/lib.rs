@@ -20,4 +20,5 @@ pub mod trimcut;
 pub mod vad;
 pub mod word;
 pub mod wordfix;
+pub mod wordfix_recent;
 pub mod worker;
