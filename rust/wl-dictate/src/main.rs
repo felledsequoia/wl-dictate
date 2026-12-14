@@ -10,6 +10,7 @@ mod cfg;
 mod check_models;
 mod devices;
 mod toggle;
+mod tray;
 mod worker;
 
 use std::process::ExitCode;
@@ -45,10 +46,13 @@ fn not_ported(what: &str) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(first) = args.first() else {
-        return not_ported("tray");
+        return tray::main();
     };
     match first.as_str() {
         "--worker" => worker::main(),
+        // Helper windows the tray spawns (built by the settings port).
+        "--settings" => not_ported("settings window"),
+        "--wordfix-dialog" => not_ported("word-fix dialog"),
         "--toggle" => toggle::main("toggle"),
         "--toggle-contextual" => toggle::main("toggle-contextual"),
         v @ ("--hold-start" | "--hold-start-contextual" | "--hold-stop") => {
