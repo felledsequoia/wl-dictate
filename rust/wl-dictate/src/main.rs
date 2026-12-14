@@ -9,6 +9,7 @@ mod assets;
 mod cfg;
 mod check_models;
 mod devices;
+mod experimental;
 mod settings;
 mod toggle;
 mod tray;
@@ -25,11 +26,9 @@ Usage:
     wl-dictate                        # tray app
     wl-dictate --worker               # dictation worker (spawned by the tray)
     wl-dictate --toggle               # toggle standard dictation via Unix socket
-    wl-dictate --toggle-contextual    # toggle contextual (LLM) dictation
-    wl-dictate --hold-start[-contextual] / --hold-stop  # push-to-talk
+    wl-dictate --hold-start / --hold-stop  # push-to-talk
     wl-dictate --settings             # open the settings window
     wl-dictate --devices              # list input devices
-    wl-dictate --check-models         # report which contextual models fit this machine
     wl-dictate --help                 # this text";
 
 /// Exit code for a usage error (Python's `sys.exit(2)`).
@@ -53,6 +52,10 @@ fn main() -> ExitCode {
     match first.as_str() {
         "--worker" => worker::main(),
         "--toggle" => toggle::main("toggle"),
+        "--toggle-contextual" | "--hold-start-contextual" if !experimental::contextual() => {
+            eprintln!("wl-dictate: {}", experimental::UNAVAILABLE);
+            ExitCode::from(USAGE_ERROR)
+        }
         "--toggle-contextual" => toggle::main("toggle-contextual"),
         v @ ("--hold-start" | "--hold-start-contextual" | "--hold-stop") => {
             toggle::main(v.trim_start_matches('-'))

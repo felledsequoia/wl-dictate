@@ -1,6 +1,7 @@
 //! Rendering: the form's state as `PageView`s for the slint side.
 
 use super::*;
+use crate::settings::schema::{setting_shown, shown_index};
 use crate::settings::view::{GroupView, PageView, RowView};
 
 /// Title of the schema group holding the hotkey rows.
@@ -26,8 +27,10 @@ fn hotkeys_note() -> Option<&'static str> {
 }
 
 impl Form {
-    pub fn view(&mut self, page: usize) -> PageView {
+    /// `shown` counts visible pages only (`schema::shown_index`).
+    pub fn view(&mut self, shown: usize) -> PageView {
         self.refresh_profile_choices();
+        let page = shown_index(shown);
         let Some(p) = pages().nth(page) else {
             return self.about_view();
         };
@@ -49,8 +52,12 @@ impl Form {
         let mut out = Vec::new();
         for g in page.groups {
             let mut rows = Vec::new();
-            for _ in g.settings {
+            for s in g.settings {
                 let f = &self.fields[next];
+                if !setting_shown(s.path) {
+                    next += 1;
+                    continue;
+                }
                 rows.push(match f.s.kind {
                     Kind::File => self.words_file_row(f),
                     _ => field_row(next, f),

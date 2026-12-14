@@ -73,6 +73,13 @@ pub static PAGE: Page = Page {
                     ..DEFAULT
                 },
                 Setting {
+                    path: "contextual.vocabulary",
+                    label: "Vocabulary",
+                    kind: Kind::List,
+                    help: "Names and jargon, one per line. Biases Whisper towards them and feeds the word fixing above.",
+                    ..DEFAULT
+                },
+                Setting {
                     path: "typing.sentence_trailing_space",
                     label: "Space after a finished sentence",
                     kind: Kind::Bool,

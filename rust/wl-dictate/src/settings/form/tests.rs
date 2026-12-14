@@ -345,3 +345,28 @@ fn hotkey_rows_capture_clear_and_validate() {
     assert!(msg.contains("invalid hotkeys.dictation"), "{msg}");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn contextual_is_hidden_unless_unlocked() {
+    crate::experimental::test_force::set(false);
+    let path = tmp("locked");
+    let mut form = form_from(&path);
+    let nav = form.nav();
+    assert!(!nav.iter().any(|t| t == "Contextual"), "{nav:?}");
+    let all: Vec<&str> = pages().map(|p| p.title).collect();
+    for (shown, title) in nav.iter().enumerate().take(nav.len() - 1) {
+        let view = form.view(shown);
+        assert_eq!(&view.title, title, "page {shown} of {all:?}");
+        let text = format!("{:?}", view.groups);
+        assert!(
+            !text.contains("Contextual dictation key"),
+            "{title}: {text}"
+        );
+    }
+    // The Whisper vocabulary stays editable on the Typing page.
+    let typing = nav.iter().position(|t| t == "Typing").unwrap();
+    assert!(format!("{:?}", form.view(typing).groups).contains("Vocabulary"));
+    crate::experimental::test_force::set(true);
+    assert!(form.nav().iter().any(|t| t == "Contextual"));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

@@ -96,6 +96,26 @@ pub fn pages() -> impl Iterator<Item = &'static Page> {
     PAGES.iter().copied()
 }
 
+/// Pages hidden behind `crate::experimental` stay out of the window.
+pub fn page_shown(p: &Page) -> bool {
+    p.key != "contextual" || crate::experimental::contextual()
+}
+
+/// The schema index of the `shown`-th visible page (`usize::MAX` past the
+/// end, so `pages().nth()` gives `None`: the About page).
+pub fn shown_index(shown: usize) -> usize {
+    pages()
+        .enumerate()
+        .filter(|(_, p)| page_shown(p))
+        .nth(shown)
+        .map_or(usize::MAX, |(i, _)| i)
+}
+
+/// A row is hidden with its feature (the contextual hotkey rows).
+pub fn setting_shown(path: &str) -> bool {
+    !crate::experimental::is_contextual_path(path) || crate::experimental::contextual()
+}
+
 static PAGES: [&Page; 8] = [
     &page_general::PAGE,
     &page_handsfree::PAGE,

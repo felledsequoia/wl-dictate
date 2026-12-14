@@ -109,13 +109,6 @@ pub static PAGE: Page = Page {
                     ..DEFAULT
                 },
                 Setting {
-                    path: "contextual.vocabulary",
-                    label: "Vocabulary",
-                    kind: Kind::List,
-                    help: "Names and jargon, one per line. Also biases Whisper.",
-                    ..DEFAULT
-                },
-                Setting {
                     path: "contextual.app_hints",
                     label: "Per-app hints",
                     kind: Kind::Map,

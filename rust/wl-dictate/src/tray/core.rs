@@ -165,8 +165,14 @@ impl Core {
     }
 
     fn gate(&self, mode: Mode) -> Option<Vec<Act>> {
-        (mode == Mode::Contextual && !self.live.contextual_enabled)
-            .then(|| vec![Act::Notify(CONTEXTUAL_OFF.into())])
+        (mode == Mode::Contextual && !self.live.contextual_enabled).then(|| {
+            let text = if crate::experimental::contextual() {
+                CONTEXTUAL_OFF
+            } else {
+                crate::experimental::UNAVAILABLE
+            };
+            vec![Act::Notify(text.into())]
+        })
     }
 
     /// Toggle verb: stop if this mode runs, switch if the other does.
