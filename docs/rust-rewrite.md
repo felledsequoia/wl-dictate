@@ -137,7 +137,7 @@ Sizes are lines of code without blank lines and comments.
 | `addons.py` | 254 | pinned downloads with sha256 | **Done** (9345440): `wldictate-engines::addons`, ureq + ring sha256 + zip/tar; resumes with Range; trees identical to Python. |
 | `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | Same rules; most of the Python-specific linking goes away because `ort` loads providers directly. |
 | `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | **Done** (7636f91): `wldictate-engines::gpus`, std fs only; identical to Python on real and fake sysfs. |
-| `hardware.py` | 399 | VRAM/RAM checks and model choice | **Done** (HASH): `wldictate-engines::hardware`; probes, parsers, tiers and selection in Rust; report output byte-identical. |
+| `hardware.py` | 399 | VRAM/RAM checks and model choice | **Done** (698c1a7): `wldictate-engines::hardware`; probes, parsers, tiers and selection in Rust; report output byte-identical. |
 
 ### Typing into windows
 
