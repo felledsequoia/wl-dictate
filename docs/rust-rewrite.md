@@ -136,7 +136,7 @@ Sizes are lines of code without blank lines and comments.
 | `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | `ureq` multipart POST. No SDK needed. |
 | `addons.py` | 254 | pinned downloads with sha256 | `ureq` + `sha2`, resumable download, same manifest. |
 | `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | Same rules; most of the Python-specific linking goes away because `ort` loads providers directly. |
-| `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | **Done** (HASH): `wldictate-engines::gpus`, std fs only; identical to Python on real and fake sysfs. |
+| `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | **Done** (7636f91): `wldictate-engines::gpus`, std fs only; identical to Python on real and fake sysfs. |
 | `hardware.py` | 399 | VRAM/RAM checks and model choice | `nvml-wrapper` + `/proc/meminfo`. |
 
 ### Typing into windows
