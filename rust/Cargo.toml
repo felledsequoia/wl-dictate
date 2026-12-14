@@ -35,6 +35,14 @@ wldictate-core = { path = "wldictate-core" }
 wldictate-io = { path = "wldictate-io" }
 wldictate-engines = { path = "wldictate-engines" }
 
+# Debug builds: line tables for our crates (backtraces keep file:line), no
+# debug info for dependencies. Full debug info made target/debug ~17 GB. [PA][RM]
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = "s"
 lto = true
