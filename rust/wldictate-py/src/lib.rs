@@ -30,6 +30,7 @@ mod textproc;
 mod transform;
 mod transform_backend;
 mod transform_context;
+mod transform_session;
 mod vad;
 mod vkbd;
 mod wordfix;
@@ -67,6 +68,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     transform::register(m)?;
     transform_backend::register(m)?;
     transform_context::register(m)?;
+    transform_session::register(m)?;
     worker::register(m)?;
     worker_engine::register(m)?;
     worker_run::register(m)?;

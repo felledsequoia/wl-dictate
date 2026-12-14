@@ -35,7 +35,14 @@ from typing import Callable, Protocol
 
 from wldictate_native import (
     TRANSFORM_REVISE_MARKER,
+    TRANSFORM_EMPTY_OUTPUT,
     TRANSFORM_SYSTEM_PROMPT,
+    AppHints,
+    transform_history_messages,
+    transform_include_screenshot,
+    transform_profile_error,
+    transform_system_prompt,
+    transform_wrap_error,
     TransformStream,
     transform_anthropic_body,
     transform_anthropic_headers,
@@ -385,29 +392,21 @@ class Transformer:
     def __init__(self, cfg: ContextualConfig) -> None:
         self._cfg = cfg
         profile = cfg.profiles.get(cfg.profile)
-        if profile is None:
-            raise TransformUnavailable(f"unknown contextual profile '{cfg.profile}'")
-        if not profile.model:
-            raise TransformUnavailable(
-                f"contextual profile '{cfg.profile}' has no model configured"
-            )
+        error = transform_profile_error(
+            cfg.profile, profile is not None, profile.model if profile else ""
+        )
+        if error:
+            raise TransformUnavailable(error)
         self._profile = profile
         self._backend = make_backend(profile, cfg.timeout_s)
         # Per-session system prompt: static base + who the speaker is + their
         # vocabulary. Stable for the session, so the KV-cache prefix holds.
-        self._system = SYSTEM_PROMPT
-        if cfg.persona.strip():
-            self._system += f"\nABOUT THE SPEAKER:\n{cfg.persona.strip()}\n"
-        if cfg.vocabulary:
-            self._system += (
-                "\nSPEAKER VOCABULARY (names/terms that may be misheard; "
-                "prefer these spellings): " + ", ".join(cfg.vocabulary) + "\n"
-            )
-        self._app_hints = {k.lower(): v for k, v in cfg.app_hints.items()}
+        self._system = transform_system_prompt(cfg.persona, list(cfg.vocabulary))
+        self._app_hints = AppHints(list(cfg.app_hints.items()))
         # Screenshot policy: "local" keeps images on-machine (privacy
         # default); "always" also sends them to cloud profiles; "off" never.
-        self._include_screenshot = cfg.screenshot == "always" or (
-            cfg.screenshot == "local" and getattr(self._backend, "is_local", False)
+        self._include_screenshot = transform_include_screenshot(
+            cfg.screenshot, bool(getattr(self._backend, "is_local", False))
         )
 
     @property
@@ -425,11 +424,7 @@ class Transformer:
     def _history_messages(history: tuple[tuple[str, str], ...]) -> list[dict]:
         """Prior (transcript -> output) exchanges as chat turns, so follow-up
         commands ("make that shorter") can resolve what "that" is."""
-        messages: list[dict] = []
-        for transcript, output in history:
-            messages.append({"role": "user", "content": transcript})
-            messages.append({"role": "assistant", "content": output})
-        return messages
+        return transform_history_messages(history)
 
     def prewarm(
         self,
@@ -462,13 +457,7 @@ class Transformer:
         return user_content(prefix, transcript, context.screenshot)
 
     def _app_hint(self, window_class: str) -> str:
-        cls = window_class.lower()
-        if not cls:
-            return ""
-        for needle, hint in self._app_hints.items():
-            if needle in cls:
-                return hint
-        return ""
+        return self._app_hints.hint(window_class)
 
     def transform(
         self,
@@ -495,10 +484,10 @@ class Transformer:
         except TransformError:
             raise  # already precise (e.g. TransformTruncated)
         except Exception as e:  # HTTP errors, timeouts, network
-            raise TransformError(f"{type(e).__name__}: {e}") from e
+            raise TransformError(transform_wrap_error(type(e).__name__, str(e))) from e
         text = _clean_output(raw)
         if not text:
-            raise TransformError("empty transform output")
+            raise TransformError(TRANSFORM_EMPTY_OUTPUT)
         return text
 
     def transform_stream(
@@ -538,7 +527,7 @@ class Transformer:
         except TransformError:
             raise  # already precise (e.g. TransformTruncated)
         except Exception as e:  # HTTP errors, timeouts, network
-            raise TransformError(f"{type(e).__name__}: {e}") from e
+            raise TransformError(transform_wrap_error(type(e).__name__, str(e))) from e
 
 
 # ── Coordinator ──────────────────────────────────────────────────────────────
