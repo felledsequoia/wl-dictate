@@ -1,7 +1,7 @@
 """Deterministic OpenAI-compatible chat-completions stub for contextual-mode
 parity runs (no model, no network, no keys).
 
-    uv run python utils/llm_stub.py PORT [--log requests.jsonl] [--delay 0.05]
+    python3 utils/llm_stub.py PORT [--log requests.jsonl] [--delay 0.05]
 
 ``POST /v1/chat/completions`` replies with the user transcript upper-cased
 (the text after ``TRANSCRIPT:\\n``), as JSON or, when ``stream`` is true, as

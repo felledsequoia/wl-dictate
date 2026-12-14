@@ -2,7 +2,7 @@
 ``str.casefold`` (full Unicode case folding, the running Python's Unicode
 version), so the Rust ``casefold`` matches it exactly.
 
-    uv run python utils/gen_casefold.py
+    python3 utils/gen_casefold.py
 """
 
 from __future__ import annotations
