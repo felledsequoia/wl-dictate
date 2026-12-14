@@ -11,7 +11,6 @@ and end and progress lines in the worker log.
 
 from __future__ import annotations
 
-import ctypes
 import importlib
 import importlib.util
 import os
@@ -20,48 +19,45 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import addons, gpus
+from wldictate_native import (
+    ADDON_DRM,
+    ADDON_LOG_EVERY,
+    ADDON_NVIDIA_GPUS,
+    ADDON_VULKAN_LOADER,
+    AddOnProgress,
+    addon_amd_gpu_present,
+    addon_nvidia_gpu_present,
+    addon_parakeet_backend,
+    addon_vulkan_loader_present,
+)
+
+from . import addons
 from .notify import notify
 
+# Rust: wldictate-engines::addon_setup (probes, backend choice, progress
+# lines). The install and import plumbing below stays Python until the
+# Python runtime goes (ort then loads providers directly).
 CUDA_PROVIDER = "libonnxruntime_providers_cuda.so"
-_NVIDIA_GPUS = Path("/proc/driver/nvidia/gpus")
-_DRM = Path("/sys/class/drm")
-_AMD_VENDOR = "0x1002"
-_VULKAN_LOADER = "libvulkan.so.1"
-_LOG_EVERY = 0.10  # progress line per 10 % of a wheel
+_NVIDIA_GPUS = Path(ADDON_NVIDIA_GPUS)
+_DRM = Path(ADDON_DRM)
+_VULKAN_LOADER = ADDON_VULKAN_LOADER
+_LOG_EVERY = ADDON_LOG_EVERY  # progress line per 10 % of a wheel
 
 Log = Callable[[str], None]
 
 
 def nvidia_gpu_present() -> bool:
     """An NVIDIA GPU with the kernel driver loaded (cheap, no subprocess)."""
-    try:
-        return any(_NVIDIA_GPUS.iterdir())
-    except OSError:
-        return False
+    return addon_nvidia_gpu_present(str(_NVIDIA_GPUS))
 
 
 def amd_gpu_present() -> bool:
     """An AMD GPU with a DRM driver bound (from sysfs, no subprocess)."""
-    try:
-        cards = list(_DRM.glob("card[0-9]*/device/vendor"))
-    except OSError:
-        return False
-    for vendor in cards:
-        try:
-            if vendor.read_text().strip() == _AMD_VENDOR:
-                return True
-        except OSError:
-            continue
-    return False
+    return addon_amd_gpu_present(str(_DRM))
 
 
 def vulkan_loader_present() -> bool:
-    try:
-        ctypes.CDLL(_VULKAN_LOADER)
-    except OSError:
-        return False
-    return True
+    return addon_vulkan_loader_present()
 
 
 def parakeet_backend(device: str, gpu_vendor: str = "") -> str:
@@ -71,18 +67,16 @@ def parakeet_backend(device: str, gpu_vendor: str = "") -> str:
     loader is installed, else the CPU. With a chosen GPU (``gpu_vendor``,
     a PCI vendor id) auto follows that card. Intel GPUs are not picked
     automatically (not measured); ``device: vulkan`` forces Vulkan anywhere.
+    The probes are looked up per call (tests stub them).
     """
-    if device in ("cuda", "vulkan", "cpu"):
-        return device
-    if gpu_vendor == gpus.NVIDIA:
-        return "cuda"
-    if gpu_vendor == gpus.AMD:
-        return "vulkan" if vulkan_loader_present() else "cpu"
-    if nvidia_gpu_present():
-        return "cuda"
-    if amd_gpu_present() and vulkan_loader_present():
-        return "vulkan"
-    return "cpu"
+    mod = sys.modules[__name__]
+    return addon_parakeet_backend(
+        device,
+        gpu_vendor,
+        lambda: mod.nvidia_gpu_present(),
+        lambda: mod.amd_gpu_present(),
+        lambda: mod.vulkan_loader_present(),
+    )
 
 
 def ensure_vulkan(model_name: str, precision: str, log: Log) -> tuple[Path, Path]:
@@ -158,15 +152,7 @@ def _install(addon: addons.AddOn, label: str, log: Log) -> Path:
 
 
 def _progress_logger(log: Log) -> addons.Progress:
-    marks: dict[str, float] = {}
-
-    def progress(name: str, done: int, total: int) -> None:
-        frac = done / total if total else 0.0
-        if frac - marks.get(name, 0.0) >= _LOG_EVERY or done == total:
-            marks[name] = frac
-            log(f"  {name}: {done / 1e6:.0f}/{total / 1e6:.0f} MB")
-
-    return progress
+    return AddOnProgress(log)
 
 
 def _link(src: Path, target: Path) -> None:
