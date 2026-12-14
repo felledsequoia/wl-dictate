@@ -36,6 +36,7 @@ this and `git log --oneline -20` at the start of every session.
 | handsfree.py | wldictate-core::{handsfree,spm,difflib} + wldictate-io::kws | done | 03228ab | parity (tests/test_handsfree_parity.py): Rust SentencePiece encoder vs sentencepiece on bpe.model, 20,005 strings (random letters + words from the model's pieces): identical; keyword lines identical (3 phrase sets); spotting: 62.8 s clip (replay speech + espeak-ng "hey dictate" / "stop dictation" / near misses, 3 voices x 2 speeds) gives the same 5 hits on the same frames as the Python spotter; strip/normalize identical on the replay transcripts. test_handsfree unchanged and passing. CPU 724 us/frame both (model-bound); load 0.78 -> 0.73 s. Binary 96,950,280 bytes. Service: wake word ready, worker maps libsherpa-onnx-c-api.so, not the _sherpa_onnx extension nor sentencepiece. Spoken mic test not run (owner's desk). |
 | gpus.py | wldictate-engines::gpus | done | 7636f91 | parity (tests/test_gpus_parity.py): this machine's sysfs (2 x RTX 3090) and a fake tree with upper-case address/vendor, missing vendor, broken link, non-PCI device, connector/render nodes, empty Model line, CRLF info, empty product_name: identical lists, labels and CUDA_VISIBLE_DEVICES. test_gpus unchanged and passing. Binary 96,959,776 bytes. Service: "using GPU 0: NVIDIA GeForce RTX 3090 (09:00.0)", ready, wake word ready. New crate wldictate-engines (no new deps). |
 | cloud.py (+ httpclient.post_multipart) | wldictate-engines::{cloud,http} | done | a8a4b85 | parity (tests/test_cloud_parity.py, local HTTP server): request bodies (boundary normalized) and headers identical; replies and errors identical (status, message, retryable) for 200 / 401 / 429 / 500 HTML / non-object JSON; timeouts and unreachable hosts both HttpError(status None, retryable) with "timed out" / "cannot reach host:" prefixes; WAV bytes identical (speech, clipping, NaN-free noise, float64 input); text_to_words identical; CloudTranscriber transcribe+recognize with a 503-then-200 server identical, 8 requests each. Live TLS: Groq and OpenAI with an invalid key give the same HTTP 401 text as Python; self-signed and expired certs rejected. test_httpclient + test_cloud_and_unload unchanged and passing. Native .so 3,655,696 -> 5,031,936 bytes; binary 96,959,776 -> 97,678,032 (+718 KB). |
+| addons.py | wldictate-engines::addons | done | TBD | parity (tests/test_addons_parity.py): native and reference installs give identical trees (paths, bytes, modes, INSTALLED marker, no leftovers) for site wheels (deflate, dir entries, exec/no-mode members), member-from-wheel, member-from-.tar.gz (duplicate name: last wins), plain file with %-escaped URL; identical failures (wheel sha mismatch, member sha mismatch, ../ traversal, missing file after 3 tries, HTTP 404); pins + gguf_model (incl. errors) identical; root() identical. Live: real PyPI wheel (sentencepiece) and the GitHub release tarball (redirect) give identical trees. Dropped connection mid-body: the reference accepts urllib's short read and fails the sha check every time; native retries and resumes with Range from the last whole MiB (restarts on servers without Range). test_addons + test_parakeet_cpp unchanged and passing. Binary 97,798,848 bytes (+121 KB). |
 
 ## Deviations from the harness
 
@@ -97,6 +98,17 @@ this and `git log --oneline -20` at the start of every session.
   instance (`_char_plan`, `keymap_text`, `_handle_event`, `_sym_code`)
   delegate to native functions; a connected instance keeps all keymap
   state in Rust.
+
+- addons: sha256 via ring (already linked for rustls) instead of the
+  plan's `sha2`; zip (deflate via flate2/miniz_oxide) and tar for
+  unpacking. Resumable download as planned: urllib's read() returns a
+  short body silently when a connection drops, so the old code could
+  never finish a dropped download (it failed the sha check, no retry).
+  A member missing from an archive is AddOnError("not a file in ...")
+  instead of a bare KeyError; tar symlink members are refused (tarfile
+  would follow them). The pin table lives in Rust; Python builds its
+  dataclasses from it. The frozen first-run download path is not run in
+  the smoke test (the CUDA add-on is already installed).
 
 - cloud/http: `ureq` on rustls + ring with the system CA store
   (`platform-verifier`). native-tls was tried first: it needs
@@ -271,3 +283,8 @@ every generated input.
   bytes. Smoke: service active, ready, wake word ready. Cloud upload
   from the frozen binary not exercised (no cloud key configured; the
   owner's keys are not read). Next: addons.
+- 2026-12-13 (13): addons TBD. Gates: cargo fmt --check, clippy -D
+  warnings, cargo test (94), full pytest, ruff check + format --check,
+  addons parity (9 cases), live PyPI + GitHub downloads identical, build
+  ok, binary 97,798,848 bytes. Smoke: service active, ready, wake word
+  ready. Next: hardware.

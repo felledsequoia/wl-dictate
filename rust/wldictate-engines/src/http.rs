@@ -128,19 +128,24 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-fn agent(timeout_s: f64) -> Agent {
-    let t = Some(Duration::try_from_secs_f64(timeout_s).unwrap_or(Duration::ZERO));
+/// rustls (ring) with the system CA store; shared by every agent.
+pub(crate) fn tls_config() -> TlsConfig {
     // ring, not aws-lc-rs: no C toolchain/cmake, about a third of the size.
     // rustls deprecates it only for lacking post-quantum key exchange.
     #[allow(deprecated)]
     static RING: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     #[allow(deprecated)]
     let ring = RING.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()));
-    let tls = TlsConfig::builder()
+    TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(Arc::clone(ring))
         .root_certs(RootCerts::PlatformVerifier)
-        .build();
+        .build()
+}
+
+fn agent(timeout_s: f64) -> Agent {
+    let t = Some(Duration::try_from_secs_f64(timeout_s).unwrap_or(Duration::ZERO));
+    let tls = tls_config();
     Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(MAX_REDIRECTS)
@@ -250,7 +255,7 @@ pub fn multipart_body(
     out
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
     let mut filled = 0;
     while filled < N {
@@ -285,7 +290,7 @@ pub fn post_multipart(
 }
 
 /// Uniform in [0, 1).
-fn uniform() -> f64 {
+pub(crate) fn uniform() -> f64 {
     (u64::from_le_bytes(random_bytes::<8>()) >> 11) as f64 / (1u64 << 53) as f64
 }
 

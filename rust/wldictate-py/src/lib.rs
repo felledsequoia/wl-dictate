@@ -4,6 +4,7 @@
 
 use pyo3::prelude::*;
 
+mod addons;
 mod audio;
 mod capture;
 mod cloud;
@@ -32,6 +33,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     handsfree::register(m)?;
     gpus::register(m)?;
     cloud::register(m)?;
+    addons::register(m)?;
     commands::register(m)?;
     config::register(m)?;
     lexicon::register(m)?;

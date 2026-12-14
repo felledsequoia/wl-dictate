@@ -23,6 +23,12 @@ rustix = { version = "1.1.6", features = ["fs", "net", "time", "stdio", "rand"] 
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 libloading = "0.9.1"
+# Add-on unpacking: wheels (zip, deflate) and the parakeet.cpp .tar.gz.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
+# sha256 for add-on pins: ring is already linked for rustls.
+ring = { version = "0.17", default-features = false }
 wldictate-core = { path = "wldictate-core" }
 wldictate-io = { path = "wldictate-io" }
 wldictate-engines = { path = "wldictate-engines" }
