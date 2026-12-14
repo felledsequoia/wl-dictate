@@ -17,7 +17,7 @@ from queue import Empty, Queue
 from wldictate_native import PARAKEET_ENGINES as _PARAKEET_ENGINES
 from wldictate_native import (
     BATCH_ENGINE,
-    CLOUD_ENGINE,
+    CLOUD_ENGINE,  # noqa: F401 - re-exported
     worker_load_cloud,
     worker_load_engine,
     worker_load_named,
@@ -25,6 +25,7 @@ from wldictate_native import (
     worker_pick_engine,
     worker_pin_message,
     worker_resolve_by_name,
+    worker_run,
     worker_whisper_plan,
     CaptureManagerCore,
     worker_execute_voice_command,
@@ -433,185 +434,201 @@ def _resolve_by_name(name: str, fallback: int | None) -> int | None:
     return worker_resolve_by_name(name, fallback, fns)
 
 
-def run() -> int:
-    cfg = Config.load()
-    for warning in cfg.warnings:
-        _log(f"config: {warning}")
-    _pin_gpu(cfg)
+class _Run:
+    """The worker's objects for one ``run()``: the callables the Rust
+    startup/command loop drives (``wldictate-core::worker::run``)."""
 
-    # Pick a contextual profile this machine can actually run (a laptop can't
-    # serve the 9B local model): downgrade to a smaller local model or a cloud
-    # profile before the first transform, so it fails loudly here, not silently
-    # on connect.
-    from .hardware import autoselect_profile
+    def __init__(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.loaded: Transcriber | None = None
+        self.transcriber: ManagedTranscriber | None = None
+        self.captures: _CaptureManager | None = None
+        # Last device the tray asked for (the wake listener listens on it).
+        self.mic = {"device": cfg.input_device, "name": cfg.input_device_name}
+        self.handsfree: HandsFreeController | None = None
+        self.commands: Queue[ipc.Command | None] = Queue()
+        self.stop_event = threading.Event()
+        self.session_thread: threading.Thread | None = None
 
-    if cfg.contextual.enabled:
-        for note in autoselect_profile(cfg.contextual):
-            _log(f"contextual: {note}")
+    # ── startup ──────────────────────────────────────────────────────────
 
-    # Resolve model="auto" to a concrete Whisper model for THIS machine's GPU/
-    # CPU (large-v3 on a big GPU, base.en on a CPU laptop); so one config is
-    # portable across machines.
-    loaded, engine = _load_engine(cfg)
-    if loaded is None:
-        return 1
-    if engine != CLOUD_ENGINE:
-        cfg.engine = engine  # in-memory only: reflects a whisper fallback
-    transcriber = ManagedTranscriber(
-        lambda: _load_named(cfg, engine),
-        # Nothing to free for a remote backend.
-        idle_unload_s=0.0 if engine == CLOUD_ENGINE else cfg.model_idle_unload_s,
-        live_decodes=loaded.live_decodes,
-        log=_log,
-    )
-    transcriber.adopt(loaded)
-    _emit("ready")
+    def autoselect_profile(self) -> list[str]:
+        from .hardware import autoselect_profile
 
-    captures = _CaptureManager(persistent=cfg.audio.persistent_capture)
-    # Last device the tray asked for (the wake listener listens on it).
-    mic = {"device": cfg.input_device, "name": cfg.input_device_name}
-    if cfg.input_device_name:
-        mic["device"] = _resolve_by_name(cfg.input_device_name, cfg.input_device)
-    if cfg.audio.persistent_capture:
-        # Pre-open the mic now: the one-time USB isochronous bandwidth
-        # negotiation happens at boot, not mid-playback on the first toggle.
-        try:
-            captures.acquire(mic["device"], mic["name"])
-            _log("persistent capture pre-opened")
-        except Exception as e:
-            _log(f"capture pre-open failed (will retry on start): {e}")
-    handsfree = HandsFreeController(
-        cfg.hands_free,
-        lambda: captures.acquire(mic["device"], mic["name"]),
-        on_wake=lambda: _emit("wake"),
-        log=_log,
-        error=lambda msg: _emit("error", msg=msg),
-    )
+        return list(autoselect_profile(self.cfg.contextual))
 
-    commands: Queue[ipc.Command | None] = Queue()
+    def load_engine(self) -> str | None:
+        self.loaded, engine = _load_engine(self.cfg)
+        return None if self.loaded is None else engine
 
-    def _reader() -> None:
+    def set_engine(self, engine: str) -> None:
+        self.cfg.engine = engine
+
+    def manage_model(self, engine: str, idle_unload: bool) -> None:
+        loaded = self.loaded
+        assert loaded is not None
+        self.transcriber = ManagedTranscriber(
+            lambda: _load_named(self.cfg, engine),
+            idle_unload_s=self.cfg.model_idle_unload_s if idle_unload else 0.0,
+            live_decodes=loaded.live_decodes,
+            log=_log,
+        )
+        self.transcriber.adopt(loaded)
+
+    def resolve_mic(self) -> None:
+        self.captures = _CaptureManager(persistent=self.cfg.audio.persistent_capture)
+        if self.cfg.input_device_name:
+            self.mic["device"] = _resolve_by_name(
+                self.cfg.input_device_name, self.cfg.input_device
+            )
+
+    def preopen(self) -> bool:
+        if not self.cfg.audio.persistent_capture:
+            return False
+        self.captures.acquire(self.mic["device"], self.mic["name"])
+        return True
+
+    def start_inputs(self) -> None:
+        self.handsfree = HandsFreeController(
+            self.cfg.hands_free,
+            lambda: self.captures.acquire(self.mic["device"], self.mic["name"]),
+            on_wake=lambda: _emit("wake"),
+            log=_log,
+            error=lambda msg: _emit("error", msg=msg),
+        )
+        threading.Thread(target=self._reader, daemon=True, name="stdin-reader").start()
+
+    def _reader(self) -> None:
         try:
             for line in sys.stdin:
                 cmd = ipc.parse_command(line)
                 if cmd is not None:
-                    commands.put(cmd)
+                    self.commands.put(cmd)
                 elif line.strip():
                     _log(f"ignoring malformed command: {line.strip()!r}")
         except Exception:
             pass
         finally:
-            commands.put(None)  # EOF: parent died -> shut down
+            self.commands.put(None)  # EOF: parent died -> shut down
 
-    threading.Thread(target=_reader, daemon=True, name="stdin-reader").start()
+    # ── command loop ─────────────────────────────────────────────────────
 
-    stop_event = threading.Event()
-    session_thread: threading.Thread | None = None
-
-    def _session_running() -> bool:
-        return session_thread is not None and session_thread.is_alive()
-
-    def _stop_session() -> None:
-        nonlocal session_thread
-        if session_thread is None:
-            return
-        stop_event.set()
-        session_thread.join(timeout=session_join_timeout(cfg))
-        if session_thread.is_alive():
-            _emit("error", msg="session thread did not stop in time")
-        session_thread = None
-        transcriber.touch()  # idle time counts from the end of dictation
-
-    while True:
-        if not _session_running():
-            # Between sessions (also after a voice stop ended one by itself).
-            transcriber.maybe_unload()
-            handsfree.idle_tick()
+    def next(self, timeout: float) -> tuple:
         try:
-            command = commands.get(timeout=0.2)
+            command = self.commands.get(timeout=timeout)
         except Empty:
-            continue
+            return ("empty",)
         if command is None or command.cmd == "quit":
-            break
+            return ("quit",)
         if command.cmd == "stop":
-            _stop_session()
-        elif command.cmd in ("wake_on", "wake_off"):
-            handsfree.set_enabled(command.cmd == "wake_on")
-        elif command.cmd == "start":
-            if _session_running():
-                _log("start ignored: session already active")
-                continue
-            transformer: Transformer | None = None
-            if command.mode == "contextual" and not cfg.contextual.enabled:
-                _emit(
-                    "error", msg="contextual dictation is disabled (contextual.enabled)"
-                )
-                continue
-            if command.mode == "contextual" and cfg.engine == BATCH_ENGINE:
-                _emit(
-                    "error",
-                    msg=f'contextual dictation is unavailable with engine "{BATCH_ENGINE}"',
-                )
-                continue
-            if command.mode == "contextual":
-                try:
-                    transformer = Transformer(cfg.contextual)
-                except TransformUnavailable as e:
-                    _emit("error", msg=f"contextual dictation unavailable: {e}")
-                    try:
-                        from .notify import notify
+            return ("stop",)
+        if command.cmd in ("wake_on", "wake_off"):
+            return ("wake", command.cmd == "wake_on")
+        if command.cmd == "start":
+            return ("start", command.mode, command.device, command.device_name)
+        return ("other",)
 
-                        notify(f"Contextual dictation unavailable: {e}")
-                    except Exception:
-                        pass
-                    continue  # standard mode is unaffected; session not started
-            # Re-resolve by name at start time: indices drift.
-            device = command.device
-            if command.device_name:
-                device = _resolve_by_name(command.device_name, device)
-            mic["device"], mic["name"] = device, command.device_name
-            woke = handsfree.pause()  # the session owns the mic now
-            _stop_session()  # reap a session that ended by voice stop
-            stop_event.clear()
-            if cfg.engine == BATCH_ENGINE:
-                target, args = (
-                    run_batch_session,
-                    (
-                        cfg,
-                        transcriber,
-                        captures,
-                        device,
-                        command.device_name,
-                        stop_event,
-                        _emit,
-                    ),
-                )
-            else:
-                target, args = (
-                    _run_session,
-                    (
-                        cfg,
-                        transcriber,
-                        captures,
-                        device,
-                        command.device_name,
-                        stop_event,
-                        command.mode,
-                        transformer,
-                        handsfree.session_spotter(),
-                        woke,
-                    ),
-                )
-            session_thread = threading.Thread(
-                target=target, args=args, daemon=True, name="audio-session"
+    def session_running(self) -> bool:
+        return self.session_thread is not None and self.session_thread.is_alive()
+
+    def idle(self) -> None:
+        assert self.transcriber is not None and self.handsfree is not None
+        self.transcriber.maybe_unload()
+        self.handsfree.idle_tick()
+
+    def stop_and_join(self, timeout: float) -> bool:
+        assert self.session_thread is not None
+        self.stop_event.set()
+        self.session_thread.join(timeout=timeout)
+        return self.session_thread.is_alive()
+
+    def reap(self) -> None:
+        assert self.transcriber is not None
+        self.session_thread = None
+        self.transcriber.touch()  # idle time counts from the end of dictation
+
+    def set_mic(self, device, name) -> None:
+        self.mic["device"], self.mic["name"] = device, name
+
+    def start(self, batch, device, device_name, mode, transformer, woke) -> None:
+        self.stop_event.clear()
+        if batch:
+            target, args = (
+                run_batch_session,
+                (
+                    self.cfg,
+                    self.transcriber,
+                    self.captures,
+                    device,
+                    device_name,
+                    self.stop_event,
+                    _emit,
+                ),
             )
-            session_thread.start()
+        else:
+            assert self.handsfree is not None
+            target, args = (
+                _run_session,
+                (
+                    self.cfg,
+                    self.transcriber,
+                    self.captures,
+                    device,
+                    device_name,
+                    self.stop_event,
+                    mode,
+                    transformer,
+                    self.handsfree.session_spotter(),
+                    woke,
+                ),
+            )
+        self.session_thread = threading.Thread(
+            target=target, args=args, daemon=True, name="audio-session"
+        )
+        self.session_thread.start()
 
-    handsfree.pause()
-    _stop_session()
-    captures.shutdown()
-    _log("worker exiting")
-    return 0
+    def fns(self) -> dict:
+        cfg = self.cfg
+        return {
+            "log": lambda msg: _log(msg),
+            "error": lambda msg: _emit("error", msg=msg),
+            "notify": _notify,
+            "ready": lambda: _emit("ready"),
+            "config_warnings": lambda: list(cfg.warnings),
+            "pin_gpu": lambda: _pin_gpu(cfg),
+            "autoselect_profile": self.autoselect_profile,
+            "load_engine": self.load_engine,
+            "set_engine": self.set_engine,
+            "manage_model": self.manage_model,
+            "resolve_mic": self.resolve_mic,
+            "preopen": self.preopen,
+            "start_inputs": self.start_inputs,
+            "loop_settings": lambda: (
+                cfg.engine == BATCH_ENGINE,
+                session_join_timeout(cfg),
+            ),
+            "next": self.next,
+            "session_running": self.session_running,
+            "idle": self.idle,
+            "set_wake": lambda on: self.handsfree.set_enabled(on),
+            "has_session": lambda: self.session_thread is not None,
+            "stop_and_join": self.stop_and_join,
+            "reap": self.reap,
+            "make_transformer": lambda: Transformer(cfg.contextual),
+            "TransformUnavailable": TransformUnavailable,
+            "resolve_by_name": lambda name, fallback: _resolve_by_name(name, fallback),
+            "set_mic": self.set_mic,
+            "pause_wake": lambda: self.handsfree.pause(),
+            "start": self.start,
+            "shutdown_captures": lambda: self.captures.shutdown(),
+        }
+
+
+def run() -> int:
+    """Startup, then start/stop sessions on tray commands until quit/EOF.
+    Rust: ``wldictate-core::worker::run``."""
+    cfg = Config.load()
+    return worker_run(contextual_enabled=cfg.contextual.enabled, fns=_Run(cfg).fns())
 
 
 def exit_worker(code: int) -> None:

@@ -7,6 +7,7 @@
 pub mod capture;
 pub mod engine;
 pub mod route;
+pub mod run;
 pub mod session;
 
 use crate::streaming::FINAL_DECODE_TIMEOUT_S;
