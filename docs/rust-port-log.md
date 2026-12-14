@@ -621,3 +621,56 @@ every generated input.
     untested); idle CPU/RSS with `persistent_capture` on (benchmark config
     turns it off); Whisper engine; AMD/Vulkan decode; a decode run through
     the binary itself (needs a file-decode entry point).
+- 2026-12-14 (rp-tray2): tray hardening.
+  - Split under the 300-SLOC gate, no behaviour change: `core.rs` 513 -> 263
+    (tests in `core/tests.rs`), `menu.rs` 360 -> 211 (`menu/tests.rs`),
+    `app.rs` 322 -> 210 (`app/control.rs` holds perform/send/prewarm/
+    ensure_worker/start_dictation). Largest tray file now 263 SLOC.
+  - Bug fixed (`spawn.rs`, `msg.rs`, `app.rs`): the tray inherited the
+    helper windows' stdout and only reloaded the config when the window
+    closed. Python applies each save at once (`saved` signal), so a worker
+    restart that a Settings save needs waited for the window to close. The
+    tray now reads the helper's stdout, echoes it, and on
+    `{"event":"saved",..}` (`--settings`) or `{"saved":true,..}`
+    (`--wordfix-dialog`) reloads the config at once (`Msg::ChildSaved`); the
+    reload on exit stays. Unit-tested line parser (`is_saved_line`, 2 tests).
+  - Live e2e, `utils/tray_menu_e2e.py` (35 checks, 35 PASS in the last run):
+    Rust tray beside the running Python service (left untouched, still
+    `active`), temp XDG config/state, a temp runtime dir that symlinks the
+    session sockets (D-Bus, Wayland, Hyprland, PipeWire) but has its own
+    lock/toggle socket, `WL_DICTATE_EMIT=stdout`, `WL_DICTATE_NO_HYPR_SETUP=1`,
+    shim `systemctl`/`xdg-open`/`paplay` first in PATH (Restart/Reload/Open Log
+    are recorded, never executed). Item found on the StatusNotifierWatcher by
+    PID, layout via GetLayout, every item triggered with dbusmenu
+    `Event(id,"clicked",<s "">,0)`:
+    | item | verified effect |
+    |---|---|
+    | Start/Stop Dictation | worker.log `dictation started (standard)`, `listening`, then `stopped`; label flips |
+    | Start/Stop Contextual | same with `(contextual)` |
+    | Wake Word on/off | `hands_free.wake_word` true/false only; worker kept; log `wake word on`, `wake word ready`, `wake word off` |
+    | Engine Parakeet batch / Parakeet | only `engine` changed; worker restarted |
+    | Typing Append only / Live correcting | only `typing.mode`; restarted |
+    | Unload After 5 minutes / Never | only `model_idle_unload_s`; restarted |
+    | Show dictating pill, Start/stop sounds | only `ui.osd` / `ui.sound_cues`; NOT restarted (live paths) |
+    | Keep microphone open, Type while I talk | only `audio.persistent_capture` / `streaming.enabled`; restarted |
+    | Input Device row | `input_device` + `input_device_name` set; worker kept |
+    | Settings… | child `--settings`, window `wl-dictate Settings` in `hyprctl clients`, closed; config edited on disk while open is reloaded on close (worker restarted, menu radio follows); reopens |
+    | Add word fix… | child `--wordfix-dialog` (empty word, no recent), window `Add word fix`, closed, helper prints `{"saved":false,..}` |
+    | Open Log | `xdg-open <state>/worker.log` |
+    | Restart wl-dictate, Reload Devices | `systemctl --user restart wl-dictate.service` (Python's `reload_action` also calls `restart_service`) |
+    | Quit | exit 0, worker gone, socket removed |
+    Restart expectations are Python's `needs_worker_restart` (LIVE_PATHS from
+    `wldictate/settings_schema.py`: wake_word, input_device(_name), lexicon,
+    ui.idle_stop_s/osd/osd_x/osd_y/sound_cues, word_fixes).
+  - RSS after the sessions above: tray 34.8-40.5 MB (two runs), worker
+    1.40 GB (Parakeet loaded, `persistent_capture` toggled during the run).
+  - Hyprland here evaluates `dispatch` as Lua: `hyprctl dispatch closewindow
+    pid:N` is a syntax error; the e2e closes windows with
+    `hl.dsp.window.close({ window = "pid:N" })` (classic form as fallback).
+  - Not verified: a real save inside the Settings window (only the line
+    parser is unit-tested; the e2e cannot press its buttons); word-fix
+    prefill with recent words (no speech was fed); contextual commits;
+    Whisper and Cloud API engine radios (config key not clicked: the
+    worker would restart onto engines this run did not load); the other
+    input-device rows; the pill itself (osd toggled, not screenshotted);
+    Restart actually restarting a service (shimmed on purpose).
