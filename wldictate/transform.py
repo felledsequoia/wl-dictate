@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import base64
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -37,6 +36,15 @@ from typing import Callable, Protocol
 from wldictate_native import (
     TRANSFORM_REVISE_MARKER,
     TRANSFORM_SYSTEM_PROMPT,
+    TransformStream,
+    transform_anthropic_body,
+    transform_anthropic_headers,
+    transform_choose_backend,
+    transform_complete,
+    transform_openai_body,
+    transform_openai_endpoint,
+    transform_resolve_api_key,
+    transform_user_content,
     transform_capture_context,
     transform_capture_screenshot,
     transform_clean_output,
@@ -185,17 +193,19 @@ class TransformBackend(Protocol):
     ) -> str: ...
 
 
+def _errs() -> dict:
+    """Exception constructors the Rust reply parsers raise."""
+    return {"truncated": TransformTruncated, "http_error": httpclient.HttpError}
+
+
 class OpenAICompatBackend:
-    """OpenAI-compatible chat completions: llama.cpp llama-server, OpenRouter."""
+    """OpenAI-compatible chat completions: llama.cpp llama-server, OpenRouter.
+    Bodies and reply parsing: ``wldictate-core::transform::backend``."""
 
     def __init__(self, base_url: str, api_key: str, timeout_s: float) -> None:
-        self._is_openrouter = "openrouter.ai" in base_url
-        # Prewarm only makes sense (and is free) against a local server; the
-        # screenshot privacy default ("local") also keys off this.
-        self.is_local = base_url.startswith(("http://127.", "http://localhost"))
-        self._url = base_url.rstrip("/") + "/chat/completions"
-        # Local llama-server needs no key; send none rather than a dummy.
-        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._is_openrouter, self.is_local, self._url, self._headers = (
+            transform_openai_endpoint(base_url, api_key)
+        )
         self._timeout_s = timeout_s
 
     def _post(self, body: dict) -> dict:
@@ -210,18 +220,16 @@ class OpenAICompatBackend:
             yield data
 
     def _body(
-        self, system: str, messages: list[dict], model: str, max_tokens: int
+        self,
+        system: str,
+        messages: list[dict],
+        model: str,
+        max_tokens: int,
+        stream: bool = False,
     ) -> dict:
-        body = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "system", "content": system}, *messages],
-        }
-        if self._is_openrouter:
-            # Reasoning models (e.g. nemotron ...:reasoning) must not leak
-            # their chain of thought into the typed text.
-            body["reasoning"] = {"exclude": True}
-        return body
+        return transform_openai_body(
+            system, messages, model, max_tokens, self._is_openrouter, stream
+        )
 
     def prewarm(self, system: str, messages: list[dict], *, model: str) -> None:
         """Speculative prefill: process system+history+context into the
@@ -237,46 +245,24 @@ class OpenAICompatBackend:
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ) -> str:
         reply = self._post(self._body(system, messages, model, max_tokens))
-        choices = reply.get("choices") or []
-        choice = choices[0] if choices else None
-        if choice is None:
-            return ""
-        if choice.get("finish_reason") == "length":
-            raise TransformTruncated("output hit max_output_tokens mid-rewrite")
-        return (choice.get("message") or {}).get("content") or ""
+        return transform_complete(False, reply, _errs())
 
     def complete_stream(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ):
-        body = self._body(system, messages, model, max_tokens)
-        body["stream"] = True
-        finish_reason = None
+        body = self._body(system, messages, model, max_tokens, stream=True)
+        state = TransformStream(False, _errs())
         for chunk in self._stream(body):
-            if chunk.get("error"):
-                raise httpclient.HttpError(f"stream error: {chunk['error']}")
-            choices = chunk.get("choices") or []
-            if not choices:
-                continue
-            choice = choices[0]
-            if choice.get("finish_reason"):
-                finish_reason = choice["finish_reason"]
-            content = (choice.get("delta") or {}).get("content")
+            content = state.step(None, chunk)
             if content:
                 yield content
-        if finish_reason == "length":
-            raise TransformTruncated("output hit max_output_tokens mid-rewrite")
+        state.finish()
 
     @staticmethod
     def user_content(prefix: str, transcript: str, screenshot: bytes | None):
-        if screenshot is None:
-            return prefix + transcript
-        b64 = base64.standard_b64encode(screenshot).decode("ascii")
-        return [
-            # Image first: the text template stays a stable suffix, and the
-            # prewarm request's KV prefix matches the real request's.
-            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
-            {"type": "text", "text": prefix + transcript},
-        ]
+        # Image first: the text template stays a stable suffix, and the
+        # prewarm request's KV prefix matches the real request's.
+        return transform_user_content(False, prefix, transcript, screenshot)
 
 
 class AnthropicBackend:
@@ -298,7 +284,7 @@ class AnthropicBackend:
     API_VERSION = "2023-06-01"
 
     def __init__(self, api_key: str, timeout_s: float) -> None:
-        self._headers = {"x-api-key": api_key, "anthropic-version": self.API_VERSION}
+        self._headers = transform_anthropic_headers(api_key)
         self._timeout_s = timeout_s
 
     def _post(self, body: dict) -> dict:
@@ -315,23 +301,17 @@ class AnthropicBackend:
     def _system_blocks(system: str) -> list[dict]:
         # Stable for the whole session (Transformer builds it once), so
         # every transform after the first reads it from cache (~0.1x cost).
-        return [
-            {
-                "type": "text",
-                "text": system,
-                "cache_control": {"type": "ephemeral"},
-            }
-        ]
+        return transform_anthropic_body(system, [], "", 0)["system"]
 
     def _body(
-        self, system: str, messages: list[dict], model: str, max_tokens: int
+        self,
+        system: str,
+        messages: list[dict],
+        model: str,
+        max_tokens: int,
+        stream: bool = False,
     ) -> dict:
-        return {
-            "model": model,
-            "max_tokens": max_tokens,
-            "system": self._system_blocks(system),
-            "messages": messages,
-        }
+        return transform_anthropic_body(system, messages, model, max_tokens, stream)
 
     def prewarm(self, system: str, messages: list[dict], *, model: str) -> None:
         """Speculative prefill at utterance start: ``max_tokens: 0`` runs
@@ -345,102 +325,54 @@ class AnthropicBackend:
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ) -> str:
         reply = self._post(self._body(system, messages, model, max_tokens))
-        if reply.get("stop_reason") == "max_tokens":
-            raise TransformTruncated("output hit max_output_tokens mid-rewrite")
-        return "".join(
-            b.get("text", "")
-            for b in reply.get("content") or []
-            if b.get("type") == "text"
-        )
+        return transform_complete(True, reply, _errs())
 
     def complete_stream(
         self, system: str, messages: list[dict], *, model: str, max_tokens: int
     ):
-        body = self._body(system, messages, model, max_tokens)
-        body["stream"] = True
-        stop_reason = None
+        body = self._body(system, messages, model, max_tokens, stream=True)
+        state = TransformStream(True, _errs())
         for event, data in self._stream(body):
-            kind = data.get("type", event)
-            if kind == "error":
-                err = data.get("error") or {}
-                raise httpclient.HttpError(f"stream error: {err.get('message', err)}")
-            if kind == "content_block_delta":
-                delta = data.get("delta") or {}
-                if delta.get("type") == "text_delta" and delta.get("text"):
-                    yield delta["text"]
-            elif kind == "message_delta":
-                stop_reason = (data.get("delta") or {}).get(
-                    "stop_reason"
-                ) or stop_reason
-        if stop_reason == "max_tokens":
-            raise TransformTruncated("output hit max_output_tokens mid-rewrite")
+            text = state.step(event, data)
+            if text is not None:
+                yield text
+        state.finish()
 
     @staticmethod
     def user_content(prefix: str, transcript: str, screenshot: bytes | None):
         """Split blocks so the context prefix is cache-shareable between the
         prewarm request (no transcript block) and the real one: the prefix
         block carries the breakpoint, the transcript rides after it."""
-        blocks: list[dict] = []
-        if screenshot is not None:
-            b64 = base64.standard_b64encode(screenshot).decode("ascii")
-            blocks.append(
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": "image/png",
-                        "data": b64,
-                    },
-                }
-            )
-        blocks.append(
-            {
-                "type": "text",
-                "text": prefix,
-                "cache_control": {"type": "ephemeral"},
-            }
-        )
-        if transcript:
-            blocks.append({"type": "text", "text": transcript})
-        return blocks
+        return transform_user_content(True, prefix, transcript, screenshot)
+
+
+def _read_key_file(path: str) -> str | None:
+    try:
+        with open(os.path.expanduser(path)) as f:
+            return f.read()
+    except OSError:
+        return None  # fall through to env
 
 
 def resolve_api_key(profile: ContextualProfile) -> str:
     """Key file wins over env; "" when neither is configured."""
-    if profile.api_key_file:
-        path = os.path.expanduser(profile.api_key_file)
-        try:
-            with open(path) as f:
-                key = f.read().strip()
-            if key:
-                return key
-        except OSError:
-            pass  # fall through to env
-    if profile.api_key_env:
-        return os.environ.get(profile.api_key_env, "").strip()
-    return ""
+    fns = {"read_file": _read_key_file, "env": lambda n: os.environ.get(n, "")}
+    return transform_resolve_api_key(profile.api_key_file, profile.api_key_env, fns)
 
 
 def make_backend(profile: ContextualProfile, timeout_s: float) -> TransformBackend:
     key = resolve_api_key(profile)
-    if profile.backend == "anthropic":
-        if not key:
-            raise TransformUnavailable(
-                f"no Anthropic API key: set ${profile.api_key_env or 'ANTHROPIC_API_KEY'}"
-                f" or write it to {profile.api_key_file or 'an api_key_file'}"
-            )
+    kind, msg = transform_choose_backend(
+        profile.backend,
+        profile.base_url,
+        key,
+        profile.api_key_env,
+        profile.api_key_file,
+    )
+    if kind == "unavailable":
+        raise TransformUnavailable(msg)
+    if kind == "anthropic":
         return AnthropicBackend(key, timeout_s)
-    key_source_configured = bool(profile.api_key_env or profile.api_key_file)
-    local = profile.base_url.startswith(("http://127.", "http://localhost"))
-    if not key and key_source_configured and not local:
-        # A key source is configured but resolves empty and the endpoint is
-        # remote; fail up-front with a clear message instead of a 401 later.
-        # Local servers need no key.
-        raise TransformUnavailable(
-            f"no API key for endpoint {profile.base_url}: set"
-            f" ${profile.api_key_env or '<api_key_env>'} or write it to"
-            f" {profile.api_key_file or 'an api_key_file'}"
-        )
     return OpenAICompatBackend(profile.base_url, key, timeout_s)
 
 
