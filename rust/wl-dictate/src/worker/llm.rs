@@ -7,8 +7,9 @@
 
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use wldictate_core::pycompat::py_repr;
+use wldictate_core::pyjson::{dumps_obj, dumps_str};
 use wldictate_core::transform::backend::{
     self as be, ANTHROPIC_URL, AnthropicStream, Host, J, OpenAiEndpoint, OpenAiStream,
 };
@@ -190,21 +191,38 @@ impl Host for Json {
     }
 }
 
-/// A request body as JSON (host values go in as they are).
-fn value(j: J<Value>) -> Value {
+/// `json.dumps(body)`: the request body with Python's field order,
+/// separators and `ensure_ascii`, so the bytes on the wire are the ones
+/// the Python worker sends. Host values are already-dumped JSON text.
+pub fn dumps(j: J<String>) -> String {
     match j {
-        J::Str(s) => Value::String(s),
-        J::Int(i) => Value::from(i),
-        J::Bool(b) => Value::Bool(b),
-        J::List(items) => Value::Array(items.into_iter().map(value).collect()),
-        J::Obj(fields) => Value::Object(
-            fields
-                .into_iter()
-                .map(|(k, v)| (k.to_owned(), value(v)))
-                .collect::<Map<String, Value>>(),
-        ),
-        J::Host(v) => v,
+        J::Str(s) => dumps_str(&s),
+        J::Int(i) => i.to_string(),
+        J::Bool(b) => if b { "true" } else { "false" }.to_owned(),
+        J::List(items) => {
+            let parts: Vec<String> = items.into_iter().map(dumps).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        J::Obj(fields) => {
+            let fields: Vec<(&str, String)> =
+                fields.into_iter().map(|(k, v)| (k, dumps(v))).collect();
+            dumps_obj(&fields)
+        }
+        J::Host(text) => text,
     }
+}
+
+/// Test hook (`utils/live_session_e2e.py`): `WL_DICTATE_ANTHROPIC_URL`
+/// replaces the Messages endpoint, but only with a loopback `http://`
+/// URL, so the API key can never be redirected off the machine.
+fn anthropic_url() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        std::env::var("WL_DICTATE_ANTHROPIC_URL")
+            .ok()
+            .filter(|u| be::is_local(u))
+            .unwrap_or_else(|| ANTHROPIC_URL.to_owned())
+    })
 }
 
 pub enum Backend {
@@ -233,36 +251,40 @@ impl Backend {
     fn url_headers(&self) -> (&str, &[(String, String)]) {
         match self {
             Backend::OpenAi(e) => (&e.url, &e.headers),
-            Backend::Anthropic(h) => (ANTHROPIC_URL, h),
+            Backend::Anthropic(h) => (anthropic_url(), h),
         }
     }
 
+    /// `messages`: each already `json.dumps`ed.
     fn body(
         &self,
         system: &str,
-        messages: Vec<Value>,
+        messages: &[String],
         model: &str,
         max: i64,
         stream: bool,
-    ) -> Value {
+    ) -> String {
+        let list = format!("[{}]", messages.join(", "));
         let j = match self {
-            Backend::OpenAi(e) => be::openai_body(system, messages, model, max, e.is_openrouter),
-            Backend::Anthropic(_) => be::anthropic_body(system, Value::Array(messages), model, max),
+            Backend::OpenAi(e) => {
+                let msgs = messages.to_vec();
+                be::openai_body(system, msgs, model, max, e.is_openrouter)
+            }
+            Backend::Anthropic(_) => be::anthropic_body(system, list, model, max),
         };
-        value(if stream { be::streaming(j) } else { j })
+        dumps(if stream { be::streaming(j) } else { j })
     }
 
-    fn post(&self, body: &Value, timeout_s: f64) -> Result<Value, TErr> {
+    fn post(&self, body: &str, timeout_s: f64) -> Result<Value, TErr> {
         let (url, headers) = self.url_headers();
-        let bytes = serde_json::to_vec(body).map_err(|e| TErr::Py("TypeError", e.to_string()))?;
-        http::post_json(url, &bytes, headers, timeout_s)
+        http::post_json(url, body.as_bytes(), headers, timeout_s)
             .map(Value::Object)
             .map_err(http_err)
     }
 
     /// The user message content (`user_content` of each backend).
-    pub fn user_content(&self, prefix: &str, transcript: &str, shot: Option<&[u8]>) -> Value {
-        value(match self {
+    pub fn user_content(&self, prefix: &str, transcript: &str, shot: Option<&[u8]>) -> String {
+        dumps(match self {
             Backend::OpenAi(_) => be::openai_user_content(prefix, transcript, shot),
             Backend::Anthropic(_) => be::anthropic_user_content(prefix, transcript, shot),
         })
@@ -270,7 +292,7 @@ impl Backend {
 
     /// Speculative prefill (`prewarm`): a 1-token (llama.cpp, local only)
     /// or `max_tokens: 0` (Anthropic) request whose reply is ignored.
-    pub fn prewarm(&self, system: &str, messages: Vec<Value>, model: &str, timeout_s: f64) {
+    pub fn prewarm(&self, system: &str, messages: &[String], model: &str, timeout_s: f64) {
         let max = match self {
             Backend::OpenAi(e) if e.is_local => 1,
             Backend::OpenAi(_) => return,
@@ -282,7 +304,7 @@ impl Backend {
     pub fn complete(
         &self,
         system: &str,
-        messages: Vec<Value>,
+        messages: &[String],
         model: &str,
         max_tokens: i64,
         timeout_s: f64,
@@ -299,7 +321,7 @@ impl Backend {
     pub fn complete_stream(
         &self,
         system: &str,
-        messages: Vec<Value>,
+        messages: &[String],
         model: &str,
         max_tokens: i64,
         timeout_s: f64,
@@ -307,8 +329,8 @@ impl Backend {
     ) -> Result<(), TErr> {
         let body = self.body(system, messages, model, max_tokens, true);
         let (url, headers) = self.url_headers();
-        let bytes = serde_json::to_vec(&body).map_err(|e| TErr::Py("TypeError", e.to_string()))?;
-        let mut stream = sse::stream_sse(url, &bytes, headers, timeout_s).map_err(http_err)?;
+        let mut stream =
+            sse::stream_sse(url, body.as_bytes(), headers, timeout_s).map_err(http_err)?;
         let mut openai = OpenAiStream::default();
         let mut anthropic = AnthropicStream::default();
         while let Some((event, data)) = stream.next_event().map_err(http_err)? {
@@ -353,19 +375,21 @@ mod tests {
     }
 
     #[test]
-    fn bodies_carry_stream_flag_and_openrouter_reasoning() {
+    fn bodies_are_python_json_dumps() {
         let b = Backend::OpenAi(be::openai_endpoint("https://openrouter.ai/api/v1", "k"));
-        let v = b.body(
-            "sys",
-            vec![json!({"role": "user", "content": "x"})],
-            "m",
-            5,
-            true,
+        let msg = vec![r#"{"role": "user", "content": "x"}"#.to_owned()];
+        let v = b.body("sys", &msg, "m", 5, true);
+        assert_eq!(
+            v,
+            r#"{"model": "m", "max_tokens": 5, "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "x"}], "reasoning": {"exclude": true}, "stream": true}"#
         );
-        assert_eq!(v["stream"], json!(true));
-        assert_eq!(v["reasoning"], json!({"exclude": true}));
-        assert_eq!(v["messages"][0]["role"], json!("system"));
         assert!(!b.is_local());
+        let a = Backend::Anthropic(be::anthropic_headers("k"));
+        let v = a.body("s\u{e9}", &msg, "m", 0, false);
+        assert_eq!(
+            v,
+            r#"{"model": "m", "max_tokens": 0, "system": [{"type": "text", "text": "s\u00e9", "cache_control": {"type": "ephemeral"}}], "messages": [{"role": "user", "content": "x"}]}"#
+        );
         assert_eq!(py_str(&json!({"a": ["x", 1]}), true), "{'a': ['x', 1]}");
     }
 }
