@@ -16,3 +16,4 @@ zip.workspace = true
 flate2.workspace = true
 tar.workspace = true
 ring.workspace = true
+fancy-regex = "0.21.0"

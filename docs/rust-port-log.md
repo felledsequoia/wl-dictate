@@ -37,6 +37,7 @@ this and `git log --oneline -20` at the start of every session.
 | gpus.py | wldictate-engines::gpus | done | 7636f91 | parity (tests/test_gpus_parity.py): this machine's sysfs (2 x RTX 3090) and a fake tree with upper-case address/vendor, missing vendor, broken link, non-PCI device, connector/render nodes, empty Model line, CRLF info, empty product_name: identical lists, labels and CUDA_VISIBLE_DEVICES. test_gpus unchanged and passing. Binary 96,959,776 bytes. Service: "using GPU 0: NVIDIA GeForce RTX 3090 (09:00.0)", ready, wake word ready. New crate wldictate-engines (no new deps). |
 | cloud.py (+ httpclient.post_multipart) | wldictate-engines::{cloud,http} | done | a8a4b85 | parity (tests/test_cloud_parity.py, local HTTP server): request bodies (boundary normalized) and headers identical; replies and errors identical (status, message, retryable) for 200 / 401 / 429 / 500 HTML / non-object JSON; timeouts and unreachable hosts both HttpError(status None, retryable) with "timed out" / "cannot reach host:" prefixes; WAV bytes identical (speech, clipping, NaN-free noise, float64 input); text_to_words identical; CloudTranscriber transcribe+recognize with a 503-then-200 server identical, 8 requests each. Live TLS: Groq and OpenAI with an invalid key give the same HTTP 401 text as Python; self-signed and expired certs rejected. test_httpclient + test_cloud_and_unload unchanged and passing. Native .so 3,655,696 -> 5,031,936 bytes; binary 96,959,776 -> 97,678,032 (+718 KB). |
 | addons.py | wldictate-engines::addons | done | 9345440 | parity (tests/test_addons_parity.py): native and reference installs give identical trees (paths, bytes, modes, INSTALLED marker, no leftovers) for site wheels (deflate, dir entries, exec/no-mode members), member-from-wheel, member-from-.tar.gz (duplicate name: last wins), plain file with %-escaped URL; identical failures (wheel sha mismatch, member sha mismatch, ../ traversal, missing file after 3 tries, HTTP 404); pins + gguf_model (incl. errors) identical; root() identical. Live: real PyPI wheel (sentencepiece) and the GitHub release tarball (redirect) give identical trees. Dropped connection mid-body: the reference accepts urllib's short read and fails the sha check every time; native retries and resumes with Range from the last whole MiB (restarts on servers without Range). test_addons + test_parakeet_cpp unchanged and passing. Binary 97,798,848 bytes (+121 KB). |
+| hardware.py | wldictate-engines::hardware | done | TBD | parity (tests/test_hardware_parity.py): nvidia-smi / rocm-smi / meminfo parsers identical on fixed edge cases + 1,100 random inputs; tier tables, Whisper auto-pick and recommend_local_model identical over a 13x13 VRAM/RAM grid; size-floor estimate identical on 2,014 model ids; is_cloud / profile_floor / profile_fits / select_profile identical on 2,400 random profile sets; real probe identical. `--check-models` report, `--pick-model`, `--json` byte-identical to the reference. test_hardware unchanged (plus the new report test) and passing. Binary 97,852,600 bytes. Also fixed (7f75ee7): `--check-models` crashed since the GPU picker (read device/gpu off ContextualConfig). |
 
 ## Deviations from the harness
 
@@ -98,6 +99,15 @@ this and `git log --oneline -20` at the start of every session.
   instance (`_char_plan`, `keymap_text`, `_handle_event`, `_sym_code`)
   delegate to native functions; a connected instance keeps all keymap
   state in Rust.
+
+- hardware: Rust runs the probes (spawn + 4 s kill timeout, stdout read
+  on a thread), parses, and owns tiers and selection; Python keeps the
+  dataclasses, process cache, CUDA check (imports ctranslate2), cfg
+  mutation and the report/CLI. Differences, none reachable from the real
+  tools: digits are ASCII-only (Python's \d and float() take any Unicode
+  digit); rocm totals past i64 MB saturate instead of growing a big int;
+  "inf" VRAM is skipped where Python raised OverflowError; non-UTF-8
+  probe output is decoded lossily where Python raised.
 
 - addons: sha256 via ring (already linked for rustls) instead of the
   plan's `sha2`; zip (deflate via flate2/miniz_oxide) and tar for
@@ -288,3 +298,9 @@ every generated input.
   addons parity (9 cases), live PyPI + GitHub downloads identical, build
   ok, binary 97,798,848 bytes. Smoke: service active, ready, wake word
   ready. Next: hardware.
+- 2026-12-14 (14): hardware TBD (after fix 7f75ee7). Gates: cargo fmt
+  --check, clippy -D warnings, cargo test (97), full pytest, ruff check +
+  format --check, hardware parity (9 cases), CLI output identical, build
+  ok, binary 97,852,600 bytes. Smoke: frozen `--check-models` and
+  `--pick-model` work; service active, ready, wake word ready.
+  Next: parakeet (ort).

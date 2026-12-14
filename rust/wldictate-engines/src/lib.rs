@@ -4,4 +4,5 @@
 pub mod addons;
 pub mod cloud;
 pub mod gpus;
+pub mod hardware;
 pub mod http;

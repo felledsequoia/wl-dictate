@@ -18,15 +18,35 @@ Detection is best-effort and never raises: a missing ``nvidia-smi`` just means
 "no GPU detected" (VRAM 0), and selection falls back to CPU-RAM checks. Results
 are cached for the process; probing shells out and the answer can't change
 mid-run.
+
+Probing, parsing, the tier tables and every selection rule run in Rust
+(``wldictate-engines::hardware``); this module keeps the dataclasses, the
+process cache, the CUDA check, ``cfg`` mutation and the report/CLI.
 """
 
 from __future__ import annotations
 
 import os
-import re
-import shutil
-import subprocess
 from dataclasses import dataclass
+
+from wldictate_native import (
+    HW_PROBE_TIMEOUT_S,
+    HW_WHISPER_AUTO,
+    HW_WHISPER_CPU_MODEL,
+    hw_estimate_floor,
+    hw_is_cloud,
+    hw_local_tiers,
+    hw_parse_meminfo,
+    hw_parse_nvidia,
+    hw_parse_rocm,
+    hw_profile_fits,
+    hw_profile_floor,
+    hw_recommend,
+    hw_run,
+    hw_select_profile,
+    hw_select_whisper,
+    hw_whisper_tiers,
+)
 
 # ── Detection ─────────────────────────────────────────────────────────────────
 
@@ -44,23 +64,13 @@ class SystemResources:
         return self.vram_mb > 0
 
 
-def _run(cmd: list[str], timeout: float = 4.0) -> str | None:
+def _res(res: SystemResources) -> tuple[int, int, str]:
+    return (res.vram_mb, res.ram_mb, res.gpu_name)
+
+
+def _run(cmd: list[str], timeout: float = HW_PROBE_TIMEOUT_S) -> str | None:
     """Run a probe command, returning stdout or None on any failure."""
-    if shutil.which(cmd[0]) is None:
-        return None
-    try:
-        out = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    return out.stdout
+    return hw_run(cmd, timeout)
 
 
 def _detect_nvidia() -> tuple[int, str]:
@@ -72,51 +82,22 @@ def _detect_nvidia() -> tuple[int, str]:
             "--format=csv,noheader,nounits",
         ]
     )
-    if not out:
-        return 0, ""
-    best_mb, best_name = 0, ""
-    for line in out.splitlines():
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 2:
-            continue
-        try:
-            mb = int(float(parts[0]))
-        except ValueError:
-            continue
-        if mb > best_mb:
-            best_mb, best_name = mb, parts[1]
-    return best_mb, best_name
+    return hw_parse_nvidia(out) if out else (0, "")
 
 
 def _detect_amd() -> tuple[int, str]:
     """(VRAM MB, name) of the largest AMD GPU via rocm-smi, or (0, "")."""
-    # --showmeminfo reports bytes; --csv keeps parsing simple across versions.
     out = _run(["rocm-smi", "--showmeminfo", "vram", "--csv"])
-    if not out:
-        return 0, ""
-    best_mb = 0
-    for line in out.splitlines():
-        # Rows look like: card0,<total bytes>,<used bytes>
-        m = re.search(r"(\d{7,})", line)  # VRAM totals are >= ~1e7 bytes
-        if not m:
-            continue
-        mb = int(m.group(1)) // (1024 * 1024)
-        best_mb = max(best_mb, mb)
-    if best_mb == 0:
-        return 0, ""
-    return best_mb, "AMD GPU"
+    return hw_parse_rocm(out) if out else (0, "")
 
 
 def _detect_ram_mb() -> int:
     """Total system RAM in MB from /proc/meminfo (0 if unavailable)."""
     try:
         with open("/proc/meminfo", encoding="ascii") as f:
-            for line in f:
-                if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024  # value is in kB
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0
+            return hw_parse_meminfo(f.read())
+    except (OSError, ValueError):
+        return 0
 
 
 def probe_resources() -> SystemResources:
@@ -162,71 +143,18 @@ class ModelTier:
     min_ram_mb: int
 
 
-#: Local tiers, largest first. ``recommend_local_model`` walks this in order
-#: and returns the first that fits, so ordering encodes preference. The VRAM
-#: floors assume the Q4_K_M/Q6 quants these repos ship plus a q8 KV cache at
-#: ~16k context; they are deliberately a little generous so selection errs
-#: toward "actually runs" over "technically maybe fits".
-LOCAL_MODEL_TIERS: tuple[ModelTier, ...] = (
-    ModelTier(
-        key="35b",
-        hf_spec="unsloth/Qwen3.6-35B-A3B-GGUF:Q4_K_M",
-        label="Qwen3.6-35B-A3B",
-        min_vram_mb=22000,
-        min_ram_mb=40000,
-    ),
-    ModelTier(
-        key="9b",
-        hf_spec="unsloth/Qwen3.5-9B-MTP-GGUF:Q6_K",
-        label="Qwen3.5-9B",
-        min_vram_mb=8000,
-        min_ram_mb=12000,
-    ),
-    ModelTier(
-        key="4b",
-        # MTP GGUF: ships speculative-decoding weights, so the launcher's
-        # --spec-type draft-mtp flags apply (faster generation on the laptop
-        # tier, where it matters most).
-        hf_spec="unsloth/Qwen3.5-4B-MTP-GGUF:Q4_K_M",
-        label="Qwen3.5-4B",
-        min_vram_mb=4200,
-        min_ram_mb=6000,
-    ),
-    ModelTier(
-        key="1.7b",
-        hf_spec="unsloth/Qwen3-1.7B-GGUF:Q4_K_M",
-        label="Qwen3-1.7B",
-        min_vram_mb=2200,
-        min_ram_mb=3500,
-    ),
+#: Local tiers, largest first (the first that fits wins).
+LOCAL_MODEL_TIERS: tuple[ModelTier, ...] = tuple(
+    ModelTier(*t) for t in hw_local_tiers()
 )
-
-#: Resource floors for the shipped *local* profiles, keyed by profile name, so
-#: profile auto-selection matches the launcher's tier logic. Profiles not
-#: listed here fall back to a size estimate parsed from the model id.
-_PROFILE_TIER: dict[str, ModelTier] = {
-    "local": LOCAL_MODEL_TIERS[1],  # 9b
-    "local35": LOCAL_MODEL_TIERS[0],  # 35b
-}
 
 # ── Whisper (transcription) model selection ──────────────────────────────────
 
-WHISPER_AUTO = "auto"
-
+WHISPER_AUTO = HW_WHISPER_AUTO
 #: GPU tiers for the transcription model, largest first: (min VRAM MB, name).
-#: The float16 weights are small next to an LLM (large-v3 ~3 GB), so these
-#: floors are modest; they mostly separate "big GPU -> best accuracy" from
-#: "small GPU -> lighter model". The last entry (threshold 0) is the default
-#: for any working CUDA device whose VRAM we couldn't size.
-WHISPER_GPU_TIERS: tuple[tuple[int, str], ...] = (
-    (6000, "large-v3"),
-    (3000, "medium.en"),
-    (0, "small.en"),
-)
-
-#: No usable GPU -> transcribe on CPU. A light English model keeps dictation
-#: low-latency (large-v3 on CPU is unusably slow for realtime).
-WHISPER_CPU_MODEL = "base.en"
+WHISPER_GPU_TIERS: tuple[tuple[int, str], ...] = tuple(hw_whisper_tiers())
+#: No usable GPU -> transcribe on CPU.
+WHISPER_CPU_MODEL = HW_WHISPER_CPU_MODEL
 
 
 def cuda_available() -> bool:
@@ -253,24 +181,9 @@ def cuda_available() -> bool:
 def select_whisper_model(
     model: str, res: SystemResources, *, cuda: bool
 ) -> tuple[str, str | None]:
-    """Resolve a possibly-``"auto"`` Whisper model to a concrete name.
-
-    Returns ``(name, reason)``: ``reason`` is None when ``model`` is already a
-    concrete name (passed through untouched), or an explanation when ``"auto"``
-    is resolved from the detected hardware.
-    """
-    if model != WHISPER_AUTO:
-        return model, None
-    if not cuda:
-        return (
-            WHISPER_CPU_MODEL,
-            f"model 'auto' -> '{WHISPER_CPU_MODEL}' (no GPU; CPU transcription)",
-        )
-    for min_vram, name in WHISPER_GPU_TIERS:
-        if res.vram_mb >= min_vram:
-            where = f"{res.gpu_name} {res.vram_mb} MB VRAM" if res.vram_mb else "GPU"
-            return name, f"model 'auto' -> '{name}' ({where})"
-    return WHISPER_CPU_MODEL, None  # unreachable (last tier is 0), keeps mypy happy
+    """Resolve a possibly-``"auto"`` Whisper model to a concrete name:
+    ``(name, reason)``, reason None when ``model`` is already concrete."""
+    return hw_select_whisper(model, _res(res), cuda)
 
 
 def resolve_whisper_model(model: str) -> tuple[str, str | None]:
@@ -278,61 +191,36 @@ def resolve_whisper_model(model: str) -> tuple[str, str | None]:
     return select_whisper_model(model, detect_resources(), cuda=cuda_available())
 
 
-_PARAMS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*b\b", re.IGNORECASE)
-
-
 def _estimate_local_floor(model: str) -> tuple[int, int]:
-    """(min_vram_mb, min_ram_mb) guessed from a model id like 'qwen-7b'.
-
-    Rough: ~0.9 GB VRAM per billion params (Q4-ish weights + KV), CPU RAM floor
-    a bit higher. Only used for custom local profiles with no registered tier.
-    """
-    m = _PARAMS_RE.search(model)
-    params = float(m.group(1)) if m else 8.0  # unknown -> assume mid-size
-    vram = int(params * 900) + 1500
-    ram = int(params * 1100) + 2500
-    return vram, ram
+    """(min_vram_mb, min_ram_mb) guessed from a model id like 'qwen-7b'."""
+    return hw_estimate_floor(model)
 
 
-def _is_local_url(base_url: str) -> bool:
-    return base_url.startswith(("http://127.", "http://localhost", "http://[::1]"))
+def _profile(name: str, profile) -> tuple[str, str, str, str]:
+    return (name, profile.backend, profile.base_url, profile.model)
 
 
 def is_cloud_profile(profile) -> bool:
     """A profile served off-machine; always 'runnable' regardless of hardware
     (it needs network + a key instead, validated elsewhere)."""
-    if profile.backend == "anthropic":
-        return True
-    return not _is_local_url(profile.base_url)
+    return hw_is_cloud(("", profile.backend, profile.base_url, ""))
 
 
 def profile_floor(name: str, profile) -> tuple[int, int]:
     """(min_vram_mb, min_ram_mb) a local profile needs. (0, 0) for cloud."""
-    if is_cloud_profile(profile):
-        return 0, 0
-    tier = _PROFILE_TIER.get(name)
-    if tier is not None:
-        return tier.min_vram_mb, tier.min_ram_mb
-    return _estimate_local_floor(profile.model)
+    return hw_profile_floor(_profile(name, profile))
 
 
 def profile_fits(name: str, profile, res: SystemResources) -> bool:
     """Can this machine run ``profile``? Cloud profiles always fit; a local
     profile fits if the GPU has the VRAM, or there's enough RAM for CPU."""
-    if is_cloud_profile(profile):
-        return True
-    vram_floor, ram_floor = profile_floor(name, profile)
-    if res.vram_mb >= vram_floor:
-        return True
-    return ram_floor > 0 and res.ram_mb >= ram_floor
+    return hw_profile_fits(_profile(name, profile), _res(res))
 
 
 def recommend_local_model(res: SystemResources) -> ModelTier | None:
     """Largest local tier the machine can serve (GPU or CPU), or None."""
-    for tier in LOCAL_MODEL_TIERS:
-        if res.vram_mb >= tier.min_vram_mb or res.ram_mb >= tier.min_ram_mb:
-            return tier
-    return None
+    i = hw_recommend(_res(res))
+    return None if i is None else LOCAL_MODEL_TIERS[i]
 
 
 # ── Profile auto-selection ────────────────────────────────────────────────────
@@ -340,54 +228,12 @@ def recommend_local_model(res: SystemResources) -> ModelTier | None:
 _AUTOSELECT_ENV = "WL_DICTATE_NO_AUTOSELECT"
 
 
-def _local_rank(name: str, profile) -> int:
-    """Bigger local models sort first (more capable); cloud sorts last so a
-    fitting local model is always preferred over cloud."""
-    vram, _ = profile_floor(name, profile)
-    return vram
-
-
 def select_profile(cfg, res: SystemResources) -> tuple[str, str | None]:
-    """Choose a contextual profile for ``res``.
-
-    Returns ``(profile_name, reason)`` where ``reason`` is None when the
-    configured profile is kept, or a human-readable explanation when it is
-    swapped. Preference: keep the configured profile if it fits; else the
-    largest *local* profile that fits; else a cloud profile; else keep the
-    configured one (nothing better available; let the normal error surface).
-    """
-    current = cfg.profiles.get(cfg.profile)
-    if current is not None and profile_fits(cfg.profile, current, res):
-        return cfg.profile, None
-
-    local_fits = sorted(
-        (
-            (name, p)
-            for name, p in cfg.profiles.items()
-            if not is_cloud_profile(p) and profile_fits(name, p, res)
-        ),
-        key=lambda item: _local_rank(*item),
-        reverse=True,
-    )
-    if local_fits:
-        name = local_fits[0][0]
-        return name, _swap_reason(
-            cfg.profile, name, res, "largest local model that fits"
-        )
-
-    for name, p in cfg.profiles.items():
-        if is_cloud_profile(p):
-            return name, _swap_reason(cfg.profile, name, res, "no local model fits")
-
-    return cfg.profile, None
-
-
-def _swap_reason(old: str, new: str, res: SystemResources, why: str) -> str:
-    gpu = f"{res.gpu_name} {res.vram_mb} MB VRAM" if res.has_gpu else "no GPU"
-    return (
-        f"contextual profile '{old}' can't run on this machine "
-        f"({gpu}, {res.ram_mb} MB RAM); using '{new}' ({why})"
-    )
+    """Choose a contextual profile for ``res``: ``(name, reason)``, reason
+    None when the configured profile is kept. Keep it if it fits; else the
+    largest local profile that fits; else a cloud profile; else keep it."""
+    profiles = [_profile(n, p) for n, p in cfg.profiles.items()]
+    return hw_select_profile(cfg.profile, profiles, _res(res))
 
 
 def autoselect_profile(cfg, *, res: SystemResources | None = None) -> list[str]:

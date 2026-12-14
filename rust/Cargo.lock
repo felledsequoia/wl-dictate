@@ -1563,6 +1563,7 @@ dependencies = [
 name = "wldictate-engines"
 version = "1.8.0"
 dependencies = [
+ "fancy-regex",
  "flate2",
  "ring",
  "rustix",
