@@ -104,7 +104,7 @@ Sizes are lines of code without blank lines and comments.
 | `wordfix_recent.py` | 46 | last 20 dictated words for the dialog | **Done** (a200b0f): `wldictate-core::wordfix_recent`; word regex as a hand matcher with Python `\w`, case-insensitive dedupe, rule lookup/merge by normalized key. |
 | `phonetic.py` | 108 | Metaphone-style keys, edit distance | **Done** (75bb96f): key 3.88 → 0.28 µs, similarity 11.15 → 0.43 µs. |
 | `lexicon.py` | 173 | sound-alike correction against your words | **Done** (66a842d): apply 371 → 151 µs per 300-char text. `common_words.txt` still read by Python and passed in (`include_str!` once Python is gone). |
-| `lexicon_live.py` | 76 | reloads word lists when files change | mtime check, as now. |
+| `lexicon_live.py` | 76 | reloads word lists when files change | **Done** (TBD): entries and the fixer/corrector decision in `wldictate-core::lexicon_live`; mined file, common words, config reload (pyjson + `config::normalize`) and the mtime cache in `wldictate-io::lexicon_live`. |
 
 ### Live dictation path
 

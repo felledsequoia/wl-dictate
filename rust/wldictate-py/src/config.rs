@@ -17,7 +17,7 @@ fn key_of(k: &Bound<'_, PyAny>) -> PyResult<Key> {
 }
 
 /// Python object to [`Raw`], keeping `isinstance` semantics.
-fn to_raw(obj: &Bound<'_, PyAny>) -> PyResult<Raw> {
+pub(crate) fn to_raw(obj: &Bound<'_, PyAny>) -> PyResult<Raw> {
     if obj.is_none() {
         Ok(Raw::None)
     } else if let Ok(b) = obj.cast::<PyBool>() {

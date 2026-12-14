@@ -15,7 +15,7 @@ fn str_set(items: &Bound<'_, PyAny>) -> PyResult<HashSet<String>> {
 
 /// Indexed lexicon; `apply` corrects text. Immutable once built.
 #[pyclass(frozen, subclass, module = "wldictate_native")]
-struct LexiconMatcher(core::LexiconMatcher);
+pub(crate) struct LexiconMatcher(pub(crate) core::LexiconMatcher);
 
 #[pymethods]
 impl LexiconMatcher {

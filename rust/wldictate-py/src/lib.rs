@@ -19,6 +19,7 @@ mod hardware;
 mod hypr;
 mod ipc;
 mod lexicon;
+mod lexicon_live;
 mod model_holder;
 mod notify;
 mod parakeet;
@@ -59,6 +60,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     commands::register(m)?;
     config::register(m)?;
     lexicon::register(m)?;
+    lexicon_live::register(m)?;
     notify::register(m)?;
     emitter::register(m)?;
     hypr::register(m)?;

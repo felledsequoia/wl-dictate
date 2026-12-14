@@ -24,7 +24,7 @@ fn to_dict<'py>(py: Python<'py>, pairs: &[(String, String)]) -> PyResult<Bound<'
 
 /// Compiled set of rules. Immutable; cheap to apply.
 #[pyclass(frozen, module = "wldictate_native")]
-struct WordFixer(core::WordFixer);
+pub(crate) struct WordFixer(pub(crate) core::WordFixer);
 
 #[pymethods]
 impl WordFixer {

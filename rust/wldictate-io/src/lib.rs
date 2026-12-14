@@ -5,6 +5,7 @@ pub mod audio;
 pub mod context;
 pub mod hypr;
 pub mod kws;
+pub mod lexicon_live;
 pub mod notify;
 pub mod render;
 pub mod single_instance;

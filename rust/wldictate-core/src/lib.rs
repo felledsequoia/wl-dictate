@@ -9,6 +9,7 @@ pub mod difflib;
 pub mod handsfree;
 pub mod ipc;
 pub mod lexicon;
+pub mod lexicon_live;
 pub mod npcompat;
 pub mod phonetic;
 pub mod pycompat;

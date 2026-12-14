@@ -16,84 +16,61 @@ changes on disk.
 
 from __future__ import annotations
 
-import json
-import os
-import threading
 from pathlib import Path
+
+from wldictate_native import (
+    LEXICON_MAX_MINED_ENTRIES,
+    Corrector,
+    LexiconLive,
+    lexicon_build,
+    lexicon_entries_for,
+    lexicon_read_mined,
+)
+from wldictate_native import lexicon_path as _lexicon_path
 
 from . import wordfix
 from .config import Config, config_path
-from .lexicon import LexiconMatcher
+from .lexicon import COMMON_WORDS_FILE
 from .wordfix import WordFixer
 
-MAX_MINED_ENTRIES = 5000
+# Rust: wldictate-core::lexicon_live (entries, build decision) and
+# wldictate-io::lexicon_live (files, reload cache).
+MAX_MINED_ENTRIES = LEXICON_MAX_MINED_ENTRIES
+
+__all__ = [
+    "MAX_MINED_ENTRIES",
+    "Corrector",
+    "build",
+    "entries_for",
+    "fixes",
+    "lexicon_path",
+    "read_mined",
+]
 
 
 def lexicon_path() -> Path:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return Path(base) / "wl-dictate" / "lexicon.txt"
+    return Path(_lexicon_path())
 
 
 def read_mined(path: Path | None = None) -> list[str]:
-    try:
-        text = (path or lexicon_path()).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return [w for w in text.splitlines() if w.strip()][:MAX_MINED_ENTRIES]
+    return lexicon_read_mined(str(path or lexicon_path()))
 
 
 def entries_for(cfg: Config, mined: list[str] | None = None) -> list[str]:
     """Every lexicon entry for ``cfg`` (mined words only if ``lexicon.use_mined``)."""
-    out = list(cfg.word_fixes.values()) + list(cfg.contextual.vocabulary)
-    if cfg.lexicon.use_mined:
-        out += read_mined() if mined is None else mined
-    return out
-
-
-class Corrector:
-    """Word fixes, then lexicon correction. Same ``apply(text)`` as WordFixer."""
-
-    def __init__(self, fixer: WordFixer, matcher: LexiconMatcher) -> None:
-        self.fixer, self.matcher = fixer, matcher
-
-    def apply(self, text: str) -> str:
-        return self.matcher.apply(self.fixer.apply(text))
+    return lexicon_entries_for(cfg.to_dict(), mined)
 
 
 def build(cfg: Config, mined: list[str] | None = None) -> WordFixer | Corrector:
-    fixer = WordFixer(cfg.word_fixes)
-    if not cfg.lexicon.enabled:
-        return fixer
-    matcher = LexiconMatcher(entries_for(cfg, mined))
-    return Corrector(fixer, matcher) if matcher else fixer
-
-
-def _mtime(path: Path) -> float:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
+    return lexicon_build(cfg.to_dict(), mined, str(COMMON_WORDS_FILE))
 
 
 class _Live:
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._stamp: tuple | None = None
-        self._built: WordFixer | Corrector = wordfix.EMPTY
+        self._native = LexiconLive(wordfix.EMPTY, str(COMMON_WORDS_FILE))
 
     def get(self, path: Path | None = None) -> WordFixer | Corrector:
-        path = path or config_path()
-        stamp = (str(path), _mtime(path), _mtime(lexicon_path()))
-        if not stamp[1]:
-            return self._built
-        with self._lock:
-            if stamp != self._stamp:
-                try:
-                    cfg = Config.from_dict(json.loads(path.read_text(encoding="utf-8")))
-                except (OSError, ValueError):
-                    return self._built  # mid-write or broken: keep the last build
-                self._built, self._stamp = build(cfg), stamp
-            return self._built
+        return self._native.get(str(path or config_path()))
 
 
 _live = _Live()
