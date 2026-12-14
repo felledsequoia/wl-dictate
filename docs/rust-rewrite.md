@@ -151,7 +151,7 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `transform.py` | 915 | LLM rewrite: prompt, context capture, OpenAI and Anthropic calls, cancel on new speech | Biggest single module. Plain HTTP with `ureq` + `serde_json` for both APIs, including streaming and Anthropic prompt caching. Screenshot via `grim` as now. Split into prompt building, context capture and the two API clients. |
+| `transform.py` | 915 | LLM rewrite: prompt, context capture, OpenAI and Anthropic calls, cancel on new speech | **Done** (6 parts, see rust-port-log.md): prompt + cleaning in `wldictate-core::transform::prompt`, context capture in `wldictate-io::context`, JSON + SSE transport on `ureq` in `wldictate-engines::{http,sse}`, both API clients in `transform::backend`, Transformer decisions in `transform::transformer`, the coordinator state machine in `transform::coordinator`. Thread pool, futures and event queue stay Python until step 7. No live LLM call run (contextual mode off, no local server, no key read). |
 
 ### Tray and settings window
 
@@ -176,7 +176,7 @@ Sizes are lines of code without blank lines and comments.
 | 3 | vkbd, emitter, hypr, render | done |
 | 4 | audio, vad, handsfree | 1 week |
 | 5 | parakeet (ort), parakeet_cpp, cloud, addons, gpus, hardware, model_holder, batch, worker | 2–3 weeks |
-| 6 | transform (contextual) | 1 week |
+| 6 | transform (contextual) | done |
 | 7 | tray, menu, osd, settings window, dialog; drop PyO3 and Python | 2–3 weeks |
 | 8 | Whisper via whisper-rs, re-measure accuracy | 1 week |
 

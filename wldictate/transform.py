@@ -36,6 +36,9 @@ from typing import Callable, Protocol
 from wldictate_native import (
     TRANSFORM_REVISE_MARKER,
     TRANSFORM_EMPTY_OUTPUT,
+    TRANSFORM_TIMED_OUT,
+    TRANSFORM_MAX_BACKSPACES,
+    CoordinatorCore,
     TRANSFORM_SYSTEM_PROMPT,
     AppHints,
     transform_history_messages,
@@ -69,7 +72,7 @@ from .textproc import TextFormatter
 
 #: Backspace budget for a full-utterance replacement (the live decode path
 #: keeps its own tighter cap; a replacement is one-shot and must not truncate).
-_TRANSFORM_MAX_BACKSPACES = 4000
+_TRANSFORM_MAX_BACKSPACES = TRANSFORM_MAX_BACKSPACES
 
 
 class TransformError(Exception):
@@ -565,19 +568,28 @@ class TransformCoordinator:
         self._stream_enabled = stream_enabled and hasattr(
             transformer, "transform_stream"
         )
-        # Live stream state (session-loop thread only): events arrive on the
-        # queue from the transform thread; poll() applies them.
-        self._stream: dict | None = None
+        # Decisions and stream state (session-loop thread only):
+        # wldictate-core::transform::coordinator. Stream events arrive on
+        # ``_events`` from the transform thread; poll() applies them.
+        self._core = CoordinatorCore(notify_enabled)
+        self._events: SimpleQueue | None = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="transform")
         self._pending: tuple[Future, int, str] | None = None
-        self._generation = 0
         # Last few (transcript -> model reply) exchanges: lets follow-up
         # commands resolve "that"/"it" and powers revise-in-place.
         self._history: deque[tuple[str, str]] = deque(maxlen=4)
         # (generation, context) captured at utterance start; written and read
         # on the single transform-pool thread (ordering guarantees safety).
         self._prefetched: tuple[int, ScreenContext] | None = None
-        self._notified_failure = False
+
+    @property
+    def _generation(self) -> int:
+        return self._core.generation
+
+    @property
+    def _stream(self) -> SimpleQueue | None:
+        """The live stream's event queue, or None."""
+        return self._events if self._core.has_stream() else None
 
     # ── Session-loop API ────────────────────────────────────────────────
 
@@ -622,20 +634,8 @@ class TransformCoordinator:
                     events.put(("error", e))
 
             self._pool.submit(run_stream)
-            self._stream = {
-                "events": events,
-                "generation": generation,
-                "original": final_text,
-                "raw": "",  # accumulated raw model output
-                "prefix": None,  # separator prefix, decided on first visible text
-                "merged": False,  # previous region folded in (revise/merge_all)
-                "merge_all": merge_all,  # rollover chain: rewrite it all
-                "typed": False,  # anything synced yet
-                # Full pre-replacement text of the region(s) being rewritten:
-                # the restore target if the stream dies or is cancelled after
-                # it started replacing the screen. Captured at first render.
-                "restore": None,
-            }
+            self._events = events
+            self._core.begin_stream(final_text, merge_all)
         else:
 
             def run() -> str:
@@ -649,20 +649,14 @@ class TransformCoordinator:
 
             future = self._pool.submit(run)
             self._pending = (future, generation, final_text, merge_all)
-        if self._notify_enabled:
-            notify("Transforming…", timeout_ms=1500)
+        self._core.submitted(self)
 
     def cancel_pending(self) -> None:
-        """Discard any in-flight transform (a new utterance is starting)."""
-        self._generation += 1
+        """Discard any in-flight transform (a new utterance is starting).
+        A streamed rewrite that had started replacing the screen puts the
+        full dictated text back (published, non-blocking)."""
         self._pending = None
-        stream, self._stream = self._stream, None
-        if stream is not None and stream["typed"]:
-            # The rewrite had started replacing the screen: put the full
-            # dictated text back instead of stranding a half-replaced
-            # message. Published (non-blocking); the new utterance's
-            # begin_utterance barrier queues behind it on the render thread.
-            self._restore_original(stream)
+        self._core.cancel_pending(self)
 
     def poll(self) -> None:
         """Apply completed/streaming transform work. Session-loop thread only."""
@@ -687,12 +681,7 @@ class TransformCoordinator:
             while self._stream is not None and time.monotonic() < deadline:
                 self._poll_stream(block=True, block_s=0.05)
             if self._stream is not None:
-                state, self._stream = self._stream, None
-                if state["typed"]:
-                    # Blocking: the session is tearing down and close() would
-                    # discard a pending publish before it was typed.
-                    self._restore_original(state, block=True)
-                self._fail("transform timed out")
+                self._core.stream_timeout(self)
             return
         if self._pending is None:
             return
@@ -707,107 +696,34 @@ class TransformCoordinator:
         if future.done():
             self._finish(future, original, merge_all)
         else:
-            self._fail("transform timed out")
+            self._fail(TRANSFORM_TIMED_OUT)
 
     # ── Streaming apply (session-loop thread) ───────────────────────────
 
     def _poll_stream(self, *, block: bool, block_s: float = 0.0) -> None:
-        state = self._stream
-        if state is None:
-            return
-        if state["generation"] != self._generation:
-            self._stream = None
+        events = self._stream
+        if events is None or not self._core.stream_current():
             return
         progressed = False
         while True:
             try:
-                kind, payload = state["events"].get(
+                kind, payload = events.get(
                     block=block and not progressed, timeout=block_s or None
                 )
             except Empty:
                 break
             if kind == "delta":
-                state["raw"] += payload
+                self._core.stream_delta(payload)
                 progressed = True
             elif kind == "error":
-                self._stream = None
-                if state["typed"]:
-                    # A partial replacement is on screen. The LLM side died
-                    # (emitter failures are handled in _stream_progress, so
-                    # the screen state is known): restore the user's full
-                    # dictated text rather than stranding a half-replaced
-                    # message that reads as a random cut-off.
-                    self._restore_original(state)
-                self._fail(str(payload))
+                # Restores a partial replacement (the LLM side died), reports.
+                self._core.stream_error(self, str(payload))
                 return
             else:  # done
-                self._stream = None
-                self._stream_finish(state)
+                self._core.stream_done(self)
                 return
         if progressed:
-            self._stream_progress(state)
-
-    def _stream_progress(self, state: dict) -> None:
-        partial, revise = _clean_partial(state["raw"])
-        if not partial:
-            return
-        if state["merge_all"] and not state["merged"]:
-            state["merged"] = self._emitter.merge_previous()
-            state["prefix"] = None
-        elif revise and not state["merged"] and self._history:
-            state["merged"] = self._emitter.merge_previous()
-            state["prefix"] = None  # re-derive against the merged region
-        if state["prefix"] is None:
-            base = self._emitter.logical if state["merged"] else state["original"]
-            state["prefix"] = base[: len(base) - len(base.lstrip())]
-            state["restore"] = base
-        desired = state["prefix"] + partial
-        publish = getattr(self._emitter, "publish", None)
-        if publish is not None:
-            # Latest-wins async apply: a barrier sync here blocked the
-            # session loop for seconds on long rewrites (~6 ms/keystroke),
-            # long enough to overflow the mic queue and silently drop live
-            # speech. A partial superseded before it was typed is skipped
-            # entirely; failures freeze the emitter and are observed by the
-            # finalize-time barrier sync.
-            publish(desired, max_backspaces=_TRANSFORM_MAX_BACKSPACES)
-            state["typed"] = True
-            return
-        if not self._emitter.sync(desired, max_backspaces=_TRANSFORM_MAX_BACKSPACES):
-            self._stream = None
-            self._error("emitter failed during streamed transform")
-            return
-        state["typed"] = True
-
-    def _stream_finish(self, state: dict) -> None:
-        cleaned = _clean_output(state["raw"])
-        if not cleaned:
-            if state["typed"]:
-                self._restore_original(state)
-            self._fail("empty transform output")
-            return
-        reply = cleaned
-        revise = cleaned.startswith(REVISE_MARKER)
-        if state["merge_all"] and not state["merged"]:
-            state["merged"] = self._emitter.merge_previous()
-            state["prefix"] = None
-        if revise:
-            cleaned = cleaned[len(REVISE_MARKER) :].strip()
-            if not cleaned:
-                return
-            if not state["merged"] and self._history:
-                state["merged"] = self._emitter.merge_previous()
-        if state["prefix"] is None:
-            base = self._emitter.logical if state["merged"] else state["original"]
-            state["prefix"] = base[: len(base) - len(base.lstrip())]
-        body = state["prefix"] + cleaned
-        if not state["typed"] and body in (
-            state["original"],
-            state["original"].rstrip(),
-        ):
-            self._history.append((state["original"].strip(), state["original"].strip()))
-            return  # no-op
-        self._finish_apply(state["original"], reply, body)
+            self._core.stream_progress(self)
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -823,68 +739,16 @@ class TransformCoordinator:
         self._apply(original, transformed, merge_all)
 
     def _apply(self, original: str, transformed: str, merge_all: bool = False) -> None:
-        reply = transformed  # recorded in history verbatim (marker included)
-        if merge_all and self._emitter.merge_previous():
-            # Rollover chain: the accumulated previous region + the current
-            # one are ONE message; replace the whole thing.
-            if transformed.startswith(REVISE_MARKER):
-                transformed = transformed[len(REVISE_MARKER) :].strip() or transformed
-            logical = self._emitter.logical
-            prefix = logical[: len(logical) - len(logical.lstrip())]
-            self._finish_apply(original, reply, prefix + transformed.strip())
-            return
-        if transformed.startswith(REVISE_MARKER):
-            replacement = transformed[len(REVISE_MARKER) :].strip()
-            # Revise the PREVIOUS output: fold its region into the mutable
-            # region (the spoken revision command is consumed with it).
-            # Guard: small models sometimes emit the marker spuriously;
-            # honor it only when a previous exchange actually exists.
-            if replacement and self._history and self._emitter.merge_previous():
-                logical = self._emitter.logical
-                prefix = logical[: len(logical) - len(logical.lstrip())]
-                self._finish_apply(original, reply, prefix + replacement)
-                return
-            if not replacement:
-                return
-            transformed = replacement  # no previous region: plain replacement
-
-        # Preserve the inter-utterance separator the formatter emitted (the
-        # on-screen text may start with a space joining it to prior text).
-        prefix = original[: len(original) - len(original.lstrip())]
-        body = prefix + transformed.strip()
-        if body == original.rstrip() or body == original:
-            self._history.append((original.strip(), original.strip()))
-            return  # no-op: keep the Whisper text, zero keystrokes
-        self._finish_apply(original, reply, body)
-
-    def _finish_apply(self, original: str, reply: str, body: str) -> None:
-        self._formatter.reseed(body)
-        trailer = self._formatter.end_utterance()
-        if not self._emitter.sync(
-            body + trailer, max_backspaces=_TRANSFORM_MAX_BACKSPACES, bulk=True
-        ):
-            self._error("emitter failed to apply transform")
-            return
-        self._history.append((original.strip(), reply))
-
-    def _restore_original(self, state: dict, *, block: bool = False) -> None:
-        """A streamed rewrite started replacing the screen but died or was
-        cancelled: put the user's full dictated text back. ``restore`` is the
-        pre-replacement text of the whole rewritten region (merged chains
-        included); ``original`` covers the pre-first-render edge case."""
-        restore = state.get("restore") or state["original"]
-        publish = getattr(self._emitter, "publish", None)
-        if publish is not None and not block:
-            publish(restore, max_backspaces=_TRANSFORM_MAX_BACKSPACES)
-        else:
-            self._emitter.sync(restore, max_backspaces=_TRANSFORM_MAX_BACKSPACES)
-        self._formatter.reseed(restore)
+        self._core.apply(self, original, transformed, merge_all)
 
     def _fail(self, msg: str) -> None:
-        self._error(f"transform failed (keeping dictated text): {msg}")
-        if self._notify_enabled and not self._notified_failure:
-            self._notified_failure = True
-            notify("Contextual rewrite failed. Your dictated text is kept.")
+        self._core.fail(self, msg)
+
+    def _notify(self, msg: str, timeout_ms: int | None) -> None:
+        if timeout_ms is None:
+            notify(msg)
+        else:
+            notify(msg, timeout_ms=timeout_ms)
 
     def _error(self, msg: str) -> None:
         if self._on_error is not None:
