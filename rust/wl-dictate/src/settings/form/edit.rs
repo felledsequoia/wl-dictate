@@ -65,6 +65,10 @@ impl Form {
 
     fn choose_field(&mut self, id: usize, i: usize) -> Effect {
         let f = &mut self.fields[id];
+        if f.s.kind == Kind::Hotkey {
+            f.val = Val::Text(String::new()); // the row's Clear button: off
+            return Effect::Rebuild;
+        }
         let Some((value, label)) = f.choices.get(i).cloned() else {
             return Effect::None;
         };
@@ -80,6 +84,13 @@ impl Form {
         let Ok(id) = usize::try_from(id) else {
             return Effect::None;
         };
+        if self
+            .fields
+            .get(id)
+            .is_some_and(|f| f.s.kind == Kind::Hotkey)
+        {
+            return Effect::CaptureKey(id);
+        }
         match id.checked_sub(self.fields.len()) {
             Some(X_ADD) => Effect::AskName,
             Some(X_STORE) => self.store_key(),
@@ -88,6 +99,17 @@ impl Form {
             Some(X_LEX_OPEN) => self.open_words_file(),
             Some(X_LEX_BROWSE) => Effect::Browse(self.words_dir()),
             Some(X_LEX_RESET) => self.set_words_file(""),
+            _ => Effect::None,
+        }
+    }
+
+    /// The capture overlay produced `combo` (empty = off) for field `id`.
+    pub fn hotkey_captured(&mut self, id: usize, combo: &str) -> Effect {
+        match self.fields.get_mut(id) {
+            Some(f) if f.s.kind == Kind::Hotkey => {
+                f.val = Val::Text(combo.to_owned());
+                Effect::Rebuild
+            }
             _ => Effect::None,
         }
     }

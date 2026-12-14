@@ -192,3 +192,40 @@ fn status_line() {
         "wl-dictate: dictating (contextual)"
     );
 }
+
+fn label(mode: super::super::binds::HotkeyMode, key: &str) -> Option<KeyLabel> {
+    Some(KeyLabel {
+        mode,
+        key: key.into(),
+    })
+}
+
+#[test]
+fn notices_name_the_configured_key() {
+    use super::super::binds::HotkeyMode::{Hold, Toggle};
+    let (mut c, now) = core();
+    c.hints = [label(Toggle, "Ctrl+Alt+F"), label(Hold, "Pause")];
+    // Toggle key: the ready notice says how to stop.
+    c.started(Mode::Standard, false, true, None, now);
+    let heard = c.on_event(&ev("listening"), now);
+    assert_eq!(
+        heard,
+        [Act::Notify(
+            "Dictation is ready. Speak now. Press Ctrl+Alt+F to stop.".into()
+        )]
+    );
+    // Hold key, session started by holding it.
+    c.stop();
+    let acts = c.started(Mode::Contextual, true, false, None, now);
+    assert!(acts.contains(&Act::Notify(
+        "Warming up dictation… Release Pause to stop.".into()
+    )));
+    // Hold key but started from the tray menu: no key hint.
+    c.stop();
+    c.started(Mode::Contextual, false, true, None, now);
+    let heard = c.on_event(&ev("listening"), now);
+    assert_eq!(
+        heard,
+        [Act::Notify("Dictation is ready. Speak now.".into())]
+    );
+}

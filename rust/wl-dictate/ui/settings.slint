@@ -56,6 +56,13 @@ export component SettingsWindow inherits Window {
     callback pressed(int);
     callback prompt-accepted(string);
     callback file-picked(string);
+    // Hotkey "Set…": the next key press, as text + held modifiers.
+    callback key-captured(string, bool, bool, bool, bool);
+    callback capture-cancelled();
+    in-out property <bool> capture-open;
+    public function refocus() {
+        keys.focus();
+    }
     // Python's QInputDialog for "Add endpoint".
     in-out property <bool> prompt-open;
 
@@ -207,6 +214,57 @@ export component SettingsWindow inherits Window {
                         enabled: root.can-save;
                         clicked => {
                             root.save();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.capture-open: Rectangle {
+        background: #000000a0;
+        TouchArea { }
+
+        FocusScope {
+            init => {
+                self.focus();
+            }
+            key-pressed(e) => {
+                root.key-captured(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+                return accept;
+            }
+            Rectangle {
+                width: 420px;
+                height: 150px;
+                background: Theme.surface;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: "Press the new shortcut…";
+                        color: Theme.text;
+                        font-size: 16px;
+                    }
+
+                    Text {
+                        text: "Esc cancels. Backspace turns it off.";
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        Btn {
+                            text: "Cancel";
+                            clicked => {
+                                root.capture-cancelled();
+                            }
                         }
                     }
                 }

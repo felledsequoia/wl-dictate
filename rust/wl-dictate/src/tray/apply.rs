@@ -12,7 +12,9 @@ use wldictate_core::ipc;
 use wldictate_io::config_file::{self, legacy_paths};
 
 use super::app::App;
+use super::binds::{ApplyReport, Bind, wanted};
 use super::msg::Child;
+use super::notices::{labels, summary};
 use super::schema::{changed_paths, get_path, needs_worker_restart, set_path};
 use super::{hypripc, hyprland, mic, spawn, toast, view};
 
@@ -36,6 +38,17 @@ fn merge(live: &Map, before: &Map, after: &Map) -> Map {
         }
     }
     merged
+}
+
+/// Log what the hotkey backend could not do.
+fn report_hotkeys(result: Result<ApplyReport, String>) {
+    match result {
+        Ok(r) => r
+            .skipped
+            .iter()
+            .for_each(|(id, why)| eprintln!("hotkey {id} not bound: {why}")),
+        Err(why) => eprintln!("hotkeys: {why}"),
+    }
 }
 
 impl App {
@@ -76,8 +89,11 @@ impl App {
         } else if has("ui.osd") && !osd_on && self.pill.enabled {
             self.pill.destroy();
         }
-        if has("contextual.enabled") && view::flag(&self.config, "contextual.enabled") {
-            hyprland::ensure_binds(true);
+        if changed
+            .iter()
+            .any(|c| c.starts_with("hotkeys.") || c == "contextual.enabled")
+        {
+            self.sync_binds(Some("Hotkeys updated"));
         }
         if has("input_device_name") {
             self.devices = mic::devices();
@@ -86,6 +102,59 @@ impl App {
         if has("hands_free.wake_word") && !needs_worker_restart(old, &self.config) {
             let cmd = if wake { "wake_on" } else { "wake_off" };
             let _ = self.send(&ipc::format_command(cmd, None, None, None)); // worker reads the file at start
+        }
+    }
+
+    /// The binds the config asks for (capture state ignored).
+    fn config_binds(&self) -> Vec<Bind> {
+        let key = |p: &str| view::text(&self.config, p);
+        let ctx = view::flag(&self.config, "contextual.enabled");
+        wanted(
+            (key("hotkeys.dictation"), key("hotkeys.dictation_mode")),
+            (key("hotkeys.contextual"), key("hotkeys.contextual_mode")),
+            ctx,
+        )
+    }
+
+    /// Make the session's hotkeys match the config (live, no restart);
+    /// none while a key is being captured. `toast_prefix` announces the
+    /// result ("Hotkeys" at start, "Hotkeys updated" on a change).
+    pub fn sync_binds(&mut self, toast_prefix: Option<&str>) {
+        let all = self.config_binds();
+        self.core.hints = labels(&all);
+        if let Some(why) = self.hotkeys.unsupported() {
+            eprintln!("hotkeys: {why}");
+            self.core.hints = [None, None];
+            return;
+        }
+        let want = if self.capturing {
+            Vec::new()
+        } else {
+            all.clone()
+        };
+        let result = self.hotkeys.apply(&want);
+        if let (Some(prefix), Ok(report)) = (toast_prefix, &result) {
+            toast(&summary(prefix, &all, report));
+        }
+        report_hotkeys(result);
+    }
+
+    /// The compositor reloaded its config: our runtime binds are gone.
+    pub fn rebind_after_reload(&mut self) {
+        let want = if self.capturing {
+            Vec::new()
+        } else {
+            self.config_binds()
+        };
+        report_hotkeys(self.hotkeys.reapply(&want));
+    }
+
+    /// The settings window starts / ends capturing a key: lift our binds
+    /// so one of them cannot swallow the press, then restore them.
+    pub fn set_capturing(&mut self, on: bool) {
+        if self.capturing != on {
+            self.capturing = on;
+            self.sync_binds(None);
         }
     }
 

@@ -935,7 +935,7 @@
   {
    "key": "contextual",
    "title": "Contextual",
-   "subtitle": "LLM rewrite of each utterance (Ctrl+Alt+D)",
+   "subtitle": "LLM rewrite of each utterance",
    "groups": [
     {
      "title": "Mode",
@@ -1290,6 +1290,89 @@
    "subtitle": "Indicators, sounds and auto-stop",
    "groups": [
     {
+     "title": "Hotkeys",
+     "settings": [
+      {
+       "path": "hotkeys.dictation",
+       "label": "Dictation key",
+       "kind": "hotkey",
+       "help": "Works anywhere in Hyprland. No Hyprland config needed.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "hotkeys.dictation_mode",
+       "label": "Dictation behaviour",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "toggle",
+         "Toggle (press to start, press to stop)"
+        ],
+        [
+         "hold",
+         "Hold to talk (release to stop)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "hotkeys.contextual",
+       "label": "Contextual dictation key",
+       "kind": "hotkey",
+       "help": "Only bound while contextual dictation is enabled.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "hotkeys.contextual_mode",
+       "label": "Contextual behaviour",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "toggle",
+         "Toggle (press to start, press to stop)"
+        ],
+        [
+         "hold",
+         "Hold to talk (release to stop)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
      "title": "Feedback",
      "settings": [
       {
@@ -1344,6 +1427,10 @@
  ],
  "live_paths": [
   "hands_free.wake_word",
+  "hotkeys.contextual",
+  "hotkeys.contextual_mode",
+  "hotkeys.dictation",
+  "hotkeys.dictation_mode",
   "input_device",
   "input_device_name",
   "lexicon.enabled",

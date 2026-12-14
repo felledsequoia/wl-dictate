@@ -6,7 +6,7 @@ use super::{DEFAULT, Group, Kind, Page, Setting};
 pub static PAGE: Page = Page {
     key: "contextual",
     title: "Contextual",
-    subtitle: "LLM rewrite of each utterance (Ctrl+Alt+D)",
+    subtitle: "LLM rewrite of each utterance",
     groups: &[
         Group {
             title: "Mode",

@@ -15,7 +15,7 @@ use wldictate_io::hypr::instance_dir;
 /// Per-request timeout; the callers run on UI-adjacent threads.
 const IPC_TIMEOUT: Duration = Duration::from_millis(500);
 
-fn request(cmd: &str) -> Option<Vec<u8>> {
+pub(super) fn request(cmd: &str) -> Option<Vec<u8>> {
     let env: HashMap<String, String> = crate::worker::proc::process_env();
     let sock = instance_dir(&env)?.join(".socket.sock");
     let mut s = UnixStream::connect(sock).ok()?;
@@ -27,7 +27,7 @@ fn request(cmd: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn json(cmd: &str) -> Option<Value> {
+pub(super) fn json(cmd: &str) -> Option<Value> {
     serde_json::from_slice(&request(&format!("j/{cmd}"))?).ok()
 }
 
@@ -115,6 +115,24 @@ fn dispatch(lua: &str, classic: &str) -> bool {
     [lua, classic]
         .iter()
         .any(|cmd| request(&format!("dispatch {cmd}")).is_some_and(|r| r.trim_ascii() == b"ok"))
+}
+
+/// Lua-configured Hyprland? `eval` exists only there (`hyprctl keyword`
+/// answers `unknown request` on it), and the probe changes nothing.
+pub fn is_lua() -> bool {
+    request("eval local _ = 1").is_some_and(|r| r.trim_ascii() == b"ok")
+}
+
+/// Run Lua statements through the dispatch socket (`function() ... end`,
+/// the wrapper that returns `ok`; a bare call binds but reports an error).
+pub fn lua_call(body: &str) -> bool {
+    request(&format!("dispatch function() {body} end")).is_some_and(|r| r.trim_ascii() == b"ok")
+}
+
+/// The event socket (socket2), when running under Hyprland.
+pub fn event_socket() -> Option<std::path::PathBuf> {
+    let env: HashMap<String, String> = crate::worker::proc::process_env();
+    Some(instance_dir(&env)?.join(".socket2.sock"))
 }
 
 pub fn move_window(title: &str, x: i64, y: i64) -> bool {

@@ -1,7 +1,6 @@
-//! Hyprland setup at tray start (`_ensure_wayland_hotkey_binding`,
-//! `_ensure_osd_rules`, `_ensure_bind`): runtime key binds for the toggle
-//! verbs, and the sourced window-rules file for the pill. Both leave
-//! anything the user already has untouched.
+//! Hyprland setup at tray start (`_ensure_osd_rules`): the sourced
+//! window-rules file for the pill, and the command line a key bind runs.
+//! The key binds themselves live in `binds`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -9,7 +8,6 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-use serde_json::Value;
 use wldictate_io::config_file::{APP_NAME, config_dir};
 
 use super::osd::TITLE;
@@ -19,8 +17,6 @@ const HYPRCTL_TIMEOUT: Duration = Duration::from_secs(3);
 /// Native toggle client, preferred over `wl-dictate --toggle` (1 ms vs a
 /// full process start; `toggle.fast_tool`).
 const FAST_TOOL: &str = "wl-dictate-toggle";
-/// modmask CTRL(4) | ALT(8).
-const CTRL_ALT: i64 = 12;
 /// Pill gap above the monitor's bottom edge in the map-time rule.
 const RULE_GAP: u32 = 48;
 
@@ -29,7 +25,7 @@ const RULE_GAP: u32 = 48;
 const SKIP_SETUP_ENV: &str = "WL_DICTATE_NO_HYPR_SETUP";
 
 /// Binds and rules are installed only on Hyprland, unless opted out.
-fn setup_wanted() -> bool {
+pub fn setup_wanted() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d == "Hyprland")
         && std::env::var_os(SKIP_SETUP_ENV).is_none()
 }
@@ -64,75 +60,6 @@ pub fn toggle_command(flag: &str) -> String {
     });
     let tool = beside.or(on_path).unwrap_or(exe);
     format!("{} {flag}", tool.display())
-}
-
-/// Is Ctrl+Alt+`key` (press or release form) already bound?
-pub fn bind_taken(binds: &Value, key: &str, release: bool) -> bool {
-    binds.as_array().is_some_and(|all| {
-        all.iter().any(|b| {
-            let same_key = b
-                .get("key")
-                .and_then(Value::as_str)
-                .is_some_and(|k| k.eq_ignore_ascii_case(key));
-            let mask = b.get("modmask").and_then(Value::as_i64) == Some(CTRL_ALT);
-            let rel = b.get("release").and_then(Value::as_bool).unwrap_or(false) == release;
-            same_key && mask && rel
-        })
-    })
-}
-
-fn ensure_bind(binds: &Value, key: &str, flag: &str, release: bool, label: Option<&str>) {
-    if bind_taken(binds, key, release) {
-        return;
-    }
-    let keyword = if release { "bindr" } else { "bind" };
-    let spec = format!(
-        "CTRL ALT, {}, exec, {}",
-        key.to_uppercase(),
-        toggle_command(flag)
-    );
-    let ok = hyprctl(&["keyword", keyword, &spec]).is_some_and(|o| o.status.success());
-    if let (true, Some(label)) = (ok, label) {
-        super::toast(&format!("Installed Hyprland {label}"));
-    }
-}
-
-/// Ctrl+Alt+F toggle, Ctrl+Alt+D contextual (if enabled), Ctrl+Alt+Tab
-/// push-to-talk (press + release pair).
-pub fn ensure_binds(contextual: bool) {
-    if !setup_wanted() {
-        return;
-    }
-    let Some(out) = hyprctl(&["-j", "binds"]).filter(|o| o.status.success()) else {
-        return;
-    };
-    let Ok(binds) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return;
-    };
-    ensure_bind(
-        &binds,
-        "f",
-        "--toggle",
-        false,
-        Some("Ctrl+Alt+F dictation toggle"),
-    );
-    if contextual {
-        ensure_bind(
-            &binds,
-            "d",
-            "--toggle-contextual",
-            false,
-            Some("Ctrl+Alt+D contextual dictation toggle"),
-        );
-    }
-    ensure_bind(
-        &binds,
-        "tab",
-        "--hold-start",
-        false,
-        Some("Ctrl+Alt+Tab push-to-talk"),
-    );
-    ensure_bind(&binds, "tab", "--hold-stop", true, None);
 }
 
 /// Content of `hyprland-osd.conf`. Fields are space-separated; an "=" in a
@@ -196,21 +123,6 @@ fn install_rules() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn existing_ctrl_alt_binds_are_respected_per_press_or_release() {
-        let binds = json!([
-            {"key": "F", "modmask": 12, "release": false},
-            {"key": "tab", "modmask": 12, "release": false},
-            {"key": "d", "modmask": 8, "release": false}
-        ]);
-        assert!(bind_taken(&binds, "f", false));
-        assert!(!bind_taken(&binds, "f", true));
-        assert!(bind_taken(&binds, "tab", false));
-        assert!(!bind_taken(&binds, "tab", true));
-        assert!(!bind_taken(&binds, "d", false)); // other modifiers
-    }
 
     #[test]
     fn rules_text_matches_the_python_file() {

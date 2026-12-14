@@ -232,6 +232,32 @@ component SettingRow inherits VerticalLayout {
                 }
             }
         }
+        if root.r.kind == "hotkey": HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            LineEdit {
+                width: 170px;
+                text: root.r.text;
+                placeholder-text: root.r.placeholder;
+                edited(t) => {
+                    root.text-edited(root.r.id, t);
+                }
+            }
+
+            Btn {
+                text: "Set…";
+                clicked => {
+                    root.pressed(root.r.id);
+                }
+            }
+
+            Btn {
+                text: "Clear";
+                clicked => {
+                    root.chosen(root.r.id, 0);
+                }
+            }
+        }
         if root.r.kind == "button": Btn {
             text: root.r.caption;
             clicked => {

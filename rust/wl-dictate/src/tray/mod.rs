@@ -10,13 +10,16 @@
 mod app;
 mod apply;
 mod backoff;
+mod binds;
 mod core;
+mod events;
 mod hypripc;
 mod hyprland;
 mod item;
 mod menu;
 mod mic;
 mod msg;
+mod notices;
 mod osd;
 mod pill;
 mod schema;

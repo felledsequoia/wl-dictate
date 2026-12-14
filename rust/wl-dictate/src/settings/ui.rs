@@ -1,7 +1,7 @@
 //! The slint side of the settings window: renders `Form` pages into the
 //! `SettingsWindow` component and forwards its callbacks to the form.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,7 @@ use wldictate_io::audio::list_inputs;
 use wldictate_io::config_file::{config_path, load_from, state_dir};
 
 use super::form::{Dynamic, Effect, Files, Form, SaveResult};
+use super::keymap::{Capture, Held, capture};
 use super::view::{GroupView, PageView, RowView};
 
 slint::include_modules!();
@@ -80,6 +81,41 @@ fn dynamic() -> Dynamic {
 
 type Shared = Rc<RefCell<Form>>;
 
+thread_local! {
+    /// The hotkey field the capture overlay is filling.
+    static CAPTURING: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Tell the tray (stdout, one JSON line) that capture started or ended:
+/// it lifts its own binds meanwhile so they cannot swallow the key.
+fn report_capture(on: bool) {
+    println!("{}", serde_json::json!({ "event": "capture", "on": on }));
+}
+
+fn end_capture(win: &SettingsWindow) {
+    CAPTURING.with(|c| c.set(None));
+    win.set_capture_open(false);
+    win.invoke_refocus();
+    report_capture(false);
+}
+
+fn on_key(win: &SettingsWindow, form: &Shared, text: &str, held: Held) {
+    let Some(id) = CAPTURING.with(Cell::get) else {
+        return;
+    };
+    let combo = match capture(text, held) {
+        Capture::Ignore => return,
+        Capture::Cancel => None,
+        Capture::Off => Some(String::new()),
+        Capture::Combo(c) => Some(c),
+    };
+    end_capture(win);
+    if let Some(combo) = combo {
+        let effect = form.borrow_mut().hotkey_captured(id, &combo);
+        apply(win, form, effect);
+    }
+}
+
 fn render(win: &SettingsWindow, form: &Shared) {
     let view: PageView = form.borrow_mut().view(win.get_page() as usize);
     win.set_page_title(view.title.into());
@@ -141,6 +177,11 @@ fn apply(win: &SettingsWindow, form: &Shared, effect: Effect) {
         Effect::Rebuild => render(win, form),
         Effect::Open(path) => open_path(&path),
         Effect::Browse(dir) => browse(win, &dir),
+        Effect::CaptureKey(id) => {
+            CAPTURING.with(|c| c.set(Some(id)));
+            win.set_capture_open(true);
+            report_capture(true);
+        }
     }
     refresh_status(win, form);
 }
@@ -222,6 +263,18 @@ fn wire_actions(win: &SettingsWindow, form: &Shared) {
         let effect = f.borrow_mut().words_file_picked(&path);
         apply(&w.unwrap(), &f, effect);
     });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_key_captured(move |text, ctrl, alt, shift, meta| {
+        let held = Held {
+            ctrl,
+            alt,
+            shift,
+            meta,
+        };
+        on_key(&w.unwrap(), &f, &text, held);
+    });
+    let w = win.as_weak();
+    win.on_capture_cancelled(move || end_capture(&w.unwrap()));
     let (w, f) = (win.as_weak(), form.clone());
     win.on_page_selected(move |page| {
         let w = w.unwrap();
