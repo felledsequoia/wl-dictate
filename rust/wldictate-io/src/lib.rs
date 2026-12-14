@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod hypr;
+pub mod kws;
 pub mod notify;
 pub mod render;
 pub mod vad;

@@ -10,6 +10,7 @@ mod commands;
 mod config;
 mod convert;
 mod emitter;
+mod handsfree;
 mod hypr;
 mod lexicon;
 mod notify;
@@ -26,6 +27,7 @@ mod wordfix;
 fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     audio::register(m)?;
     capture::register(m)?;
+    handsfree::register(m)?;
     commands::register(m)?;
     config::register(m)?;
     lexicon::register(m)?;

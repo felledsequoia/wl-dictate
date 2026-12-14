@@ -11,14 +11,20 @@ near-miss sentences and on the LibriSpeech speech; ~2 % of one CPU core.
 
 The model is downloaded once (17.6 MB archive, SHA-256 pinned) into the XDG
 cache the first time hands-free mode is used.
+
+Phrase text handling, BPE tokenization of the keywords and spotting run in
+Rust (``wldictate-core::handsfree`` / ``spm``, ``wldictate-io::kws``): the
+spotter is sherpa-onnx's C API (``libsherpa-onnx-c-api.so`` from the same
+wheel / add-on), so neither the ``sherpa_onnx`` Python module nor
+``sentencepiece`` is imported. Model download, the wake listener thread and
+the controller stay here until the worker moves (step 5).
 """
 
 from __future__ import annotations
 
-import difflib
 import hashlib
+import importlib.util
 import os
-import re
 import tarfile
 import tempfile
 import threading
@@ -28,8 +34,9 @@ from pathlib import Path
 from typing import Callable, Iterator, Protocol
 
 import numpy as np
-
-from .transcriber import SAMPLE_RATE
+from wldictate_native import KeywordSpotterCore, hf_keywords_text, hf_usable_phrases
+from wldictate_native import hf_normalize_phrase as normalize_phrase
+from wldictate_native import hf_strip_trailing_phrase as strip_trailing_phrase
 
 KWS_MODEL_NAME = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 KWS_MODEL_URL = (
@@ -51,11 +58,9 @@ _CHUNK_BYTES = 1 << 16
 
 WAKE_KEY = "WAKE"
 STOP_KEY = "STOP"
-#: Last-N-words similarity needed before a spotted stop phrase is erased from
-#: the screen (guards against erasing real words when ASR mangled it).
-_STRIP_MIN_RATIO = 0.5
-_RE_PHRASE = re.compile(r"^[a-z]+( [a-z]+)*$")
-_RE_WORD = re.compile(r"[^a-z ]+")
+_C_API = "libsherpa-onnx-c-api.so"
+
+__all__ = ["normalize_phrase", "strip_trailing_phrase"]
 
 
 class HandsFreeUnavailable(RuntimeError):
@@ -149,29 +154,36 @@ def _extract(archive: Path, target: Path) -> None:
 # ── Spotting ─────────────────────────────────────────────────────────────────
 
 
-def normalize_phrase(phrase: str) -> str:
-    """Lower-case words only; "" when the phrase has no usable words."""
-    return " ".join(_RE_WORD.sub("", phrase.lower()).split())
+def _sherpa_lib() -> Path:
+    """The sherpa-onnx C API library of the installed wheel / add-on."""
+    spec = importlib.util.find_spec("sherpa_onnx")
+    if spec is None or not spec.submodule_search_locations:
+        raise HandsFreeUnavailable(
+            "sherpa-onnx is not installed (no module 'sherpa_onnx')"
+        )
+    lib = Path(spec.submodule_search_locations[0]) / "lib" / _C_API
+    if not lib.is_file():
+        raise HandsFreeUnavailable(f"sherpa-onnx is not installed ({lib} missing)")
+    return lib
+
+
+def _keywords_text(model: Path, phrases: dict[str, str]) -> str | None:
+    """Keywords-file text for the usable phrases; None when there are none."""
+    usable = hf_usable_phrases(list(phrases.items()))
+    if not usable:
+        return None
+    return hf_keywords_text(model / "bpe.model", usable)
 
 
 class SpotStream:
     """Per-audio-stream spotting state (one per session / listener run)."""
 
-    def __init__(self, spotter, stream) -> None:
-        self._spotter = spotter
+    def __init__(self, stream) -> None:
         self._stream = stream
 
     def feed(self, frame: np.ndarray) -> str | None:
         """Feed one 16 kHz float32 frame; return a keyword key on a hit."""
-        self._stream.accept_waveform(SAMPLE_RATE, frame)
-        hit = None
-        while self._spotter.is_ready(self._stream):
-            self._spotter.decode_stream(self._stream)
-            result = self._spotter.get_result(self._stream)
-            if result:
-                hit = result
-                self._spotter.reset_stream(self._stream)
-        return hit
+        return self._stream.feed(np.ascontiguousarray(frame, dtype=np.float32))
 
 
 class PhraseSpotter:
@@ -180,45 +192,30 @@ class PhraseSpotter:
     def __init__(
         self, model: Path, phrases: dict[str, str], threshold: float, score: float
     ) -> None:
-        try:
-            import sentencepiece
-            import sherpa_onnx
-        except ImportError as e:
-            raise HandsFreeUnavailable(f"sherpa-onnx is not installed ({e})") from e
-        phrases = {k: normalize_phrase(v) for k, v in phrases.items() if v}
-        phrases = {k: v for k, v in phrases.items() if _RE_PHRASE.match(v)}
-        if not phrases:
+        lib = _sherpa_lib()
+        keywords = _keywords_text(model, phrases)
+        if keywords is None:
             raise HandsFreeUnavailable("no usable wake/stop phrase configured")
-        self.phrases = phrases
-        bpe = sentencepiece.SentencePieceProcessor(model_file=str(model / "bpe.model"))
-        lines = [
-            " ".join(bpe.encode(text.upper(), out_type=str)) + f" @{key}"
-            for key, text in phrases.items()
-        ]
-        fd, kw_path = tempfile.mkstemp(suffix=".txt")
+        self.phrases = dict(hf_usable_phrases(list(phrases.items())))
         try:
-            with os.fdopen(fd, "w") as f:
-                f.write("\n".join(lines) + "\n")
-            self._spotter = sherpa_onnx.KeywordSpotter(
-                tokens=str(model / "tokens.txt"),
-                encoder=str(model / KWS_MODEL_FILES[2]),
-                decoder=str(model / KWS_MODEL_FILES[3]),
-                joiner=str(model / KWS_MODEL_FILES[4]),
-                keywords_file=kw_path,
-                keywords_threshold=threshold,
-                keywords_score=score,
-                num_threads=1,
+            self._spotter = KeywordSpotterCore(
+                lib,
+                model / "tokens.txt",
+                model / KWS_MODEL_FILES[2],
+                model / KWS_MODEL_FILES[3],
+                model / KWS_MODEL_FILES[4],
+                keywords,
+                threshold,
+                score,
             )
-        except (RuntimeError, ValueError) as e:
+        except (RuntimeError, ValueError, OSError) as e:
             raise HandsFreeUnavailable(f"keyword spotter failed to load: {e}") from e
-        finally:
-            os.unlink(kw_path)
 
     def has(self, key: str) -> bool:
         return key in self.phrases
 
     def new_stream(self) -> SpotStream:
-        return SpotStream(self._spotter, self._spotter.create_stream())
+        return SpotStream(self._spotter.create_stream())
 
 
 def build_spotter(cfg, log: Callable[[str], None]) -> PhraseSpotter:
@@ -234,28 +231,6 @@ def build_spotter(cfg, log: Callable[[str], None]) -> PhraseSpotter:
     model = ensure_model(log)
     phrases = {WAKE_KEY: cfg.wake_phrase, STOP_KEY: cfg.stop_phrase}
     return PhraseSpotter(model, phrases, cfg.wake_threshold, cfg.wake_score)
-
-
-def strip_trailing_phrase(text: str, phrase: str) -> str | None:
-    """Remove a spoken stop phrase from the end of ``text``.
-
-    Returns the remaining text, or None when the trailing words do not look
-    like the phrase (then the text is left alone rather than eating words).
-    """
-    target = normalize_phrase(phrase)
-    if not target:
-        return None
-    n = len(target.split())
-    tokens = text.split()
-    if len(tokens) < n:
-        return None
-    tail = normalize_phrase(" ".join(tokens[-n:]))
-    if difflib.SequenceMatcher(None, tail, target).ratio() < _STRIP_MIN_RATIO:
-        return None
-    # Cut at the start of the n-th word from the end; keep what precedes it
-    # (including its leading separator) untouched.
-    starts = [m.start() for m in re.finditer(r"\S+", text)]
-    return text[: starts[-n]].rstrip()
 
 
 # ── Wake listener ────────────────────────────────────────────────────────────

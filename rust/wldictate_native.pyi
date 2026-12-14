@@ -1,5 +1,7 @@
 """wl-dictate Rust core (rust/), built as wldictate_native. One section per ported module."""
 
+import os
+
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol
 
@@ -345,3 +347,30 @@ class AudioCaptureCore:
     def take_dropped(self) -> int: ...
     def flush(self) -> None: ...
     def get_frames(self, timeout: float) -> bytearray: ...
+
+# wldictate/handsfree.py
+
+def hf_normalize_phrase(phrase: str) -> str: ...
+def hf_strip_trailing_phrase(text: str, phrase: str) -> str | None: ...
+def hf_usable_phrases(phrases: list[tuple[str, str]]) -> list[tuple[str, str]]: ...
+def hf_keywords_text(
+    bpe_model: str | os.PathLike[str], phrases: list[tuple[str, str]]
+) -> str: ...
+def spm_encode(bpe_model: str | os.PathLike[str], text: str) -> list[str]: ...
+
+class KeywordStreamCore:
+    def feed(self, frame: object) -> str | None: ...
+
+class KeywordSpotterCore:
+    def __init__(
+        self,
+        lib: str | os.PathLike[str],
+        tokens: str | os.PathLike[str],
+        encoder: str | os.PathLike[str],
+        decoder: str | os.PathLike[str],
+        joiner: str | os.PathLike[str],
+        keywords: str,
+        threshold: float,
+        score: float,
+    ) -> None: ...
+    def create_stream(self) -> KeywordStreamCore: ...

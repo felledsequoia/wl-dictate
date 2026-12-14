@@ -124,7 +124,7 @@ Sizes are lines of code without blank lines and comments.
 |---|---|---|---|
 | `audio.py` | 239 | capture at device rate, resample to 16 kHz mono, keep mic open | **Done** (e651f9e): DSP in `wldictate-core::audio`, PortAudio capture (dlopen, sounddevice-compatible devices) in `wldictate-io::audio`; resampler output identical to Python; not cpal/rubato (keeps device indices and samples). |
 | `vad.py` | 227 | Silero VAD v6 (ONNX), 320 ms pre-roll | **Done** (4fbe008): gate + energy in `wldictate-core::vad`, Silero on `ort` (load-dynamic, the wheel's libonnxruntime) in `wldictate-io::vad`. Probabilities identical to Python; 96.9 → 87.8 µs/frame; bundle +13.1 MB for the shipped libonnxruntime until step 7. |
-| `handsfree.py` | 323 | wake and stop phrases with sherpa-onnx | `sherpa-rs`, or run the sherpa KWS model directly with `ort` if the bindings lack keyword spotting. Check this before starting. |
+| `handsfree.py` | 323 | wake and stop phrases with sherpa-onnx | **Done** (HASH): phrase text + SentencePiece in `wldictate-core`, sherpa-onnx C API (dlopen) in `wldictate-io::kws`; hits identical to Python; listener/controller threads move with the worker. |
 
 ### Speech engines
 

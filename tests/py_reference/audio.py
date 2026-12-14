@@ -1,5 +1,6 @@
 """REFERENCE ONLY: wldictate/audio.py before the Rust port (7c7cf0b).
 
+Audio capture: 16 kHz mono float32 frames, whatever the hardware speaks.
 
 Strategy (fixes the old code, which opened the stream at the device default
 rate while sizing blocks for 16 kHz and resampling with stateless np.interp):
