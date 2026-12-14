@@ -507,7 +507,8 @@ impl Worker for Run {
 fn run() -> Result<u8, String> {
     let loaded = load_config(&legacy_paths());
     let mut r = Run::new(loaded.config, loaded.warnings);
-    let contextual = bool_at(&r.cfg, &["contextual", "enabled"], false);
+    let contextual =
+        crate::experimental::contextual() && bool_at(&r.cfg, &["contextual", "enabled"], false);
     if !core::boot(&mut r, contextual)? {
         return Ok(1);
     }

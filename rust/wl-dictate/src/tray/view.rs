@@ -11,6 +11,11 @@ fn parts(path: &str) -> Vec<&str> {
     path.split('.').collect()
 }
 
+/// `contextual.enabled`, and only when the experimental flag unlocks it.
+pub fn contextual_on(c: &Map) -> bool {
+    crate::experimental::contextual() && flag(c, "contextual.enabled")
+}
+
 pub fn flag(c: &Map, path: &str) -> bool {
     cfg::bool_at(c, &parts(path), false)
 }
@@ -29,7 +34,7 @@ pub fn device(c: &Map) -> Option<i32> {
 
 pub fn live(c: &Map) -> Live {
     Live {
-        contextual_enabled: flag(c, "contextual.enabled"),
+        contextual_enabled: contextual_on(c),
         sound_cues: flag(c, "ui.sound_cues"),
         idle_stop_s: number(c, "ui.idle_stop_s"),
     }
@@ -41,7 +46,7 @@ pub fn menu_state(c: &Map, core: &Core, devices: &[Device]) -> MenuState {
     MenuState {
         status: core.status_text(flag(c, "hands_free.wake_word"), phrase),
         mode: core.active_mode,
-        contextual_enabled: flag(c, "contextual.enabled"),
+        contextual_enabled: contextual_on(c),
         wake_phrase: phrase.to_owned(),
         wake_word: flag(c, "hands_free.wake_word"),
         engine: text(c, "engine").to_owned(),

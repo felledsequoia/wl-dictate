@@ -12,7 +12,7 @@ use super::extras::{
 use super::fields::{Choice, Field, Val};
 use super::model::{changed_paths, get_path, needs_worker_restart, set_path};
 use super::save::{Saved, persist, problems};
-use super::schema::{Kind, Page, pages};
+use super::schema::{Kind, Page, page_shown, pages, shown_index};
 
 pub const ABOUT: &str = "About";
 const NO_CHANGES: &str = "No unsaved changes.";
@@ -137,7 +137,10 @@ impl Form {
     }
 
     pub fn nav(&self) -> Vec<String> {
-        let mut nav: Vec<String> = pages().map(|p| p.title.to_owned()).collect();
+        let mut nav: Vec<String> = pages()
+            .filter(|p| page_shown(p))
+            .map(|p| p.title.to_owned())
+            .collect();
         nav.push(ABOUT.to_owned());
         nav
     }
@@ -204,8 +207,10 @@ impl Form {
 
     /// `_reset_page`: the page's settings back to defaults (not the
     /// microphone: "default" for a device is meaningless).
-    pub fn reset_page(&mut self, page: usize) {
-        let Some(p) = pages().nth(page) else { return };
+    pub fn reset_page(&mut self, shown: usize) {
+        let Some(p) = pages().nth(shown_index(shown)) else {
+            return;
+        };
         let mut data = self.current();
         for s in p.groups.iter().flat_map(|g| g.settings) {
             if s.kind == Kind::Device {

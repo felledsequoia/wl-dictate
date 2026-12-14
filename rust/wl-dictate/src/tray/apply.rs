@@ -108,7 +108,7 @@ impl App {
     /// The binds the config asks for (capture state ignored).
     fn config_binds(&self) -> Vec<Bind> {
         let key = |p: &str| view::text(&self.config, p);
-        let ctx = view::flag(&self.config, "contextual.enabled");
+        let ctx = view::contextual_on(&self.config);
         wanted(
             (key("hotkeys.dictation"), key("hotkeys.dictation_mode")),
             (key("hotkeys.contextual"), key("hotkeys.contextual_mode")),
