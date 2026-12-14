@@ -154,7 +154,7 @@ fn contextual_page_edits_and_adds_endpoints() {
     let view = form.view(page);
     let card = view.groups.last().unwrap();
     assert_eq!(card.title, "LLM endpoints");
-    let picker = card.rows.iter().find(|r| r.label == "Endpoint").unwrap();
+    let picker = card.rows.iter().find(|r| r.kind == "pickeradd").unwrap();
     assert_eq!(picker.id, n + X_PICKER as i32);
     assert_eq!(
         picker.choices,
@@ -164,8 +164,10 @@ fn contextual_page_edits_and_adds_endpoints() {
     let model = card.rows.iter().find(|r| r.label == "Model").unwrap();
     assert_eq!(model.text, "claude-haiku-4-5");
     form.text_edited(model.id, " claude-sonnet-4-5 ");
-    form.text_edited(n + X_NAME as i32, "extra");
-    assert_eq!(form.pressed(n + X_ADD as i32), Effect::Rebuild);
+    assert_eq!(form.pressed(picker.id + 1), Effect::AskName);
+    assert_eq!(form.add_profile("  "), Effect::None);
+    assert_eq!(form.add_profile("mine"), Effect::None); // taken
+    assert_eq!(form.add_profile(" extra "), Effect::Rebuild);
     let paths = changed_paths(&form.original, &form.current());
     assert!(paths.contains(&"contextual.profiles.mine.model".to_owned()));
     assert!(

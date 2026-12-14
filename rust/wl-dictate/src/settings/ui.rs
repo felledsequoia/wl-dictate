@@ -43,7 +43,6 @@ fn row(r: RowView) -> Row {
         on: r.on,
         choices: shared(r.choices),
         index: r.index,
-        suffix: r.suffix.into(),
         placeholder: r.placeholder.into(),
         secret: r.secret,
         caption: r.caption.into(),
@@ -54,6 +53,7 @@ fn group(g: GroupView) -> Group {
     let rows: Vec<Row> = g.rows.into_iter().map(row).collect();
     Group {
         title: g.title.into(),
+        plain: g.plain,
         rows: ModelRc::new(VecModel::from(rows)),
     }
 }
@@ -109,6 +109,7 @@ fn open_path(path: &str) {
 fn apply(win: &SettingsWindow, form: &Shared, effect: Effect) {
     match effect {
         Effect::None => {}
+        Effect::AskName => win.set_prompt_open(true),
         Effect::Rebuild => render(win, form),
         Effect::Open(path) => open_path(&path),
     }
@@ -180,6 +181,11 @@ fn wire_actions(win: &SettingsWindow, form: &Shared) {
     let (w, f) = (win.as_weak(), form.clone());
     win.on_pressed(move |id| {
         let effect = f.borrow_mut().pressed(id);
+        apply(&w.unwrap(), &f, effect);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_prompt_accepted(move |name| {
+        let effect = f.borrow_mut().add_profile(&name);
         apply(&w.unwrap(), &f, effect);
     });
     let (w, f) = (win.as_weak(), form.clone());

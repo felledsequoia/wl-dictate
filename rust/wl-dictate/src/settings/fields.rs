@@ -173,12 +173,13 @@ impl Field {
         }
     }
 
-    pub fn suffix_shown(&self) -> String {
+    /// What a spin box shows: the number and its suffix, or the special
+    /// word (`QDoubleSpinBox.text`).
+    pub fn shown(&self) -> String {
         if self.special_shown() {
-            String::new()
-        } else {
-            strip(self.s.suffix).to_owned()
+            return self.number_text();
         }
+        format!("{}{}", self.number_text(), self.s.suffix)
     }
 
     /// Typed text -> a number (suffix and the special word accepted).
@@ -201,12 +202,12 @@ impl Field {
     /// Enter / focus lost: settle the value and return the text to show.
     pub fn commit_number(&mut self, text: &str) -> String {
         self.edit_number(text);
-        self.number_text()
+        self.shown()
     }
 
     pub fn step(&mut self, dir: i32) -> String {
         self.val = Val::Num(self.fit(self.num() + self.s.step * f64::from(dir)));
-        self.number_text()
+        self.shown()
     }
 }
 
@@ -228,11 +229,10 @@ mod tests {
     fn numbers_clamp_round_and_special() {
         let mut f = field("model_idle_unload_s");
         f.set(Some(&Raw::Float(0.0)));
-        assert_eq!(f.number_text(), "Never");
-        assert_eq!(f.suffix_shown(), "");
-        assert_eq!(f.step(1), "60");
+        assert_eq!(f.shown(), "Never");
+        assert_eq!(f.step(1), "60 s");
         assert_eq!(f.get(), Raw::Int(60));
-        assert_eq!(f.commit_number("999999"), "86400");
+        assert_eq!(f.commit_number("999999"), "86400 s");
         assert_eq!(f.commit_number("Never"), "Never");
         let mut g = field("hands_free.wake_threshold");
         g.set(Some(&Raw::Float(0.15)));

@@ -1,4 +1,4 @@
-import { LineEdit, ComboBox } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { Theme, Btn } from "widgets.slint";
 
 // "Add word fix": pick a heard word, type what it should be, save.
@@ -15,14 +15,23 @@ export component WordFixDialog inherits Window {
     callback heard-edited(string);
     callback save();
     callback cancel();
+    // The recent words under the Heard field (an editable combo's list).
+    in-out property <bool> list-open;
 
-    init => {
-        keys.focus();
+    // Python leaves focus on the first field (the Heard combo), cursor at
+    // the end of the prefilled word. Called once the word is set.
+    public function focus-heard(end: int) {
+        heard-edit.focus();
+        heard-edit.set-selection-offsets(end, end);
     }
-    keys := FocusScope {
-        key-pressed(e) => {
+    FocusScope {
+        capture-key-pressed(e) => {
             if e.text == Key.Escape {
                 root.cancel();
+                return accept;
+            }
+            if e.modifiers.control && e.text == Key.Return {
+                root.save();
                 return accept;
             }
             reject
@@ -41,36 +50,25 @@ export component WordFixDialog inherits Window {
                     vertical-alignment: center;
                 }
 
-                LineEdit {
-                    horizontal-stretch: 1;
-                    text <=> root.heard;
-                    edited(t) => {
-                        root.heard-edited(t);
+                // An editable combo in Python: the field plus its recent list.
+                    heard-edit := LineEdit {
+                        text <=> root.heard;
+                        edited(t) => {
+                            root.heard-edited(t);
+                        }
+                        accepted(t) => {
+                            root.save();
+                        }
                     }
-                    accepted(t) => {
-                        root.save();
+
+                if root.recent.length > 0: Btn {
+                    text: "▾";
+                    clicked => {
+                        root.list-open = !root.list-open;
                     }
                 }
             }
 
-            if root.recent.length > 1: HorizontalLayout {
-                spacing: 12px;
-                Text {
-                    width: 84px;
-                    text: "Recent";
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                }
-
-                ComboBox {
-                    horizontal-stretch: 1;
-                    model: root.recent;
-                    selected(v) => {
-                        root.heard = v;
-                        root.heard-edited(v);
-                    }
-                }
-            }
             HorizontalLayout {
                 spacing: 12px;
                 Text {
@@ -94,7 +92,7 @@ export component WordFixDialog inherits Window {
                 text: root.note;
                 wrap: word-wrap;
                 color: Theme.dim;
-                min-height: root.note == "" ? 0px : 18px;
+                min-height: root.note == "" ? 0px : Math.ceil(root.note.character-count / 44.0) * 18px;
             }
 
             HorizontalLayout {
@@ -112,6 +110,43 @@ export component WordFixDialog inherits Window {
                     variant: "primary";
                     clicked => {
                         root.save();
+                    }
+                }
+            }
+        }
+    }
+    if root.list-open: TouchArea {
+        clicked => {
+            root.list-open = false;
+        }
+    }
+    if root.list-open: Rectangle {
+        x: root.width - 18px - 240px;
+        y: 16px + 34px + 2px;
+        width: 240px;
+        height: root.recent.length * 30px + 8px;
+        background: Theme.surface;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 4px;
+            for item in root.recent: Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: item-ta.has-hover ? Theme.surface-hi : transparent;
+                Text {
+                    x: 8px;
+                    text: item;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+
+                item-ta := TouchArea {
+                    clicked => {
+                        root.heard = item;
+                        root.heard-edited(item);
+                        root.list-open = false;
                     }
                 }
             }
