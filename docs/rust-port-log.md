@@ -325,3 +325,9 @@ every generated input.
   ok, binary 97,876,216 bytes. Smoke: service loads on cuda (load 6.0 s
   under start-up contention, earlier runs 2.0-7.2 s), warm-up 2.4 s,
   ready, wake word ready. Next: transcriber.py (whisper-rs) per the plan.
+- 2026-12-14 (16): parakeet engine gate (missed in session 15), GPU 1
+  idle, utils/bench_parakeet_port.py, 2 fresh-process runs each: 320
+  LibriSpeech clips WER 2.363 % native = 2.363 % onnx-asr (hyps identical
+  320/320). Live-shape p50 ms native vs ref, run 1 / run 2: 2 s 14.6/15.4
+  vs 15.8/15.5; 5 s 22.9/21.8 vs 24.7/22.3; 10 s 30.7/30.0 vs 32.2/30.5;
+  20 s 55.3/54.9 vs 57.7/58.3. Gate passes (WER equal, p50 not higher).
