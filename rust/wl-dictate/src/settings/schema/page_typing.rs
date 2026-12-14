@@ -52,7 +52,15 @@ pub static PAGE: Page = Page {
                     path: "lexicon.use_mined",
                     label: "Include words mined from my own text",
                     kind: Kind::Bool,
-                    help: "Reads ~/.local/share/wl-dictate/lexicon.txt (utils/mine_lexicon.py).",
+                    help: "Reads the words file below (utils/mine_lexicon.py writes the standard one).",
+                    live: true,
+                    ..DEFAULT
+                },
+                Setting {
+                    path: "lexicon.mined_path",
+                    label: "Words file",
+                    kind: Kind::File,
+                    help: "One word per line. Empty uses ~/.local/share/wl-dictate/lexicon.txt.",
                     live: true,
                     ..DEFAULT
                 },

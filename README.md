@@ -198,8 +198,17 @@ Your words are:
   no restart, but only while the switch above is on,
 - the "wanted" side of your word fixes,
 - `contextual.vocabulary`,
-- with **Include words mined from my own text** on, the list in
-  `~/.local/share/wl-dictate/lexicon.txt`.
+- with **Include words mined from my own text** on, the words file: by default
+  `~/.local/share/wl-dictate/lexicon.txt`, or any text file you pick (below).
+
+The **Words file** row under that switch shows which file is in use and how many
+words it holds (or "file not found"). **Open** opens it in your editor (it is
+created empty, mode 0600, if it does not exist yet). **Browse…** opens your
+desktop's file dialog (the XDG desktop portal) to pick another file, which also
+turns the switch on. **Reset** goes back to the default file. The file is plain
+text, one word per line; blank lines are skipped, and there is no comment
+syntax. A new path or an edited file applies on the next sentence, no restart.
+A missing or unreadable file is logged as a warning and skipped.
 
 Build that list from your own writing with:
 
@@ -331,7 +340,8 @@ change:
 | `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
-| `lexicon.use_mined` | `true` | also use `~/.local/share/wl-dictate/lexicon.txt` |
+| `lexicon.use_mined` | `true` | also use the words file below |
+| `lexicon.mined_path` | `""` | the words file (`~` allowed). Empty = `~/.local/share/wl-dictate/lexicon.txt` |
 | `typing.mode` | `correcting` | `correcting` fixes words in place. `commit` only appends, about 1 s behind. |
 | `typing.backend` | `auto` | `vkbd` (built-in virtual keyboard), `wtype`, or `auto` (vkbd, then wtype if it fails) |
 | `typing.capitalize_sentences` | `true` | capital letter at the start of each sentence |

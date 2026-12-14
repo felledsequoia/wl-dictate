@@ -15,7 +15,21 @@ Off by default. Turn it on in Settings (*Personal lexicon*)
    sentence, no restart. Needs `lexicon.enabled`.
 2. The "wanted" side of your Word fixes.
 3. `contextual.vocabulary`.
-4. Words mined from your own text: Hermes chat messages, Obsidian vaults and git
+4. The words file (`lexicon.use_mined`): one word per line, blank lines skipped,
+   no comment syntax (a `#` line would be taken as a word). By default
+   `$XDG_DATA_HOME/wl-dictate/lexicon.txt`; `lexicon.mined_path` points it at
+   another file (`~` allowed; empty = the default). In Settings > Typing the
+   **Words file** row shows the path and word count and has **Open** (creates
+   the file empty, mode 0600, if missing, then `xdg-open`), **Browse…** (the
+   desktop portal's file dialog, filter `*.txt` or all files; picking a file also
+   turns `use_mined` on) and **Reset** (back to the default). Live: the
+   worker re-reads the file when its modification time or the path changes, so
+   an edit applies on the next sentence. A missing or unreadable file is
+   logged as a warning in the worker log and skipped; dictation carries on. A
+   file that is not valid UTF-8 is logged and the word fixes and lexicon stay
+   off until it is fixed (as before).
+   The standard file is written by `utils/mine_lexicon.py` from your own text:
+   Hermes chat messages, Obsidian vaults and git
    commit subjects. Run `uv run python utils/mine_lexicon.py`. It writes
    `~/.local/share/wl-dictate/lexicon.txt` (mode 0600), prints counts only, and
    never writes into the repo. Ordinary English, emails, URLs, paths, hashes and

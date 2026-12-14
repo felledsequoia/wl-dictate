@@ -2,7 +2,7 @@
 //! slint types so the form logic is unit-testable.
 
 /// Mirrors the slint `Row` struct (kind: bool number line choice combo text
-/// button linebutton pickeradd note).
+/// button file linebutton pickeradd note).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RowView {
     pub id: i32,

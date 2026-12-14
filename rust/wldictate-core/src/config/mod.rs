@@ -150,6 +150,34 @@ mod tests {
     }
 
     #[test]
+    fn lexicon_mined_path_default_validate_round_trip() {
+        let d = defaults::config();
+        let Some(Raw::Map(lex)) = get(&d, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&Raw::str("")));
+        let mine = Raw::str("~/words/mine.txt");
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("mined_path", mine.clone())])),
+        )]);
+        assert!(n.warnings.is_empty(), "{:?}", n.warnings);
+        let Some(Raw::Map(lex)) = get(&n.config, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&mine));
+        let n = norm(vec![(
+            "lexicon",
+            Raw::Map(map(vec![("mined_path", Raw::Int(3))])),
+        )]);
+        assert!(n.warnings.iter().any(|w| w.contains("lexicon.mined_path")));
+        let Some(Raw::Map(lex)) = get(&n.config, "lexicon") else {
+            panic!()
+        };
+        assert_eq!(get(lex, "mined_path"), Some(&Raw::str("")));
+    }
+
+    #[test]
     fn bad_types_and_unknown_keys_warn() {
         let n = norm(vec![
             ("model", Raw::Int(5)),

@@ -85,6 +85,9 @@ impl Form {
             Some(X_STORE) => self.store_key(),
             Some(X_OPEN) => Effect::Open(self.files.config.clone()),
             Some(X_LOG) => Effect::Open(self.files.log.clone()),
+            Some(X_LEX_OPEN) => self.open_words_file(),
+            Some(X_LEX_BROWSE) => Effect::Browse(self.words_dir()),
+            Some(X_LEX_RESET) => self.set_words_file(""),
             _ => Effect::None,
         }
     }
@@ -115,5 +118,55 @@ impl Form {
             self.key_note = format!("{} Restart applies it.", key_status(&cloud));
         }
         Effect::Rebuild
+    }
+
+    fn lex_index(&self) -> Option<usize> {
+        self.fields.iter().position(|f| f.s.path == LEX_PATH)
+    }
+
+    fn words_setting(&self) -> String {
+        self.lex_index()
+            .map_or_else(String::new, |i| self.fields[i].text().trim().to_owned())
+    }
+
+    /// The folder the file dialog starts in: the file's own, else the data dir.
+    fn words_dir(&self) -> String {
+        let path = effective_words_path(&self.words_setting());
+        let dir = path.parent().map(|d| d.display().to_string());
+        dir.unwrap_or_default()
+    }
+
+    /// Open: make the file (empty, mode 0600) when missing, then hand it to
+    /// the desktop's editor.
+    fn open_words_file(&mut self) -> Effect {
+        let path = effective_words_path(&self.words_setting());
+        match ensure_words_file(&path) {
+            Ok(()) => {
+                self.lex_note.clear();
+                Effect::Open(path.display().to_string())
+            }
+            Err(e) => {
+                let why = e.to_string();
+                let why = why.split(" (os error").next().unwrap_or(&why).to_owned();
+                self.lex_note = format!("Could not create {}: {why}", path.display());
+                Effect::Rebuild
+            }
+        }
+    }
+
+    fn set_words_file(&mut self, path: &str) -> Effect {
+        if let Some(i) = self.lex_index() {
+            self.fields[i].val = Val::Text(path.to_owned());
+            self.lex_note.clear();
+        }
+        Effect::Rebuild
+    }
+
+    /// The file dialog returned `path`: use it, and turn the mined words on.
+    pub fn words_file_picked(&mut self, path: &str) -> Effect {
+        if let Some(i) = self.fields.iter().position(|f| f.s.path == LEX_SWITCH) {
+            self.fields[i].val = Val::Bool(true);
+        }
+        self.set_words_file(path)
     }
 }

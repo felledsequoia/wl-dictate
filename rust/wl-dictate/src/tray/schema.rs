@@ -18,11 +18,12 @@ pub const ENGINE_CHOICES: [(&str, &str); 4] = [
 
 /// Paths only the tray uses, or forwards to the worker without a restart
 /// (`LIVE_PATHS`: every `live=True` setting plus the device and OSD spot).
-pub const LIVE_PATHS: [&str; 12] = [
+pub const LIVE_PATHS: [&str; 13] = [
     "hands_free.wake_word",
     "input_device",
     "input_device_name",
     "lexicon.enabled",
+    "lexicon.mined_path",
     "lexicon.use_mined",
     "lexicon.words",
     "ui.idle_stop_s",

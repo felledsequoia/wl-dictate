@@ -250,3 +250,55 @@ fn every_page_renders_rows_with_unique_ids() {
     assert_eq!(nav.len(), pages().count() + 1);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn words_file_buttons_open_browse_reset_and_save() {
+    let path = tmp("words");
+    std::fs::write(&path, "{}").unwrap();
+    let dir = path.parent().unwrap().to_owned();
+    let mut form = form_from(&path);
+    let n = form.fields.len() as i32;
+    let setting = |form: &Form| get_path(&form.current(), "lexicon.mined_path").cloned();
+    assert_eq!(setting(&form), Some(Raw::str("")));
+
+    // Open creates the (default or chosen) file, empty, and opens it.
+    let mine = dir.join("deep/mine.txt");
+    assert_eq!(
+        form.words_file_picked(mine.to_str().unwrap()),
+        Effect::Rebuild
+    );
+    assert_eq!(setting(&form), Some(Raw::str(mine.to_str().unwrap())));
+    assert_eq!(
+        get_path(&form.current(), "lexicon.use_mined"),
+        Some(&Raw::Bool(true))
+    );
+    assert!(!mine.exists());
+    let open = form.pressed(n + X_LEX_OPEN as i32);
+    assert_eq!(open, Effect::Open(mine.display().to_string()));
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "");
+
+    // Browse starts in the file's folder; the row shows the path and count.
+    assert_eq!(
+        form.pressed(n + X_LEX_BROWSE as i32),
+        Effect::Browse(mine.parent().unwrap().display().to_string())
+    );
+    std::fs::write(&mine, "alpha\nbeta\n").unwrap();
+    let view = form.view(2);
+    let row = view.groups[0]
+        .rows
+        .iter()
+        .find(|r| r.kind == "file")
+        .unwrap();
+    assert_eq!(row.id, n + X_LEX_OPEN as i32);
+    assert_eq!(row.help, format!("{}\n2 words", mine.display()));
+
+    // It is saved, and Reset goes back to the default.
+    let SaveResult::Saved(saved) = form.save(&path) else {
+        panic!("not saved");
+    };
+    assert_eq!(saved.changed, ["lexicon.mined_path"]);
+    assert!(!saved.restart); // live: no worker restart
+    assert_eq!(form.pressed(n + X_LEX_RESET as i32), Effect::Rebuild);
+    assert_eq!(setting(&form), Some(Raw::str("")));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

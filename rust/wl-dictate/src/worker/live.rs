@@ -64,7 +64,7 @@ pub(super) fn fixes(text: &str) -> String {
     let built = live.get(&path.to_string_lossy(), |cfg| {
         lex::build(
             cfg,
-            || lexio::read_mined(&lexio::lexicon_path()).map_err(|e| e.0),
+            || lexio::read_mined(&lexio::mined_file(cfg)).map_err(|e| e.0),
             || match assets::common_words() {
                 Ok(p) => common_sets(&p),
                 Err(_) => (HashSet::new(), HashSet::new()),

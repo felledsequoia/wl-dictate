@@ -55,6 +55,7 @@ export component SettingsWindow inherits Window {
     callback chosen(int, int);
     callback pressed(int);
     callback prompt-accepted(string);
+    callback file-picked(string);
     // Python's QInputDialog for "Add endpoint".
     in-out property <bool> prompt-open;
 
