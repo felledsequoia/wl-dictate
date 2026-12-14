@@ -3,7 +3,7 @@
 monitor is the worker's mic. The script acts as the tray: on the worker's
 ``wake`` event it sends ``start``.
 
-    uv run python utils/handsfree_e2e.py [worker-cmd...]
+    python3 utils/handsfree_e2e.py [worker-cmd...]
 
 The phrases are synthesized with espeak-ng. Prints the events, commits and
 the reconstructed screen text as JSON.
@@ -49,7 +49,7 @@ def _stream(tmp: Path) -> bytes:
     def silence(s: float) -> np.ndarray:
         return np.zeros(int(s * RATE), "<i2")
 
-    clip = np.load(FIXTURE)["pcm"][: int(CLIP_S * RATE)].astype("<i2")
+    clip = np.fromfile(FIXTURE, "<i2")[: int(CLIP_S * RATE)]
     parts = [
         silence(0.5),
         _speak("hey dictate", tmp),
@@ -157,7 +157,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="*")
     a = ap.parse_args()
-    cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
+    cmd = a.cmd or [str(ROOT / "dist" / "wl-dictate"), "--worker"]
     if len(cmd) == 1:
         cmd.append("--worker")
     mod = subprocess.run(

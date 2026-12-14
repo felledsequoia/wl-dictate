@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install dist/wl-dictate (from utils/build_rust.sh). No sudo.
+# Install dist/wl-dictate and dist/wl-dictate-toggle (from utils/build_rust.sh). No sudo.
 #
 #   utils/install_rust.sh                 # -> ~/.local/bin/wl-dictate
 #   PREFIX=/opt/wl utils/install_rust.sh  # -> /opt/wl/bin/wl-dictate
 #
-# Does not touch systemd units. Service: see README "Rust build (preview)".
+# Does not touch systemd units. Service: see README "Run as a service".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,4 +22,10 @@ mkdir -p "$DEST"
 install -m 0755 "$SRC" "$DEST/.wl-dictate.new"
 mv -f "$DEST/.wl-dictate.new" "$DEST/wl-dictate"
 echo "installed $DEST/wl-dictate"
+TOGGLE="$(dirname "$SRC")/wl-dictate-toggle"
+if [[ -x $TOGGLE ]]; then
+    install -m 0755 "$TOGGLE" "$DEST/.wl-dictate-toggle.new"
+    mv -f "$DEST/.wl-dictate-toggle.new" "$DEST/wl-dictate-toggle"
+    echo "installed $DEST/wl-dictate-toggle"
+fi
 case ":$PATH:" in *":$DEST:"*) ;; *) echo "note: $DEST is not on PATH" ;; esac

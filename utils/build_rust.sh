@@ -9,6 +9,7 @@
 #   2. cache: ${XDG_CACHE_HOME:-~/.cache}/wl-dictate/onnxruntime-gpu-1.32.0/capi
 #   3. download the pinned onnxruntime-gpu wheel from PyPI, verify sha256,
 #      extract the two libraries build.rs needs into the cache.
+# Also builds dist/wl-dictate-toggle (std-only key-bind client, rust/wl-dictate-toggle).
 # Env: CARGO_TARGET_DIR (default rust/target), WLD_MAX_MB (size cap, default 90),
 #      WLD_SKIP_SMOKE=1 (skip running the binary).
 set -euo pipefail
@@ -71,7 +72,7 @@ rm -f "dist/$NAME" "dist/$NAME.sha256"
 cp "$BIN" "dist/$NAME"
 strip --strip-unneeded "dist/$NAME" 2>/dev/null || true   # profile already strips
 
-# Guards (as build-pyinstaller.sh): size cap, no leaked paths/venv, ORT embedded.
+# Guards: size cap, no leaked paths/venv, ORT embedded.
 bytes=$(stat -c %s "dist/$NAME")
 (( bytes <= MAX_MB * 1024 * 1024 )) || die "dist/$NAME is $((bytes / 1048576)) MB, over the ${MAX_MB} MB cap (WLD_MAX_MB)"
 (( bytes >= 10 * 1024 * 1024 )) || die "dist/$NAME is only $((bytes / 1048576)) MB: ONNX Runtime not embedded?"
@@ -85,13 +86,18 @@ if [[ -z "${WLD_SKIP_SMOKE:-}" ]]; then
     "dist/$NAME" --help >/dev/null || die "--help failed"
     echo "==> smoke: --check-models --json"
     out="$(HOME="$(mktemp -d)" "dist/$NAME" --check-models --json)" || true
-    python3 -c 'import json,sys; json.loads(sys.argv[1])' "$out" \
-        || die "--check-models --json did not print JSON: $out"
+    [[ $out == \{*\} ]] || die "--check-models --json did not print a JSON object: $out"
     echo "==> smoke: --devices"
     "dist/$NAME" --devices >/dev/null || die "--devices failed"
 fi
 
+echo "==> cargo build --release --locked -p wl-dictate-toggle"
+cargo build --release --locked --manifest-path rust/wl-dictate-toggle/Cargo.toml \
+    --target-dir "$CARGO_TARGET_DIR/toggle"
+rm -f "dist/wl-dictate-toggle"
+cp "$CARGO_TARGET_DIR/toggle/release/wl-dictate-toggle" "dist/wl-dictate-toggle"
+
 (cd dist && sha256sum "$NAME" > "$NAME.sha256")
-ls -lh "dist/$NAME"
+ls -lh "dist/$NAME" "dist/wl-dictate-toggle"
 echo "==> $ROOT/dist/$NAME: checks passed"
 echo "Install with:  utils/install_rust.sh"

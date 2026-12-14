@@ -7,7 +7,7 @@ window), then drives it only through the toggle socket (`wl-dictate
 on the session bus, the dbusmenu layout, restart after a killed worker,
 the pill (grim screenshot), tray RSS and toggle latency.
 
-    uv run python utils/tray_e2e.py /path/to/wl-dictate [--shot out.png]
+    python3 utils/tray_e2e.py /path/to/wl-dictate [--shot out.png]
 
 Refuses to run when another wl-dictate tray is already running.
 """
@@ -30,9 +30,9 @@ STEP_TIMEOUT_S = 20.0
 
 
 def other_trays() -> list[str]:
-    """Running trays: `wl_dictate.py` or `wl-dictate` with no arguments."""
+    """Running trays: `wl-dictate` with no arguments."""
     out = subprocess.run(
-        ["pgrep", "-a", "-f", r"wl_dictate\.py$|/wl-dictate$"],
+        ["pgrep", "-a", "-f", r"/wl-dictate$"],
         capture_output=True,
         text=True,
         check=False,
@@ -40,7 +40,7 @@ def other_trays() -> list[str]:
     return [
         line
         for line in out.splitlines()
-        if re.search(r"(wl_dictate\.py|/wl-dictate)$", line)
+        if re.search(r"/wl-dictate$", line)
         and not line.split(maxsplit=1)[1].startswith(("bash", "cargo", "rustc"))
     ]
 

@@ -1,4 +1,4 @@
-"""Regenerate wldictate/data/common_words.txt (public English frequency data).
+"""Regenerate rust/wl-dictate/assets/common_words.txt (public English frequency data).
 
 Needs the ``wordfreq`` package, which the app does not depend on:
     uvx --from wordfreq python utils/make_common_words.py
@@ -12,7 +12,10 @@ import re
 from pathlib import Path
 
 COUNT = 50_000
-OUT = Path(__file__).resolve().parent.parent / "wldictate" / "data" / "common_words.txt"
+OUT = (
+    Path(__file__).resolve().parent.parent
+    / "rust" / "wl-dictate" / "assets" / "common_words.txt"
+)
 
 
 def main() -> None:
