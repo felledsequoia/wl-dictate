@@ -11,9 +11,10 @@ fn to_raw(v: &Value) -> Raw {
     match v {
         Value::Null => Raw::None,
         Value::Bool(b) => Raw::Bool(*b),
-        Value::Number(n) => n
-            .as_i64()
-            .map_or_else(|| Raw::Float(n.as_f64().unwrap()), |i| Raw::Int(i128::from(i))),
+        Value::Number(n) => n.as_i64().map_or_else(
+            || Raw::Float(n.as_f64().unwrap()),
+            |i| Raw::Int(i128::from(i)),
+        ),
         Value::String(s) => Raw::Str(s.clone()),
         Value::Array(a) => Raw::List(a.iter().map(to_raw).collect()),
         // `{"$m": [[key, value], ...]}`: a dict with its insertion order.
@@ -42,7 +43,11 @@ fn to_json(r: &Raw) -> Value {
 }
 
 fn map_json(m: &Map) -> Value {
-    Value::Object(m.iter().map(|(k, v)| (k.text.clone(), to_json(v))).collect())
+    Value::Object(
+        m.iter()
+            .map(|(k, v)| (k.text.clone(), to_json(v)))
+            .collect(),
+    )
 }
 
 fn golden() -> Value {
@@ -56,7 +61,12 @@ fn from_dict_matches_python() {
     assert!(cases.len() > 200);
     for case in cases {
         let n = normalize(&to_raw(&case["raw"]));
-        assert_eq!(map_json(&n.config), case["config"], "config for {}", case["raw"]);
+        assert_eq!(
+            map_json(&n.config),
+            case["config"],
+            "config for {}",
+            case["raw"]
+        );
         let want: Vec<&str> = case["warnings"]
             .as_array()
             .unwrap()
@@ -101,7 +111,9 @@ fn spot_checks_from_the_pytest_suite() {
 /// for the defaults: `serde_json` sorts keys, so compare as sets below).
 fn enc_defaults(v: &Value) -> Value {
     match v {
-        Value::Object(o) => serde_json::json!({"$m": o.iter().map(|(k, x)| serde_json::json!([k, enc_defaults(x)])).collect::<Vec<_>>()}),
+        Value::Object(o) => {
+            serde_json::json!({"$m": o.iter().map(|(k, x)| serde_json::json!([k, enc_defaults(x)])).collect::<Vec<_>>()})
+        }
         Value::Array(a) => Value::Array(a.iter().map(enc_defaults).collect()),
         other => other.clone(),
     }

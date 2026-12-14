@@ -48,7 +48,9 @@ fn main() {
     let capi = env::var_os("WLD_ORT_CAPI")
         .map(PathBuf::from)
         .or_else(default_capi)
-        .expect("set WLD_ORT_CAPI to the onnxruntime-gpu capi/ directory (or run utils/build_rust.sh)");
+        .expect(
+            "set WLD_ORT_CAPI to the onnxruntime-gpu capi/ directory (or run utils/build_rust.sh)",
+        );
     let lib = capi.join(format!("libonnxruntime.so.{ORT_VERSION}"));
     let shared = capi.join(SHARED);
     for f in [&lib, &shared] {
@@ -67,10 +69,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", p.display());
         hashed.push(p);
     }
-    for rel in [
-        "assets/silero_vad_v6.onnx",
-        "assets/common_words.txt",
-    ] {
+    for rel in ["assets/silero_vad_v6.onnx", "assets/common_words.txt"] {
         let p = manifest.join(rel);
         println!("cargo:rerun-if-changed={}", p.display());
         hashed.push(p);

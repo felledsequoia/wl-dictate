@@ -39,7 +39,11 @@ fn commands_match_python() {
     for c in g["commands"].as_array().unwrap() {
         let t = s(&c[0]);
         assert_eq!(match_command(t), opt(&c[1]), "match_command({t:?})");
-        assert_eq!(strip_literal(t).as_deref(), opt(&c[2]), "strip_literal({t:?})");
+        assert_eq!(
+            strip_literal(t).as_deref(),
+            opt(&c[2]),
+            "strip_literal({t:?})"
+        );
     }
 }
 
@@ -60,7 +64,11 @@ fn edit_distance_and_similarity_match_python() {
             c[3].as_u64().unwrap(),
             "edit_distance({a:?}, {b:?}, {limit:?})"
         );
-        assert_eq!(similarity(a, b), c[4].as_f64().unwrap(), "similarity({a:?}, {b:?})");
+        assert_eq!(
+            similarity(a, b),
+            c[4].as_f64().unwrap(),
+            "similarity({a:?}, {b:?})"
+        );
     }
 }
 
@@ -68,7 +76,12 @@ fn edit_distance_and_similarity_match_python() {
 fn wordfixer_matches_python() {
     for case in golden()["wordfix"].as_array().unwrap() {
         let fixer = WordFixer::new(pairs(&case["rules"]));
-        assert_eq!(fixer.rules(), pairs(&case["parsed"]), "rules {:?}", case["rules"]);
+        assert_eq!(
+            fixer.rules(),
+            pairs(&case["parsed"]),
+            "rules {:?}",
+            case["rules"]
+        );
         for t in case["texts"].as_array().unwrap() {
             assert_eq!(
                 fixer.apply(s(&t[0])),
@@ -86,7 +99,12 @@ fn wordfix_rule_text_matches_python() {
     for c in golden()["parse_rules"].as_array().unwrap() {
         let parsed = parse_rules(s(&c[0]));
         assert_eq!(parsed, pairs(&c[1]), "parse_rules({:?})", c[0]);
-        assert_eq!(format_rules(&parsed), s(&c[2]), "format_rules of {:?}", c[0]);
+        assert_eq!(
+            format_rules(&parsed),
+            s(&c[2]),
+            "format_rules of {:?}",
+            c[0]
+        );
     }
 }
 
@@ -108,7 +126,11 @@ fn lexicon_matches_python() {
             .map(|w| s(w).to_owned())
             .collect();
         let m = LexiconMatcher::new(entries.clone(), common, frequent.clone());
-        assert_eq!(m.size() as u64, case["size"].as_u64().unwrap(), "{entries:?}");
+        assert_eq!(
+            m.size() as u64,
+            case["size"].as_u64().unwrap(),
+            "{entries:?}"
+        );
         for t in case["texts"].as_array().unwrap() {
             assert_eq!(m.apply(s(&t[0])), s(&t[1]), "{entries:?} on {:?}", t[0]);
         }
@@ -126,7 +148,12 @@ fn letters_match_python() {
 fn clean_text_matches_python() {
     for c in golden()["clean_text"].as_array().unwrap() {
         let start = c[1].as_bool().unwrap();
-        assert_eq!(clean_text(s(&c[0]), start), s(&c[2]), "{:?} start={start}", c[0]);
+        assert_eq!(
+            clean_text(s(&c[0]), start),
+            s(&c[2]),
+            "{:?} start={start}",
+            c[0]
+        );
     }
 }
 

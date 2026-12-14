@@ -34,6 +34,9 @@ pub struct Call {
     pub prompt: Option<String>,
 }
 
+/// A decoder defined by a closure over `(audio, final)`.
+pub type CustomFn = Box<dyn Fn(&[f32], bool) -> Vec<Word> + Send + Sync>;
+
 pub enum Kind {
     /// `FakeTranscriber`: pops the script, repeats the last entry.
     Script,
@@ -50,7 +53,7 @@ pub enum Kind {
     /// audio is prepended (input >= 1.3 s).
     Context(Vec<Word>, Vec<Word>),
     /// Any decoder: `f(audio, final)`.
-    Custom(Box<dyn Fn(&[f32], bool) -> Vec<Word> + Send + Sync>),
+    Custom(CustomFn),
 }
 
 pub struct Fake {
@@ -227,7 +230,12 @@ pub struct Harness {
 }
 
 impl Harness {
-    pub fn build(fake: Arc<Fake>, fed: Arc<AtomicUsize>, correcting: bool, tune: impl Fn(&mut Options)) -> Self {
+    pub fn build(
+        fake: Arc<Fake>,
+        fed: Arc<AtomicUsize>,
+        correcting: bool,
+        tune: impl Fn(&mut Options),
+    ) -> Self {
         let mut o = Options {
             infer_interval_s: 0.5,
             min_new_audio_s: 0.1,
@@ -275,7 +283,12 @@ impl Harness {
 
     pub fn timeline(correcting: bool, tune: impl Fn(&mut Options)) -> Self {
         let fed = Arc::new(AtomicUsize::new(0));
-        Self::build(Fake::new(Kind::Timeline(fed.clone()), vec![]), fed, correcting, tune)
+        Self::build(
+            Fake::new(Kind::Timeline(fed.clone()), vec![]),
+            fed,
+            correcting,
+            tune,
+        )
     }
 
     /// `session._transcriber = fake`.
@@ -341,4 +354,3 @@ impl Harness {
 pub fn words_of(h: &Harness) -> Vec<String> {
     h.text().split_whitespace().map(str::to_owned).collect()
 }
-

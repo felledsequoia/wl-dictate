@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::harness::{Fake, Harness, Kind, w};
 use common::synth::{Rng, noise, sr};
 use wldictate_core::coverage::{MAX_UNCOVERED_S, lost_speech, uncovered_speech_s};
-use wldictate_core::parakeet_words::{Tokens, drop_trailing_stop, pad_to_bucket, tokens_to_words, transcribe, PAD_BUCKET_S};
+use wldictate_core::parakeet_words::{
+    PAD_BUCKET_S, Tokens, drop_trailing_stop, pad_to_bucket, tokens_to_words, transcribe,
+};
 use wldictate_core::trimcut::gap_cut;
 use wldictate_core::word::{SAMPLE_RATE, Word};
 
@@ -44,7 +46,10 @@ fn gap_cut_lands_in_the_gap_despite_overshooting_end() {
     let word = w(" w2", 2.0 * PERIOD, 2.0 * PERIOD + WORD_S + END_OVERSHOOT_S);
     let nxt = w(" w3", 3.0 * PERIOD, 3.0 * PERIOD + WORD_S);
     let cut = gap_cut(&audio, &word, Some(&nxt)) as f64 / sr();
-    assert!((2.0 * PERIOD + WORD_S..=3.0 * PERIOD).contains(&cut), "{cut}");
+    assert!(
+        (2.0 * PERIOD + WORD_S..=3.0 * PERIOD).contains(&cut),
+        "{cut}"
+    );
 }
 
 #[test]
@@ -103,7 +108,13 @@ fn trim_never_loses_the_word_after_the_cut() {
 fn coverage_flags_untranscribed_speech() {
     let audio = stream(4.0);
     let all: Vec<Word> = (0..8)
-        .map(|j| w(&format!(" w{j}"), f64::from(j) * PERIOD, f64::from(j) * PERIOD + WORD_S))
+        .map(|j| {
+            w(
+                &format!(" w{j}"),
+                f64::from(j) * PERIOD,
+                f64::from(j) * PERIOD + WORD_S,
+            )
+        })
         .collect();
     assert_eq!(uncovered_speech_s(&audio, &all), 0.0);
     assert!(lost_speech(&audio, &all[..3]) > MAX_UNCOVERED_S);
@@ -115,7 +126,13 @@ fn coverage_flags_untranscribed_speech() {
 
 fn good_words() -> Vec<Word> {
     (0..6)
-        .map(|j| w(&format!(" w{j}"), f64::from(j) * PERIOD, f64::from(j) * PERIOD + WORD_S))
+        .map(|j| {
+            w(
+                &format!(" w{j}"),
+                f64::from(j) * PERIOD,
+                f64::from(j) * PERIOD + WORD_S,
+            )
+        })
         .collect()
 }
 
@@ -129,7 +146,11 @@ fn parakeet_retries_a_collapsed_decode() {
     let mut calls = vec![];
     let out = transcribe(&audio, true, |padded| {
         calls.push(padded.len());
-        Ok::<_, ()>(if calls.len() == 1 { vec![] } else { good_words() })
+        Ok::<_, ()>(if calls.len() == 1 {
+            vec![]
+        } else {
+            good_words()
+        })
     })
     .unwrap();
     assert_eq!(texts(&out), texts(&good_words()));
@@ -158,10 +179,18 @@ fn parakeet_keeps_best_variant_when_all_lose_speech() {
 
 // ── tests/test_parakeet.py (the engine-independent part) ────────────────
 
-const TOKENS: [&str; 11] = [" I", " sa", "w", " at", " the", " H", "am", "b", "ur", "g", "."];
-const STARTS: [f64; 11] = [0.64, 0.96, 1.12, 1.36, 1.44, 1.6, 1.68, 1.84, 1.92, 2.0, 2.16];
-const ENDS: [f64; 11] = [0.96, 1.12, 1.28, 1.44, 1.6, 1.68, 1.84, 1.92, 2.0, 2.16, 2.2];
-const LOGPROBS: [f32; 11] = [-0.16, -0.01, 0.0, -0.12, -0.01, -0.34, 0.0, 0.0, 0.0, 0.0, -1.4];
+const TOKENS: [&str; 11] = [
+    " I", " sa", "w", " at", " the", " H", "am", "b", "ur", "g", ".",
+];
+const STARTS: [f64; 11] = [
+    0.64, 0.96, 1.12, 1.36, 1.44, 1.6, 1.68, 1.84, 1.92, 2.0, 2.16,
+];
+const ENDS: [f64; 11] = [
+    0.96, 1.12, 1.28, 1.44, 1.6, 1.68, 1.84, 1.92, 2.0, 2.16, 2.2,
+];
+const LOGPROBS: [f32; 11] = [
+    -0.16, -0.01, 0.0, -0.12, -0.01, -0.34, 0.0, 0.0, 0.0, 0.0, -1.4,
+];
 
 fn tokens(t: &[&str], starts: &[f64], ends: &[f64], lp: &[f32]) -> Tokens {
     Tokens {
@@ -199,13 +228,21 @@ fn pad_to_bucket_pads_to_multiples() {
     assert_eq!(padded.len(), 2 * bucket);
     assert!(padded[..bucket + 5].iter().all(|&x| x == 1.0));
     assert!(padded[bucket + 5..].iter().all(|&x| x == 0.0));
-    assert_eq!(pad_to_bucket(&vec![1.0; bucket], PAD_BUCKET_S).len(), bucket);
+    assert_eq!(
+        pad_to_bucket(&vec![1.0; bucket], PAD_BUCKET_S).len(),
+        bucket
+    );
     assert_eq!(pad_to_bucket(&[], PAD_BUCKET_S).len(), bucket);
 }
 
 #[test]
 fn drop_trailing_stop_cases() {
-    for (last, expected) in [(" works.", " works"), (" wait...", " wait..."), (" why?", " why?"), (" ok", " ok")] {
+    for (last, expected) in [
+        (" works.", " works"),
+        (" wait...", " wait..."),
+        (" why?", " why?"),
+        (" ok", " ok"),
+    ] {
         let words = vec![w(" it", 0.0, 0.2), Word::new(last, 0.2, 0.5, 0.7)];
         let out = drop_trailing_stop(words.clone());
         assert_eq!(out[0], words[0]);

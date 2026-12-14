@@ -31,7 +31,14 @@ fn timeline(seed: u64) -> Spans {
         let dur = rng.uniform(0.15, 0.4);
         spans.push((t, t + dur));
         let r = rng.unit();
-        t += dur + if r < 0.4 { 0.0 } else if r < 0.7 { 0.04 } else { 0.15 };
+        t += dur
+            + if r < 0.4 {
+                0.0
+            } else if r < 0.7 {
+                0.04
+            } else {
+                0.15
+            };
     }
     spans
 }
@@ -108,7 +115,10 @@ fn run(seed: u64, verify: bool, context_s: f64) -> (Vec<String>, usize) {
         stream: stream.clone(),
         spans: spans.clone(),
     });
-    let fake = Fake::new(Kind::Custom(Box::new(move |a, _| ear.transcribe(a))), vec![]);
+    let fake = Fake::new(
+        Kind::Custom(Box::new(move |a, _| ear.transcribe(a))),
+        vec![],
+    );
     let mut h = Harness::build(fake, Arc::default(), false, |o| {
         o.max_buffer_s = 6.0;
         o.verify_trims = verify;
@@ -149,7 +159,11 @@ fn verified_trims_lose_and_duplicate_nothing() {
 fn verified_trims_with_trim_context() {
     for seed in 0..4 {
         let (words, n) = run(seed, true, 4.0);
-        assert_eq!(words, expected(n), "seed {seed} (trimmed audio decoded as context)");
+        assert_eq!(
+            words,
+            expected(n),
+            "seed {seed} (trimmed audio decoded as context)"
+        );
     }
 }
 
@@ -161,7 +175,10 @@ fn unverified_trims_fail_on_this_timeline() {
             errors(&words, n)
         })
         .sum();
-    assert!(bad > 0, "without verification the scenario must break somewhere");
+    assert!(
+        bad > 0,
+        "without verification the scenario must break somewhere"
+    );
 }
 
 #[test]
@@ -175,7 +192,9 @@ fn context_split_drops_late_echo_but_keeps_genuine_repeat() {
         w(" is", 2.3, 2.4),
     ];
     let texts = |v: Vec<Word>| v.into_iter().map(|w| w.text).collect::<Vec<_>>();
-    let out = h.s.shared().split_context(words.clone(), 1, offset, false, Some("that"));
+    let out =
+        h.s.shared()
+            .split_context(words.clone(), 1, offset, false, Some("that"));
     assert_eq!(texts(out), [" that", " is"]);
     let out = h.s.shared().split_context(words, 1, offset, false, None);
     assert_eq!(texts(out), [" that", " that", " is"]);

@@ -155,7 +155,12 @@ fn prompt_carries_committed_context() {
 #[test]
 fn prompt_carries_context_across_utterances() {
     let thing = || vec![w(" the thing is", 0.0, 0.5)];
-    let mut h = Harness::new(vec![thing(), thing(), thing(), vec![w(" it works", 0.0, 0.5)]]);
+    let mut h = Harness::new(vec![
+        thing(),
+        thing(),
+        thing(),
+        vec![w(" it works", 0.0, 0.5)],
+    ]);
     h.start();
     h.speak(1.0);
     h.finalize();
@@ -205,7 +210,10 @@ fn correcting_empty_redecode_clears_screen() {
 
 #[test]
 fn correcting_finalize_appends_trailer_and_locks_utterance() {
-    let mut h = Harness::correcting(vec![vec![w(" done", 0.0, 0.4)], vec![w(" done.", 0.0, 0.4)]]);
+    let mut h = Harness::correcting(vec![
+        vec![w(" done", 0.0, 0.4)],
+        vec![w(" done.", 0.0, 0.4)],
+    ]);
     h.start();
     h.speak(1.0);
     h.finalize();
@@ -217,7 +225,10 @@ fn correcting_finalize_appends_trailer_and_locks_utterance() {
     h.finalize();
     assert_eq!(h.text(), "done. more");
     for (n, _) in &h.ops()[before..] {
-        assert!(*n <= "more".len() as i64, "backspaced into the finalized utterance");
+        assert!(
+            *n <= "more".len() as i64,
+            "backspaced into the finalized utterance"
+        );
     }
 }
 
@@ -242,7 +253,11 @@ fn correcting_sync_failure_freezes_utterance_then_recovers() {
     let after_fail = h.ops().len();
     h.speak(1.0);
     h.finalize();
-    assert_eq!(h.ops().len(), after_fail, "final sync is skipped: screen unknown");
+    assert_eq!(
+        h.ops().len(),
+        after_fail,
+        "final sync is skipped: screen unknown"
+    );
     h.start();
     h.speak(1.0);
     h.finalize();
@@ -267,7 +282,10 @@ fn correcting_final_decode_failure_keeps_tentative_text() {
 
 #[test]
 fn correcting_finalize_returns_final_text() {
-    let mut h = Harness::correcting(vec![vec![w(" hello", 0.0, 0.3)], vec![w(" hello.", 0.0, 0.3)]]);
+    let mut h = Harness::correcting(vec![
+        vec![w(" hello", 0.0, 0.3)],
+        vec![w(" hello.", 0.0, 0.3)],
+    ]);
     h.start();
     h.speak(1.0);
     assert_eq!(h.finalize().as_deref(), Some("hello. "));
@@ -347,7 +365,11 @@ fn tick_suppressed_while_speculating() {
 
 #[test]
 fn adaptive_interval_floors_at_min() {
-    let script = || (0..20).map(|i| vec![w(&format!(" w{i}"), 0.0, 0.2)]).collect::<Vec<_>>();
+    let script = || {
+        (0..20)
+            .map(|i| vec![w(&format!(" w{i}"), 0.0, 0.2)])
+            .collect::<Vec<_>>()
+    };
     let mut fast = Harness::with(script(), |o| o.min_infer_interval_s = Some(0.2));
     fast.start();
     fast.speak(2.0);
@@ -355,7 +377,11 @@ fn adaptive_interval_floors_at_min() {
     let mut fixed = Harness::new(script());
     fixed.start();
     fixed.speak(2.0);
-    assert!(fast_calls > fixed.fake.calls().len(), "{fast_calls} vs {}", fixed.fake.calls().len());
+    assert!(
+        fast_calls > fixed.fake.calls().len(),
+        "{fast_calls} vs {}",
+        fixed.fake.calls().len()
+    );
     fast.finalize();
     fixed.finalize();
 }
@@ -435,7 +461,10 @@ fn first_decode_still_waits_for_min_speech() {
 #[test]
 fn subsequent_decodes_keep_normal_pacing() {
     let mut h = Harness::with(
-        vec![vec![w(" a", 0.0, 0.2)], vec![w(" a", 0.0, 0.2), w(" b", 0.2, 0.4)]],
+        vec![
+            vec![w(" a", 0.0, 0.2)],
+            vec![w(" a", 0.0, 0.2), w(" b", 0.2, 0.4)],
+        ],
         |o| {
             o.min_speech_s = 0.1;
             o.min_new_audio_s = 0.3;

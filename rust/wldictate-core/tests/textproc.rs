@@ -284,7 +284,10 @@ fn peek_does_not_flip_utterance_has_output() {
 #[test]
 fn midsentence_capital_on_common_word_lowered() {
     let mut f = fresh();
-    assert_eq!(d(&mut f, " we should Probably move"), "We should probably move");
+    assert_eq!(
+        d(&mut f, " we should Probably move"),
+        "We should probably move"
+    );
 }
 
 #[test]

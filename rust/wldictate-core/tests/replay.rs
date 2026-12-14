@@ -60,7 +60,11 @@ impl Stream {
 fn audio_sha(audio: &[f32]) -> String {
     let bytes: Vec<u8> = audio.iter().flat_map(|x| x.to_le_bytes()).collect();
     let d = digest(&SHA1_FOR_LEGACY_USE_ONLY, &bytes);
-    d.as_ref().iter().take(8).map(|b| format!("{b:02x}")).collect()
+    d.as_ref()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 type Windows = Vec<Value>;
@@ -96,7 +100,10 @@ impl Decoder for Replayed {
                 )
             })
             .collect();
-        self.windows.lock().unwrap().push(window_stats(audio, &words));
+        self.windows
+            .lock()
+            .unwrap()
+            .push(window_stats(audio, &words));
         Ok(words)
     }
 }
@@ -301,10 +308,8 @@ fn load(name: &str) -> (Value, Vec<i16>) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/replay");
     let json = std::fs::read_to_string(format!("{dir}/{name}.json")).unwrap();
     let pcm = std::fs::read(format!("{dir}/{name}.pcm")).unwrap();
-    let pcm = pcm
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
-        .collect();
+    let (pairs, _) = pcm.as_chunks::<2>();
+    let pcm = pairs.iter().map(|b| i16::from_le_bytes(*b)).collect();
     (serde_json::from_str(&json).unwrap(), pcm)
 }
 
@@ -357,9 +362,18 @@ fn replay(name: &str) -> (Value, Vec<Value>, Value) {
         decodes: Mutex::new(Stream::new("decodes", &data["decodes"])),
         windows: Mutex::new(vec![]),
     });
-    let timer = Arc::new(ReplayTimer(Mutex::new(Stream::new("timer", &data["timer"]))));
-    let mut s = Session::new(host, ReplayPool(Rc::clone(&pool)), decoder.clone(), timer, &opts)
-        .unwrap();
+    let timer = Arc::new(ReplayTimer(Mutex::new(Stream::new(
+        "timer",
+        &data["timer"],
+    ))));
+    let mut s = Session::new(
+        host,
+        ReplayPool(Rc::clone(&pool)),
+        decoder.clone(),
+        timer,
+        &opts,
+    )
+    .unwrap();
     for ev in data["events"].as_array().unwrap() {
         match ev["op"].as_str().unwrap() {
             "feed" => {
