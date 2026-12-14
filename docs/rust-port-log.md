@@ -426,3 +426,6 @@ every generated input.
   (141), full pytest, ruff, build ok. Smoke: service ready on cuda,
   capture pre-opened, wake word ready, no traceback. All non-GUI modules
   outside step 8 are now Rust-backed. Next: step 7 (GUI).
+- 2026-12-14 (35): step 7 toolkit question filed for the owner on the
+  wl-dictate board (t_214af9c8, waiting). Meanwhile: egui/slint spike
+  numbers, then the Rust worker binary (same stdin/stdout protocol).
