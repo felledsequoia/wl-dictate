@@ -54,8 +54,8 @@ const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
 /// Poll step while joining a session thread.
 const JOIN_POLL: Duration = Duration::from_millis(10);
 
-/// parakeet.cpp + Vulkan was loaded: skip C++ static teardown at exit
-/// (ggml's Vulkan cleanup segfaults).
+/// parakeet.cpp + Vulkan was loaded (kept for diagnostics; the worker now
+/// always skips C++ static teardown, see [`main`]).
 pub static VULKAN_LOADED: AtomicBool = AtomicBool::new(false);
 
 /// Event lines on stdout, one writer at a time (`_emit`).
@@ -495,10 +495,12 @@ pub fn main() -> ExitCode {
         1
     });
     wldictate_io::notify::flush(Duration::from_secs(2));
-    if VULKAN_LOADED.load(Ordering::SeqCst) {
-        let _ = std::io::stdout().flush();
-        // SAFETY: ends the process without running C++ static destructors.
-        unsafe { libc::_exit(i32::from(code)) };
-    }
-    ExitCode::from(code)
+    // Always end without C++ static destructors: ggml's Vulkan cleanup
+    // segfaults, and a still-building `kws-prepare` thread (sherpa's own
+    // onnxruntime copy) would otherwise race onnxruntime's global
+    // destructors run by `exit()` (SIGSEGV / bogus "invalid model" error
+    // when `quit` lands during the wake-word build).
+    let _ = std::io::stdout().flush();
+    // SAFETY: nothing after this point needs Rust or C++ destructors.
+    unsafe { libc::_exit(i32::from(code)) }
 }
