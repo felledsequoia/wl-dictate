@@ -26,6 +26,11 @@ use crate::assets;
 use crate::cfg::{f64_at, str_at};
 use crate::check_models::cuda_available;
 
+/// Opt-in for the whisper.cpp engine. It stays off by default: on the
+/// 320-clip gate it scored worse than CTranslate2 for `small.en` (the
+/// default model; docs/rust-port-log.md), and the harness says to stop
+/// and ask the owner in that case (docs/rust-rewrite.md step 8).
+const WHISPER_CPP_ENV: &str = "WLD_WHISPER_CPP";
 /// ggml's first Vulkan device (`parakeet_cpp.VULKAN_DEVICE`).
 const VULKAN_DEVICE: &str = "Vulkan0";
 /// parakeet.cpp reads the ggml device from this variable.
@@ -199,6 +204,9 @@ impl Loader for Host<'_> {
         load_parakeet(self, &model)
     }
     fn load_whisper(&mut self) -> Result<Model, String> {
+        if std::env::var_os(WHISPER_CPP_ENV).is_none() {
+            return Err("Whisper is not available in this build yet".into());
+        }
         self.load_whisper_cpp()
     }
     fn warmup(&mut self, m: &Model) -> Result<f64, String> {

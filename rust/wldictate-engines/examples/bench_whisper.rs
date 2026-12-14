@@ -25,7 +25,9 @@ fn load_wav(p: &Path) -> Vec<f32> {
         if &b[i..i + 4] == b"data" {
             let end = (i + 8 + size).min(b.len());
             return b[i + 8..end]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0)
                 .collect();
         }
@@ -35,7 +37,12 @@ fn load_wav(p: &Path) -> Vec<f32> {
 }
 
 fn join(words: Vec<(String, f64, f64, f64)>) -> String {
-    words.into_iter().map(|w| w.0).collect::<String>().trim().to_owned()
+    words
+        .into_iter()
+        .map(|w| w.0)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 fn pct(sorted: &[f64], q: f64) -> f64 {
@@ -79,7 +86,8 @@ fn main() {
     m.warmup().unwrap();
     let warm_s = t.elapsed().as_secs_f64();
 
-    let refs: Value = serde_json::from_slice(&std::fs::read(format!("{DATA}/refs.json")).unwrap()).unwrap();
+    let refs: Value =
+        serde_json::from_slice(&std::fs::read(format!("{DATA}/refs.json")).unwrap()).unwrap();
     let keys: Vec<&String> = refs.as_object().unwrap().keys().collect();
     let audio: Vec<Vec<f32>> = keys
         .iter()
@@ -106,6 +114,10 @@ fn main() {
         "all_clips_s": (t.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
     println!("{meta}");
-    std::fs::write(out, serde_json::to_string_pretty(&json!({"meta": meta, "clips": clips})).unwrap()).unwrap();
+    std::fs::write(
+        out,
+        serde_json::to_string_pretty(&json!({"meta": meta, "clips": clips})).unwrap(),
+    )
+    .unwrap();
     std::process::exit(0); // ggml teardown at exit is not needed
 }
