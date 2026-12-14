@@ -3,7 +3,10 @@
 //! `dbus-run-session`, and refuses to start without `WLD_PRIVATE_BUS=1`
 //! (it claims the portal's bus name, which must never be your real bus):
 //!
-//! `dbus-run-session -- env WLD_PRIVATE_BUS=1 cargo test -p wl-dictate mock_portal -- --ignored`
+//! `dbus-run-session -- env WLD_PRIVATE_BUS=1 XDG_DATA_HOME=$(mktemp -d) cargo test -p wl-dictate mock_portal -- --ignored`
+//!
+//! The backend writes a desktop entry under `XDG_DATA_HOME`, so that must
+//! point at a throwaway dir too.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, channel};
@@ -142,6 +145,19 @@ impl Portal {
     }
 }
 
+struct Registry(Arc<Mock>);
+
+#[zbus::interface(name = "org.freedesktop.host.portal.Registry")]
+impl Registry {
+    fn register(&self, app_id: String, _options: HashMap<String, OwnedValue>) {
+        self.0
+            .log
+            .lock()
+            .unwrap()
+            .push(format!("register:{app_id}"));
+    }
+}
+
 fn start_mock() -> Arc<Mock> {
     let conn = Builder::session()
         .unwrap()
@@ -153,10 +169,10 @@ fn start_mock() -> Arc<Mock> {
         log: Log::default(),
         conn,
     });
-    mock.conn
-        .object_server()
-        .at(OBJECT, Portal(mock.clone()))
-        .unwrap();
+    let server = mock.conn.object_server();
+    server.at(OBJECT, Portal(mock.clone())).unwrap();
+    server.at(OBJECT, Registry(mock.clone())).unwrap();
+    drop(server);
     mock
 }
 
@@ -224,6 +240,11 @@ fn mock_portal_end_to_end() {
         Ok("1"),
         "private bus only"
     );
+    let data = std::env::var("XDG_DATA_HOME").unwrap_or_default();
+    assert!(
+        data.starts_with("/tmp/"),
+        "XDG_DATA_HOME must be a temp dir"
+    );
     let mock = start_mock();
     assert!(available(), "mock exposes GlobalShortcuts");
     let (tx, rx) = channel();
@@ -244,6 +265,7 @@ fn mock_portal_end_to_end() {
             ("contextual", "[Pause]".to_owned())
         ]
     );
+    assert_eq!(mock.find("register:"), ["register:wl-dictate"]);
     let creates = mock.wait_for("create:", 1);
     let session1 = creates[0].trim_start_matches("create:").to_owned();
     let binds = mock.find("bind:");
@@ -291,4 +313,6 @@ fn mock_portal_end_to_end() {
 
     backend.clear();
     mock.wait_for(&format!("close:{session2}"), 1);
+    let entry = std::path::Path::new(&data).join("applications/wl-dictate.desktop");
+    assert!(entry.exists(), "the app's desktop entry was written");
 }

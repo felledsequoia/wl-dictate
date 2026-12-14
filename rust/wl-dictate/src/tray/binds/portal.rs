@@ -5,8 +5,11 @@
 //! session reliably, so a changed set closes the session and opens a new
 //! one. The D-Bus side lives on its own thread (`wire`). [REH][SFT][CA]
 
+mod appinfo;
 mod wire;
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod mock_tests;
 #[cfg(test)]
@@ -45,16 +48,17 @@ pub fn shortcut_specs(binds: &[Bind]) -> Vec<(&'static str, String, String)> {
 }
 
 /// The report for what the portal bound: `accepted` is `(id, trigger text)`.
+/// A shortcut the desktop lists with no key (GNOME shows it "Disabled" when
+/// it cannot use the preferred trigger) is not bound.
 pub fn report_for(binds: &[Bind], accepted: &[(String, String)]) -> ApplyReport {
     let mut report = ApplyReport::default();
     for b in binds {
         match accepted.iter().find(|(id, _)| id == b.id) {
-            Some((_, text)) => {
+            Some((_, text)) if !text.is_empty() => {
                 report.bound.push(b.id);
-                if !text.is_empty() {
-                    report.shown.push((b.id, text.clone()));
-                }
+                report.shown.push((b.id, text.clone()));
             }
+            Some(_) => report.skipped.push((b.id, "no key assigned".into())),
             None => report.skipped.push((b.id, "not confirmed".into())),
         }
     }

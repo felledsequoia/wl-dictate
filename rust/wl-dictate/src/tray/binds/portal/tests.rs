@@ -70,4 +70,9 @@ fn report_uses_what_the_portal_accepted() {
     assert_eq!(r.shown, [("dictation", "Shift+Ctrl+F".to_owned())]);
     assert_eq!(r.skipped, [("contextual", "not confirmed".to_owned())]);
     assert_eq!(r.pending, None);
+    // Listed but without a key (GNOME: "Disabled"): not bound.
+    let blank = [("dictation".to_owned(), String::new())];
+    let r = report_for(&binds[..1], &blank);
+    assert!(r.bound.is_empty() && r.shown.is_empty());
+    assert_eq!(r.skipped, [("dictation", "no key assigned".to_owned())]);
 }

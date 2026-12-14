@@ -14,7 +14,7 @@ mod model;
 pub(crate) mod portal;
 mod save;
 mod schema;
-mod ui;
+pub(crate) mod ui;
 mod view;
 mod wordfix;
 

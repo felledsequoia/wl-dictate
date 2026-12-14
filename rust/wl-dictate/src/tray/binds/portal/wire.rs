@@ -14,12 +14,14 @@ use zbus::zvariant::{DeserializeDict, ObjectPath, OwnedObjectPath, OwnedValue, T
 
 use super::{Outcome, msg_for, report_for, shortcut_specs};
 use crate::settings::portal::request_path;
+use crate::settings::ui::APP_ID;
 use crate::tray::binds::{ApplyReport, Bind, NO_PORTAL};
 use crate::tray::msg::Msg;
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const OBJECT: &str = "/org/freedesktop/portal/desktop";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
+const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 const SESSION: &str = "org.freedesktop.portal.Session";
 const SESSION_BASE: &str = "/org/freedesktop/portal/desktop/session";
 /// Private signal the tray sends itself to wake the thread for shutdown.
@@ -131,6 +133,8 @@ fn open(
     session: &mut Option<String>,
 ) -> Result<ApplyReport, Fail> {
     let me = conn.unique_name().map_or(String::new(), |n| n.to_string());
+    super::appinfo::ensure();
+    register_app(conn);
     let handle = create_session(conn, events, &me)?;
     *session = Some(handle.clone());
     let specs: Vec<_> = shortcut_specs(binds).into_iter().map(spec).collect();
@@ -141,6 +145,24 @@ fn open(
     let list = bound.shortcuts.unwrap_or_default();
     let accepted: Vec<_> = list.into_iter().map(accepted).collect();
     Ok(report_for(binds, &accepted))
+}
+
+/// Desktops tell apps apart by id; a program outside a sandbox has none
+/// until it registers one (`org.freedesktop.host.portal.Registry`, portal
+/// 1.19+). Without it GNOME answers "An app id is required". Best effort:
+/// an older portal or a sandbox (id already known) just refuses.
+fn register_app(conn: &Connection) {
+    let options = HashMap::<&str, Value>::new();
+    let reply = conn.call_method(
+        Some(DEST),
+        OBJECT,
+        Some(REGISTRY),
+        "Register",
+        &(APP_ID, options),
+    );
+    if let Err(e) = reply {
+        eprintln!("hotkeys: portal app registration: {e}");
+    }
 }
 
 /// `CreateSession`; the session handle the portal answers with.

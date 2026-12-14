@@ -112,7 +112,8 @@ How the keys get bound depends on the desktop:
   own dialog, "Confirm the shortcuts in the system dialog": accept it, or pick
   another key there. The tray then shows the key the desktop actually bound.
   If you dismiss the dialog, the keys stay off until you set them again; the
-  tray menu keeps working.
+  tray menu keeps working. To identify itself to the desktop the tray writes
+  `~/.local/share/applications/wl-dictate.desktop` (a hidden entry, no root).
 - **Anything else** (no shortcuts portal): the hotkeys are not available and
   Settings says so. Bind `wl-dictate --toggle` (or `--toggle-contextual`,
   `--hold-start` / `--hold-stop`) in your compositor yourself.
