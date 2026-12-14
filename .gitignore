@@ -25,3 +25,4 @@ rust/target/
 
 # Tracked build inputs
 !scripts/wl-dictate.spec
+rust/target-cranelift/

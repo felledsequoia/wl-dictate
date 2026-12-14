@@ -463,6 +463,25 @@ ExecStart=%h/.local/bin/wl-dictate
 then `systemctl --user daemon-reload && systemctl --user restart wl-dictate.service`.
 The repo's `systemd/wl-dictate.service` still starts the Python app.
 
+### Faster development builds
+
+Ship only the `release` profile (full LTO, one codegen unit: slowest to build).
+For tests, benches and e2e runs:
+
+- `cargo build --profile fast -p wl-dictate` gives `target/fast/wl-dictate`:
+  release opt-levels with no LTO, 16 codegen units and incremental builds.
+  A cold build took 160–192 s here, against 534 s for `release`.
+- `utils/cargo_cranelift.sh build -p wl-dictate` gives a debug build with the
+  Cranelift backend (nightly toolchain; the header shows the install command).
+  A clean build took 55 s against 87 s with LLVM, and an edit to `main.rs`
+  rebuilt in 5.3 s against 10.9 s. The output runs slower, so never ship it.
+- Optional machine-wide settings in `$CARGO_HOME/config.toml` (not in the repo):
+  `build.rustc-wrapper = "sccache"` shares compiled crates between worktrees and
+  target dirs. A new target dir with a warm cache built in 42 s, with 527 of 527
+  cache hits. `-C link-arg=-fuse-ld=mold` gives faster links. sccache hashes the
+  `CARGO_*` environment, so keep it the same between builds: prefer `-j N` over
+  `CARGO_BUILD_JOBS`.
+
 ## Build the binary
 
 ```sh
