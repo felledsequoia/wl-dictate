@@ -13,3 +13,4 @@ unicode-normalization = "0.1.26"
 
 [dev-dependencies]
 serde_json.workspace = true
+ring.workspace = true
