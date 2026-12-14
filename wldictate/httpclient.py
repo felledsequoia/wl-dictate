@@ -11,6 +11,9 @@ Three calls cover every request the app makes:
 - :func:`post_multipart`: a file upload (``/audio/transcriptions``).
 
 :func:`with_retries` retries transient failures with jittered backoff.
+
+:func:`post_multipart` runs in Rust (``wldictate-engines::http``, ureq on
+the system OpenSSL); the JSON and SSE calls move with ``transform``.
 Errors are :class:`HttpError`; the message never contains request headers,
 so API keys do not reach logs or notifications.
 """
@@ -24,9 +27,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 from collections.abc import Callable, Iterator
 from typing import Any, TypeVar
+
+from wldictate_native import NativeHttpError, http_post_multipart
 
 from . import __version__
 
@@ -182,24 +186,13 @@ def post_multipart(
 
     ``files`` maps a field name to ``(filename, content, content_type)``.
     """
-    boundary = uuid.uuid4().hex
-    parts: list[bytes] = []
-    for name, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
-            f"{value}\r\n".encode()
+    parts = [(name, fn, bytes(data), ct) for name, (fn, data, ct) in files.items()]
+    try:
+        return http_post_multipart(
+            url, list(fields.items()), parts, list((headers or {}).items()), timeout_s
         )
-    for name, (filename, content, ctype) in files.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}";'
-            f' filename="{filename}"\r\nContent-Type: {ctype}\r\n\r\n'.encode()
-            + content
-            + b"\r\n"
-        )
-    parts.append(f"--{boundary}--\r\n".encode())
-    ctype = f"multipart/form-data; boundary={boundary}"
-    with _open(url, b"".join(parts), _headers(headers, ctype), timeout_s) as resp:
-        return _read_json(resp)
+    except NativeHttpError as e:
+        raise HttpError(*e.args) from None
 
 
 def with_retries(

@@ -133,7 +133,7 @@ Sizes are lines of code without blank lines and comments.
 | `parakeet.py` | 201 | Parakeet TDT via onnx-asr + ONNX Runtime | `ort`. Port onnx-asr's pieces: the mel preprocessor (it is an ONNX model itself), the encoder call, and the TDT greedy decode loop (~100 lines). Keep the 2 s length buckets and the warm-up. Check whether the `parakeet-rs` crate already does this before writing it. |
 | `parakeet_cpp.py` | 171 | Parakeet on parakeet.cpp + Vulkan | FFI to the same C API with `bindgen`. Same add-on download. |
 | `transcriber.py` | 141 | faster-whisper backend | `whisper-rs`. Different engine (whisper.cpp vs CTranslate2): re-run the README accuracy table before switching. |
-| `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | `ureq` multipart POST. No SDK needed. |
+| `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | **Done** (HASH): `wldictate-engines::{cloud,http}`, `ureq` on rustls/ring + system CAs (+718 KB); requests and errors identical to urllib on a local server. |
 | `addons.py` | 254 | pinned downloads with sha256 | `ureq` + `sha2`, resumable download, same manifest. |
 | `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | Same rules; most of the Python-specific linking goes away because `ort` loads providers directly. |
 | `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | **Done** (7636f91): `wldictate-engines::gpus`, std fs only; identical to Python on real and fake sysfs. |

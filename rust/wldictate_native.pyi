@@ -384,3 +384,30 @@ def gpus_list(
 def gpus_cuda_visible(
     gpu: tuple[int, str, str, str], gpus: list[tuple[int, str, str, str]]
 ) -> str: ...
+
+# wldictate/httpclient.py, wldictate/cloud.py
+
+HTTP_USER_AGENT: str
+
+class NativeHttpError(Exception): ...
+
+def http_post_multipart(
+    url: str,
+    fields: list[tuple[str, str]],
+    files: list[tuple[str, str, bytes, str]],
+    headers: list[tuple[str, str]],
+    timeout_s: float,
+) -> dict: ...
+def http_backoff(attempt: int) -> float: ...
+def cloud_post(
+    url: str,
+    api_key: str,
+    fields: list[tuple[str, str]],
+    wav: bytes,
+    timeout_s: float,
+) -> dict: ...
+def cloud_encode_wav(audio: object) -> bytes: ...
+def cloud_wav_from_pcm(pcm: bytes) -> bytes: ...
+def cloud_text_to_words(
+    text: str, duration_s: float
+) -> list[tuple[str, float, float]]: ...

@@ -9,15 +9,24 @@ Cloud decoding is one request per finished utterance; no live re-decodes
 (they would cost one request every half second). Audio leaves the machine,
 so this only activates when an API key is configured (see ``cloud`` in the
 config) and is logged and announced when it does.
+
+WAV encoding, word spreading and the upload (multipart, one retry) run in
+Rust (``wldictate-engines::cloud``).
 """
 
 from __future__ import annotations
 
-import io
-import wave
 from collections.abc import Callable
 
 import numpy as np
+
+from wldictate_native import (
+    NativeHttpError,
+    cloud_encode_wav,
+    cloud_post,
+    cloud_wav_from_pcm,
+)
+from wldictate_native import cloud_text_to_words as _text_to_words
 
 from . import httpclient
 from .transcriber import SAMPLE_RATE, Transcriber, Word
@@ -25,7 +34,7 @@ from .transcriber import SAMPLE_RATE, Transcriber, Word
 #: Upload chunk length for long batch recordings (25 MB request limits:
 #: 300 s of 16 kHz 16-bit mono is ~9.6 MB).
 CLOUD_CHUNK_S = 300.0
-_MAX_RETRIES = 1  # one retry, with jittered backoff (httpclient.with_retries)
+_MAX_RETRIES = 1  # one retry, with jittered backoff (wldictate-engines::cloud)
 
 #: ``(form fields, wav bytes) -> reply JSON``: one transcription request.
 Sender = Callable[[dict[str, str], bytes], dict]
@@ -33,14 +42,11 @@ Sender = Callable[[dict[str, str], bytes], dict]
 
 def encode_wav(audio: np.ndarray) -> bytes:
     """16 kHz float32 mono -> 16-bit PCM WAV bytes."""
+    if audio.dtype == np.float32:
+        return cloud_encode_wav(np.ascontiguousarray(audio))
+    # Other dtypes scale in their own precision, as numpy always did.
     pcm = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SAMPLE_RATE)
-        w.writeframes(pcm.tobytes())
-    return buf.getvalue()
+    return cloud_wav_from_pcm(pcm.tobytes())
 
 
 def text_to_words(text: str, duration_s: float) -> list[Word]:
@@ -50,11 +56,7 @@ def text_to_words(text: str, duration_s: float) -> list[Word]:
     punctuation), and the live engine only needs timings for buffer trims,
     which cloud mode does not use.
     """
-    tokens = text.split()
-    if not tokens:
-        return []
-    step = duration_s / len(tokens)
-    return [Word(f" {tok}", i * step, (i + 1) * step) for i, tok in enumerate(tokens)]
+    return [Word(t, s, e) for t, s, e in _text_to_words(text, duration_s)]
 
 
 class CloudTranscriber(Transcriber):
@@ -89,16 +91,12 @@ class CloudTranscriber(Transcriber):
         return 0.0  # nothing local to warm; a probe request would cost money
 
     def _post(self, fields: dict[str, str], wav: bytes) -> dict:
-        return httpclient.with_retries(
-            lambda: httpclient.post_multipart(
-                self._url,
-                fields,
-                {"file": ("audio.wav", wav, "audio/wav")},
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                timeout_s=self._timeout_s,
-            ),
-            _MAX_RETRIES,
-        )
+        try:
+            return cloud_post(
+                self._url, self._api_key, list(fields.items()), wav, self._timeout_s
+            )
+        except NativeHttpError as e:
+            raise httpclient.HttpError(*e.args) from None
 
     def _request(self, audio: np.ndarray, prompt: str | None) -> str:
         if self._sender is None:
