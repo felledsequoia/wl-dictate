@@ -5,6 +5,7 @@
 //! how long a stopping session may take.
 
 pub mod capture;
+pub mod engine;
 pub mod route;
 pub mod session;
 

@@ -449,8 +449,8 @@ def _run_session(
 
 
 def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
-    from .addon_setup import ensure_whisper
-    from .hardware import resolve_whisper_model
+    from wldictate.addon_setup import ensure_whisper
+    from wldictate.hardware import resolve_whisper_model
 
     ensure_whisper(_log)  # binary: fetch the Whisper engine on first use
 
@@ -474,7 +474,7 @@ def _pin_gpu(cfg: Config) -> None:
     """Run on the GPU chosen in Settings. Before any CUDA library loads."""
     if not cfg.gpu:
         return
-    from .gpus import find, list_gpus, pin_cuda
+    from wldictate.gpus import find, list_gpus, pin_cuda
 
     gpus = list_gpus()
     gpu = find(cfg.gpu, gpus)
@@ -487,7 +487,7 @@ def _pin_gpu(cfg: Config) -> None:
 
 
 def _gpu_vendor(cfg: Config) -> str:
-    from .gpus import find
+    from wldictate.gpus import find
 
     gpu = find(cfg.gpu) if cfg.gpu else None
     return gpu.vendor if gpu else ""
@@ -498,7 +498,7 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     ONNX Runtime + CUDA, parakeet.cpp + Vulkan, or ONNX Runtime on the CPU.
     A Vulkan failure (no loader, download, no usable GPU) falls back to the
     CPU so dictation still works."""
-    from .addon_setup import ensure_cuda, parakeet_backend
+    from wldictate.addon_setup import ensure_cuda, parakeet_backend
 
     backend = parakeet_backend(cfg.device, _gpu_vendor(cfg))
     if backend == "vulkan":
@@ -506,7 +506,7 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
             return _load_parakeet_vulkan(cfg)
         except Exception as e:
             _emit("error", msg=f"Vulkan engine unavailable, using the CPU: {e}")
-            from .notify import notify
+            from wldictate.notify import notify
 
             notify("Vulkan engine unavailable. Dictation uses the CPU.")
             backend = "cpu"
@@ -521,8 +521,8 @@ def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
 
 
 def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
-    from .addon_setup import ensure_vulkan
-    from .parakeet_cpp import ParakeetCppTranscriber
+    from wldictate.addon_setup import ensure_vulkan
+    from wldictate.parakeet_cpp import ParakeetCppTranscriber
 
     lib, gguf = ensure_vulkan(cfg.parakeet_model, cfg.vulkan_precision, _log)
     _log(f"loading parakeet.cpp model '{gguf.name}' (Vulkan)...")
@@ -532,7 +532,7 @@ def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
 
 
 def _load_cloud(cfg: Config) -> Transcriber:
-    from .cloud import make_cloud_transcriber
+    from wldictate.cloud import make_cloud_transcriber
 
     transcriber = make_cloud_transcriber(cfg.cloud)
     if transcriber is None:
@@ -554,8 +554,8 @@ def _pick_engine(cfg: Config) -> str:
         return CLOUD_ENGINE
     if not cfg.cloud.fallback or cfg.device != "auto":
         return cfg.engine  # device pinned by the user: respect it
-    from .addon_setup import parakeet_backend
-    from .hardware import cuda_available
+    from wldictate.addon_setup import parakeet_backend
+    from wldictate.hardware import cuda_available
 
     if cuda_available():
         return cfg.engine
@@ -565,7 +565,7 @@ def _pick_engine(cfg: Config) -> str:
     ):
         return cfg.engine  # AMD GPU: Parakeet runs on Vulkan
 
-    from .transform import resolve_api_key
+    from wldictate.transform import resolve_api_key
 
     if resolve_api_key(cfg.cloud):
         _log("no CUDA GPU: using the cloud fallback (cloud.fallback)")
@@ -626,7 +626,7 @@ def _load_engine(cfg: Config) -> tuple[Transcriber | None, str]:
 
 def _resolve_by_name(name: str, fallback: int | None) -> int | None:
     """Device index for ``name`` (indices drift); ``fallback`` if missing."""
-    from .audio import resolve_device
+    from wldictate.audio import resolve_device
 
     try:
         return resolve_device(name)
@@ -645,7 +645,7 @@ def run() -> int:
     # serve the 9B local model): downgrade to a smaller local model or a cloud
     # profile before the first transform, so it fails loudly here, not silently
     # on connect.
-    from .hardware import autoselect_profile
+    from wldictate.hardware import autoselect_profile
 
     if cfg.contextual.enabled:
         for note in autoselect_profile(cfg.contextual):
@@ -761,7 +761,7 @@ def run() -> int:
                 except TransformUnavailable as e:
                     _emit("error", msg=f"contextual dictation unavailable: {e}")
                     try:
-                        from .notify import notify
+                        from wldictate.notify import notify
 
                         notify(f"Contextual dictation unavailable: {e}")
                     except Exception:
@@ -819,7 +819,7 @@ def run() -> int:
 def exit_worker(code: int) -> None:
     """Leave the process. After parakeet.cpp + Vulkan was loaded, skip the
     C++ static teardown: ggml's Vulkan cleanup segfaults at exit."""
-    from . import parakeet_cpp
+    from wldictate import parakeet_cpp
 
     if parakeet_cpp.LOADED:
         sys.stdout.flush()

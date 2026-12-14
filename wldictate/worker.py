@@ -14,7 +14,18 @@ import threading
 import time
 from queue import Empty, Queue
 
+from wldictate_native import PARAKEET_ENGINES as _PARAKEET_ENGINES
 from wldictate_native import (
+    BATCH_ENGINE,
+    CLOUD_ENGINE,
+    worker_load_cloud,
+    worker_load_engine,
+    worker_load_named,
+    worker_load_parakeet,
+    worker_pick_engine,
+    worker_pin_message,
+    worker_resolve_by_name,
+    worker_whisper_plan,
     CaptureManagerCore,
     worker_execute_voice_command,
     worker_finish_voice_stop,
@@ -42,9 +53,7 @@ from .transcriber import FasterWhisperTranscriber, Transcriber
 from .transform import Transformer, TransformCoordinator, TransformUnavailable
 from .vad import VadGate, make_vad
 
-BATCH_ENGINE = "parakeet-batch"
-CLOUD_ENGINE = "cloud"
-PARAKEET_ENGINES = ("parakeet", BATCH_ENGINE)
+PARAKEET_ENGINES = tuple(_PARAKEET_ENGINES)
 
 _print_lock = threading.Lock()
 
@@ -261,13 +270,14 @@ def _load_whisper(cfg: Config) -> FasterWhisperTranscriber:
     ensure_whisper(_log)  # binary: fetch the Whisper engine on first use
 
     whisper_model, whisper_note = resolve_whisper_model(cfg.model)
-    if whisper_note:
-        _log(f"transcription: {whisper_note}")
-    _log(f"loading whisper model '{whisper_model}'...")
+    device, messages = worker_whisper_plan(
+        cfg.device, whisper_model, whisper_note or ""
+    )
+    for msg in messages:
+        _log(msg)
     transcriber = FasterWhisperTranscriber(
         model_name=whisper_model,
-        # CTranslate2 has no Vulkan backend: "vulkan" means auto for Whisper.
-        device="auto" if cfg.device == "vulkan" else cfg.device,
+        device=device,
         compute_type=cfg.compute_type,
         # Vocabulary biases Whisper decoding in BOTH dictation modes.
         vocabulary=" ".join(cfg.contextual.vocabulary),
@@ -285,11 +295,11 @@ def _pin_gpu(cfg: Config) -> None:
     gpus = list_gpus()
     gpu = find(cfg.gpu, gpus)
     if gpu is None:
-        _log(f"chosen GPU {cfg.gpu} not found; using automatic")
+        _log(worker_pin_message(None, cfg.gpu))
         cfg.gpu = ""
         return
     pin_cuda(gpu, gpus)
-    _log(f"using {gpu.label}")
+    _log(worker_pin_message(gpu.label, cfg.gpu))
 
 
 def _gpu_vendor(cfg: Config) -> str:
@@ -299,31 +309,81 @@ def _gpu_vendor(cfg: Config) -> str:
     return gpu.vendor if gpu else ""
 
 
+def _engine_settings(cfg: Config) -> dict:
+    return {
+        "engine": cfg.engine,
+        "device": cfg.device,
+        "cloud_fallback": cfg.cloud.fallback,
+        "api_key_env": cfg.cloud.api_key_env,
+        "api_key_file": cfg.cloud.api_key_file,
+    }
+
+
+def _notify(msg: str) -> None:
+    from .notify import notify
+
+    notify(msg)
+
+
+def _parakeet_backend(cfg: Config) -> str:
+    from .addon_setup import parakeet_backend
+
+    return parakeet_backend(cfg.device, _gpu_vendor(cfg))
+
+
+def _cuda_available() -> bool:
+    from .hardware import cuda_available
+
+    return cuda_available()
+
+
+def _has_cloud_key(cfg: Config) -> bool:
+    from .transform import resolve_api_key
+
+    return bool(resolve_api_key(cfg.cloud))
+
+
+def _loaders(cfg: Config) -> dict:
+    """The callables the Rust selection/loading flow drives
+    (``wldictate-core::worker::engine``). Module globals are looked up at
+    call time, so tests can replace the loaders."""
+    return {
+        "emit": lambda ev, **kw: _emit(ev, **kw),
+        "log": lambda msg: _log(msg),
+        "notify": _notify,
+        "clock": time.monotonic,
+        "cuda_available": _cuda_available,
+        "parakeet_backend": lambda: _parakeet_backend(cfg),
+        "cloud_key": lambda: _has_cloud_key(cfg),
+        "load_cloud": lambda: _load_cloud(cfg),
+        "load_parakeet": lambda: _load_parakeet(cfg),
+        "load_whisper": lambda: _load_whisper(cfg),
+    }
+
+
 def _load_parakeet(cfg: Config) -> ParakeetTranscriber:
     """Parakeet on the backend for this machine (see ``parakeet_backend``):
     ONNX Runtime + CUDA, parakeet.cpp + Vulkan, or ONNX Runtime on the CPU.
     A Vulkan failure (no loader, download, no usable GPU) falls back to the
     CPU so dictation still works."""
-    from .addon_setup import ensure_cuda, parakeet_backend
 
-    backend = parakeet_backend(cfg.device, _gpu_vendor(cfg))
-    if backend == "vulkan":
-        try:
-            return _load_parakeet_vulkan(cfg)
-        except Exception as e:
-            _emit("error", msg=f"Vulkan engine unavailable, using the CPU: {e}")
-            from .notify import notify
+    def ensure_cuda() -> None:
+        from .addon_setup import ensure_cuda
 
-            notify("Vulkan engine unavailable. Dictation uses the CPU.")
-            backend = "cpu"
-    if backend == "cuda":
         ensure_cuda(_log)  # binary: fetch the CUDA provider on NVIDIA machines
-    _log(f"loading parakeet model '{cfg.parakeet_model}'...")
-    transcriber = ParakeetTranscriber(
-        cfg.parakeet_model, device="cpu" if backend == "cpu" else "cuda"
+
+    def load_onnx(device: str) -> ParakeetTranscriber:
+        transcriber = ParakeetTranscriber(cfg.parakeet_model, device=device)
+        transcriber.load()
+        return transcriber
+
+    fns = _loaders(cfg)
+    fns.update(
+        load_vulkan=lambda: _load_parakeet_vulkan(cfg),
+        ensure_cuda=ensure_cuda,
+        load_onnx=load_onnx,
     )
-    transcriber.load()
-    return transcriber
+    return worker_load_parakeet(cfg.parakeet_model, fns)
 
 
 def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
@@ -340,105 +400,37 @@ def _load_parakeet_vulkan(cfg: Config) -> ParakeetTranscriber:
 def _load_cloud(cfg: Config) -> Transcriber:
     from .cloud import make_cloud_transcriber
 
-    transcriber = make_cloud_transcriber(cfg.cloud)
-    if transcriber is None:
-        raise RuntimeError(
-            f"no cloud API key: set ${cfg.cloud.api_key_env} or write it to"
-            f" {cfg.cloud.api_key_file}"
-        )
-    _log(
-        f"transcription: cloud ({cfg.cloud.model} at {cfg.cloud.base_url});"
-        " audio of each utterance is sent to this API"
+    fns = _loaders(cfg)
+    fns["make_cloud"] = lambda: make_cloud_transcriber(cfg.cloud)
+    return worker_load_cloud(
+        _engine_settings(cfg), cfg.cloud.model, cfg.cloud.base_url, fns
     )
-    return transcriber
 
 
 def _pick_engine(cfg: Config) -> str:
     """The configured engine, or "cloud" when this machine has no usable
     NVIDIA GPU (local models would run on the CPU) and a cloud key is set."""
-    if cfg.engine == CLOUD_ENGINE:
-        return CLOUD_ENGINE
-    if not cfg.cloud.fallback or cfg.device != "auto":
-        return cfg.engine  # device pinned by the user: respect it
-    from .addon_setup import parakeet_backend
-    from .hardware import cuda_available
-
-    if cuda_available():
-        return cfg.engine
-    if (
-        cfg.engine in PARAKEET_ENGINES
-        and parakeet_backend(cfg.device, _gpu_vendor(cfg)) == "vulkan"
-    ):
-        return cfg.engine  # AMD GPU: Parakeet runs on Vulkan
-
-    from .transform import resolve_api_key
-
-    if resolve_api_key(cfg.cloud):
-        _log("no CUDA GPU: using the cloud fallback (cloud.fallback)")
-        return CLOUD_ENGINE
-    _log(
-        "no CUDA GPU: the local model runs on the CPU (slow). Set"
-        f" ${cfg.cloud.api_key_env} or {cfg.cloud.api_key_file} for the cloud fallback"
-    )
-    return cfg.engine
+    return worker_pick_engine(_engine_settings(cfg), _loaders(cfg))
 
 
 def _load_named(cfg: Config, engine: str) -> Transcriber:
     """Load + warm one specific engine (also used for idle-unload reloads)."""
-    if engine == CLOUD_ENGINE:
-        transcriber = _load_cloud(cfg)
-    elif engine in PARAKEET_ENGINES:
-        transcriber = _load_parakeet(cfg)
-    else:
-        transcriber = _load_whisper(cfg)
-    transcriber.warmup()
-    return transcriber
+    return worker_load_named(engine, _loaders(cfg))
 
 
 def _load_engine(cfg: Config) -> tuple[Transcriber | None, str]:
     """Load + warm the configured engine. A Parakeet failure (missing
     onnx-asr, download error) falls back to Whisper so dictation still works;
     a cloud engine without a key falls back to local Parakeet."""
-    engine = _pick_engine(cfg)
-    if engine == CLOUD_ENGINE:
-        try:
-            transcriber = _load_cloud(cfg)
-            return transcriber, engine
-        except Exception as e:
-            _emit("error", msg=f"cloud transcription unavailable, using local: {e}")
-            engine = "parakeet" if cfg.engine == CLOUD_ENGINE else cfg.engine
-    uses_parakeet = engine in PARAKEET_ENGINES
-    t0 = time.monotonic()
-    try:
-        transcriber = _load_parakeet(cfg) if uses_parakeet else _load_whisper(cfg)
-    except Exception as e:
-        if not uses_parakeet:
-            _emit("error", msg=f"model load failed: {e}")
-            return None, engine
-        _emit("error", msg=f"parakeet load failed, falling back to whisper: {e}")
-        engine, t0 = "whisper", time.monotonic()
-        try:
-            transcriber = _load_whisper(cfg)
-        except Exception as e2:
-            _emit("error", msg=f"model load failed: {e2}")
-            return None, engine
-    warmup_s = transcriber.warmup()
-    _log(
-        f"{engine} model ready on {transcriber.device} "
-        f"(load {time.monotonic() - t0 - warmup_s:.2f}s, warmup {warmup_s:.2f}s)"
-    )
-    return transcriber, engine
+    return worker_load_engine(_engine_settings(cfg), _loaders(cfg))
 
 
 def _resolve_by_name(name: str, fallback: int | None) -> int | None:
     """Device index for ``name`` (indices drift); ``fallback`` if missing."""
     from .audio import resolve_device
 
-    try:
-        return resolve_device(name)
-    except ValueError:
-        _log(f"device {name!r} not found by name; using index {fallback}")
-        return fallback
+    fns = {"log": lambda msg: _log(msg), "resolve": lambda: resolve_device(name)}
+    return worker_resolve_by_name(name, fallback, fns)
 
 
 def run() -> int:

@@ -29,6 +29,13 @@ impl PyE {
     }
 }
 
+impl PyE {
+    /// Python's `except Exception` catches it.
+    pub fn is_exception(&self) -> bool {
+        self.exception
+    }
+}
+
 impl std::fmt::Display for PyE {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.text)
