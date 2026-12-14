@@ -3,6 +3,9 @@
 //! `CorrectingEmitter` did, minus the real keyboard). [CA]
 #![allow(dead_code)]
 
+pub mod harness;
+pub mod synth;
+
 use wldictate_core::regions::{MAX_BACKSPACES, Regions, Sync};
 
 /// Fake output device: records `(backspaces, text)` ops and models the
