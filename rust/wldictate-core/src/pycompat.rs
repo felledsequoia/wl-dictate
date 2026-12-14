@@ -211,6 +211,25 @@ pub fn py_repr(s: &str) -> String {
     out
 }
 
+/// `repr(float)`: shortest round-trip digits, exponent outside 1e-4..1e16.
+pub fn py_float_repr(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    let a = f.abs();
+    if a != 0.0 && !(1e-4..1e16).contains(&a) {
+        let s = format!("{f:e}");
+        let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+        let (sign, digits) = exp.strip_prefix('-').map_or(("+", exp), |d| ("-", d));
+        return format!("{mant}e{sign}{digits:0>2}");
+    }
+    let s = format!("{f}");
+    if s.contains('.') { s } else { s + ".0" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,6 +7,7 @@
 //! Python is the host); this module owns the argv, timeouts and decisions.
 
 use std::fmt::Display;
+use wldictate_core::pycompat::py_float_repr;
 
 use serde_json::Value;
 use wldictate_core::transform::prompt::truncate;
@@ -96,25 +97,6 @@ fn py_str(v: &Value) -> Option<String> {
         Value::String(s) => s.clone(),
         _ => return None,
     })
-}
-
-/// `repr(float)`: shortest round-trip digits, exponent outside 1e-4..1e16.
-pub fn py_float_repr(f: f64) -> String {
-    if f.is_nan() {
-        return "nan".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    let a = f.abs();
-    if a != 0.0 && !(1e-4..1e16).contains(&a) {
-        let s = format!("{f:e}");
-        let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
-        let (sign, digits) = exp.strip_prefix('-').map_or(("+", exp), |d| ("-", d));
-        return format!("{mant}e{sign}{digits:0>2}");
-    }
-    let s = format!("{f}");
-    if s.contains('.') { s } else { s + ".0" }
 }
 
 /// A JSON number or bool as Python would compare it.

@@ -4,6 +4,7 @@
 
 mod contextual;
 pub mod defaults;
+pub mod dump;
 pub mod raw;
 mod validate;
 

@@ -6,12 +6,12 @@ sitting next to the binary or the source tree is migrated automatically.
 
 ``Config.from_dict`` (type checks and validation, including the allowed
 values below) is implemented in Rust (``rust/wldictate-core/src/config/``);
-the dataclasses, paths, load and save stay here until the worker is Rust.
+paths, load and save are ``wldictate-io::config_file``; the dataclasses
+stay here until the worker is Rust.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -31,29 +31,24 @@ VULKAN_PRECISIONS = ("f16", "q8_0")
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return Path(base) / APP_NAME
+    return Path(_native.config_dir())
 
 
 def config_path() -> Path:
-    return config_dir() / "config.json"
+    return Path(_native.config_path())
 
 
 def state_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return Path(base) / APP_NAME
+    return Path(_native.config_state_dir())
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    if base and os.path.isdir(base):
-        return Path(base)
-    # Fallback for odd sessions: something user-private and writable.
-    return Path(f"/tmp/{APP_NAME}-{os.getuid()}")
+    # $XDG_RUNTIME_DIR, else something user-private and writable.
+    return Path(_native.config_runtime_dir())
 
 
 def socket_path() -> Path:
-    return runtime_dir() / f"{APP_NAME}.sock"
+    return Path(_native.config_socket_path())
 
 
 def legacy_socket_paths() -> list[Path]:
@@ -471,48 +466,14 @@ class Config:
 
     @classmethod
     def load(cls) -> Config:
-        """Load config from XDG path, migrating a legacy file if present."""
-        path = config_path()
-        raw: dict[str, Any] | None = None
-        migrated_from: Path | None = None
-
-        if path.exists():
-            raw = _read_json(path)
-        else:
-            for legacy in _legacy_config_paths():
-                if legacy.exists():
-                    raw = _read_json(legacy)
-                    if raw is not None:
-                        migrated_from = legacy
-                    break
-
-        if raw is None:
-            cfg = cls()
-        else:
-            cfg = cls.from_dict(raw)
-
-        if migrated_from is not None:
-            cfg.warnings.append(f"migrated legacy config from {migrated_from}")
-            try:
-                cfg.save()
-            except OSError as e:
-                cfg.warnings.append(f"could not write migrated config: {e}")
+        """Load config from XDG path, migrating a legacy file if present
+        (Rust: ``wldictate-io::config_file``)."""
+        data, warnings = _native.config_load(
+            str(config_path()), [str(p) for p in _legacy_config_paths()]
+        )
+        cfg = cls._from_clean(data)
+        cfg.warnings = warnings
         return cfg
 
     def save(self) -> None:
-        path = config_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        with open(tmp, "w") as f:
-            json.dump(self.to_dict(), f, indent=2)
-            f.write("\n")
-        os.replace(tmp, path)
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    try:
-        with open(path) as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError, ValueError):
-        return None
+        _native.config_save(str(config_path()), self.to_dict())

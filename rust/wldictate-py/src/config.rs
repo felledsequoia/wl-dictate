@@ -44,7 +44,7 @@ pub(crate) fn to_raw(obj: &Bound<'_, PyAny>) -> PyResult<Raw> {
     }
 }
 
-fn to_py<'py>(py: Python<'py>, raw: &Raw) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn to_py<'py>(py: Python<'py>, raw: &Raw) -> PyResult<Bound<'py, PyAny>> {
     Ok(match raw {
         Raw::None | Raw::Other => py.None().into_bound(py),
         Raw::Bool(b) => PyBool::new(py, *b).to_owned().into_any(),

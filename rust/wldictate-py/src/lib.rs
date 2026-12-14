@@ -12,6 +12,7 @@ mod capture;
 mod cloud;
 mod commands;
 mod config;
+mod config_file;
 mod convert;
 mod emitter;
 mod gpus;
@@ -61,6 +62,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     parakeet_cpp::register(m)?;
     commands::register(m)?;
     config::register(m)?;
+    config_file::register(m)?;
     lexicon::register(m)?;
     lexicon_live::register(m)?;
     notify::register(m)?;
