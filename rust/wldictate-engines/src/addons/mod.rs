@@ -7,7 +7,7 @@
 //! kept as-is. An interrupted download resumes with an HTTP Range request
 //! on the next attempt.
 
-mod fetch;
+pub mod fetch;
 mod pins;
 mod unpack;
 

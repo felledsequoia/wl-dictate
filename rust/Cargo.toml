@@ -27,6 +27,8 @@ libloading = "0.9.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }
+# The wake-word model archive (.tar.bz2); default backend is pure Rust.
+bzip2 = "0.6.1"
 # sha256 for add-on pins: ring is already linked for rustls.
 ring = { version = "0.17", default-features = false }
 wldictate-core = { path = "wldictate-core" }

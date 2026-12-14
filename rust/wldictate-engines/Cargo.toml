@@ -15,6 +15,7 @@ rustls.workspace = true
 zip.workspace = true
 flate2.workspace = true
 tar.workspace = true
+bzip2.workspace = true
 ring.workspace = true
 fancy-regex = "0.21.0"
 ort = { workspace = true, features = ["cuda"] }

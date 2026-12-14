@@ -113,6 +113,11 @@ impl<'a> Host<'a> {
     }
 }
 
+/// `addon_setup._install` for other modules (hands-free).
+pub(super) fn install(h: &mut Host<'_>, addon: &AddOn, label: &str) -> Result<PathBuf, String> {
+    h.install(addon, label)
+}
+
 /// Key files and the environment (`transform._read_key_file`, `os.environ`).
 pub struct Keys;
 

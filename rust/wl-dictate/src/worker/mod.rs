@@ -6,11 +6,12 @@
 //! Ported so far: startup (config, GPU pin, contextual profile pick, engine
 //! load + warmup, mic pre-open), the command loop and live (streaming)
 //! sessions in standard mode and parakeet-batch sessions. Not yet:
-//! contextual transforms, hands-free wake word / stop phrase, idle model
-//! unload and Whisper.
+//! contextual transforms, idle model unload and Whisper. Hands-free wake
+//! word and stop phrase are ported.
 
 mod batch;
 mod emit;
+mod handsfree;
 mod live;
 mod load;
 mod model;
@@ -157,7 +158,8 @@ struct Run {
     captures: Arc<Mutex<CaptureManager<Mic>>>,
     stop: Arc<AtomicBool>,
     session: Option<JoinHandle<()>>,
-    mic: (Option<i32>, Option<String>),
+    mic: Arc<Mutex<(Option<i32>, Option<String>)>>,
+    handsfree: Option<handsfree::HandsFree>,
     commands: Option<Receiver<Option<Command>>>,
 }
 
@@ -176,7 +178,8 @@ impl Run {
             captures: Arc::new(Mutex::new(CaptureManager::new(persistent))),
             stop: Arc::default(),
             session: None,
-            mic,
+            mic: Arc::new(Mutex::new(mic)),
+            handsfree: None,
             commands: None,
         }
     }
@@ -275,8 +278,9 @@ impl Boot for Run {
     fn resolve_mic(&mut self) -> Result<(), String> {
         let name = str_at(&self.cfg, &["input_device_name"]).to_owned();
         if !name.is_empty() {
-            let fallback = self.mic.0;
-            self.mic.0 = self.resolve_by_name(&name, fallback)?;
+            let fallback = lock(&self.mic).0;
+            let device = self.resolve_by_name(&name, fallback)?;
+            lock(&self.mic).0 = device;
         }
         Ok(())
     }
@@ -284,15 +288,17 @@ impl Boot for Run {
         if !bool_at(&self.cfg, &["audio", "persistent_capture"], true) {
             return Ok(false);
         }
-        let (device, name) = self.mic.clone();
+        let (device, name) = lock(&self.mic).clone();
         lock(&self.captures).acquire(&device, name.as_deref(), true, open_capture)?;
         Ok(true)
     }
     fn start_inputs(&mut self) -> Result<(), String> {
-        if bool_at(&self.cfg, &["hands_free", "wake_word"], false) {
-            self.out
-                .log("hands_free.wake_word: the wake word is not available in the Rust worker yet");
-        }
+        self.handsfree = Some(handsfree::HandsFree::new(
+            &self.cfg,
+            self.out.clone(),
+            self.captures.clone(),
+            self.mic.clone(),
+        ));
         let (tx, rx) = channel();
         let out = self.out.clone();
         std::thread::Builder::new()
@@ -346,9 +352,15 @@ impl Worker for Run {
         Ok(self.session.as_ref().is_some_and(|t| !t.is_finished()))
     }
     fn idle(&mut self) -> Result<(), String> {
+        if let Some(h) = self.handsfree.as_mut() {
+            h.idle_tick();
+        }
         Ok(())
     }
-    fn set_wake(&mut self, _on: bool) -> Result<(), String> {
+    fn set_wake(&mut self, on: bool) -> Result<(), String> {
+        if let Some(h) = self.handsfree.as_mut() {
+            h.set_enabled(on);
+        }
         Ok(())
     }
     fn has_session(&mut self) -> Result<bool, String> {
@@ -391,11 +403,14 @@ impl Worker for Run {
         })
     }
     fn set_mic(&mut self, device: &Option<i32>, name: Option<&str>) -> Result<(), String> {
-        self.mic = (*device, name.map(str::to_owned));
+        *lock(&self.mic) = (*device, name.map(str::to_owned));
         Ok(())
     }
     fn pause_wake(&mut self) -> Result<bool, String> {
-        Ok(false)
+        Ok(self
+            .handsfree
+            .as_mut()
+            .is_some_and(handsfree::HandsFree::pause))
     }
     fn start(&mut self, launch: Launch<Option<i32>, ()>) -> Result<(), String> {
         let model = self.model.clone().ok_or("no model loaded")?;
@@ -421,6 +436,10 @@ impl Worker for Run {
             stop: self.stop.clone(),
             keep_buffer: launch.woke,
             out: self.out.clone(),
+            spotter: self
+                .handsfree
+                .as_ref()
+                .and_then(handsfree::HandsFree::session_spotter),
         };
         self.spawn(move || live::run(spec))
     }

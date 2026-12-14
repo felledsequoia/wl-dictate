@@ -8,6 +8,7 @@ pub mod gpus;
 pub mod hardware;
 pub mod hf;
 pub mod http;
+pub mod kws_model;
 pub mod model_holder;
 pub mod parakeet;
 pub mod parakeet_cpp;

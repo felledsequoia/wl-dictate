@@ -25,11 +25,13 @@ use wldictate_io::lexicon_live::{self as lexio, common_sets};
 use wldictate_io::vad::{Silero, init_runtime};
 
 use super::emit::{Typing, make_emitter};
+use super::handsfree::{PhraseSpotter, STOP_KEY};
 use super::model::Model;
 use super::render::Render;
 use super::{Mic, Out, open_capture};
 use crate::assets;
 use crate::cfg::{bool_at, f64_at, i64_at, str_at, strs_at};
+use wldictate_io::kws::Stream;
 
 /// Process-wide monotonic clock (`time.monotonic`).
 pub fn monotonic() -> f64 {
@@ -206,6 +208,8 @@ pub struct Spec {
     pub stop: Arc<AtomicBool>,
     pub keep_buffer: bool,
     pub out: Out,
+    /// The hands-free spotter (stop phrase), when hands-free is on.
+    pub spotter: Option<Arc<PhraseSpotter>>,
 }
 
 struct LiveRun {
@@ -220,6 +224,7 @@ struct LiveRun {
     session: Session<Host, ThreadExecutor>,
     render: Arc<Render>,
     frame: Option<Vec<f32>>,
+    stop_stream: Option<Stream>,
     result: Option<GateResult<Vec<f32>>>,
 }
 
@@ -306,6 +311,10 @@ impl LiveRun {
             session,
             render,
             frame: None,
+            stop_stream: match &s.spotter {
+                Some(sp) if sp.has(STOP_KEY) => Some(sp.new_stream()?),
+                _ => None,
+            },
             result: None,
         })
     }
@@ -403,7 +412,10 @@ impl Live for LiveRun {
         Ok(())
     }
     fn spot(&mut self) -> Result<bool, String> {
-        Ok(false) // the stop-phrase spotter comes with hands-free
+        let (Some(stream), Some(frame)) = (&self.stop_stream, &self.frame) else {
+            return Ok(false);
+        };
+        Ok(stream.feed(frame).as_deref() == Some(STOP_KEY))
     }
     fn gate(&mut self) -> Result<Gate, String> {
         let frame = self.frame.clone().expect("called from the sink");
