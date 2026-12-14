@@ -15,7 +15,7 @@ publish = false
 [workspace.dependencies]
 pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
 notify-rust = "4.19.0"
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
 rustix = { version = "1.1.6", features = ["fs", "net", "time", "stdio", "rand"] }
 # rustls on ring, system CA store: pure Rust, ~1 MB; native-tls would add

@@ -19,6 +19,7 @@ mod hypr;
 mod lexicon;
 mod notify;
 mod parakeet;
+mod parakeet_cpp;
 mod phonetic;
 mod render;
 mod streaming;
@@ -38,6 +39,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     addons::register(m)?;
     hardware::register(m)?;
     parakeet::register(m)?;
+    parakeet_cpp::register(m)?;
     commands::register(m)?;
     config::register(m)?;
     lexicon::register(m)?;

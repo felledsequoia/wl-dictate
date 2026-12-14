@@ -3,6 +3,8 @@ WER + decode latency of the Rust decode vs the onnx-asr reference.
 
 One implementation per fresh process, on an idle GPU:
   CUDA_VISIBLE_DEVICES=1 uv run python utils/bench_parakeet_port.py native|ref OUT.json
+parakeet.cpp (Vulkan, installed q8_0 add-on, GPU at $PCI):
+  PCI=0000:0a:00.0 uv run python utils/bench_parakeet_port.py cpp-native|cpp-ref OUT.json
 Score (WER with the Whisper English normalizer, like /mnt/SSD2/asrbench):
   uv run --with jiwer --with whisper-normalizer python \\
       utils/bench_parakeet_port.py score A.json B.json ...
@@ -33,7 +35,25 @@ def load_wav(p: Path) -> np.ndarray:
     return pcm.astype(np.float32) / 32768
 
 
+def _cpp_engine(impl: str):
+    import os
+
+    if impl == "cpp-native":
+        from wldictate.parakeet_cpp import ParakeetCppTranscriber
+    else:
+        from tests.py_reference.parakeet_cpp import ParakeetCppTranscriber
+    addons = Path.home() / ".local/share/wl-dictate/addons"
+    lib = next(addons.glob("vulkan-pk-*/libparakeet.so"))
+    gguf = next(addons.glob("gguf-tdt-0.6b-v2-q8_0-*/*.gguf"))
+    return ParakeetCppTranscriber(lib, gguf, pci=os.environ.get("PCI", ""))
+
+
 def _engine(impl: str):
+    if impl.startswith("cpp-"):
+        t = _cpp_engine(impl)
+        t0 = time.perf_counter()
+        t.load()
+        return t, time.perf_counter() - t0
     if impl == "native":
         from wldictate.parakeet import ParakeetTranscriber
     else:
@@ -83,7 +103,11 @@ def run(impl: str, out: Path) -> None:
         "all_clips_s": round(time.perf_counter() - t0, 1),
     }
     out.write_text(json.dumps({"meta": meta, "clips": hyps}, indent=1))
-    print(json.dumps(meta))
+    print(json.dumps(meta), flush=True)
+    if impl.startswith("cpp-"):
+        import os
+
+        os._exit(0)  # ggml's Vulkan teardown crashes at exit (parakeet_cpp.py)
 
 
 def score(paths: list[str]) -> None:

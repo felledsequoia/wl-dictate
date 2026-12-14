@@ -18,3 +18,4 @@ tar.workspace = true
 ring.workspace = true
 fancy-regex = "0.21.0"
 ort = { workspace = true, features = ["cuda"] }
+libloading.workspace = true

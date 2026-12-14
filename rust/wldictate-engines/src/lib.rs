@@ -7,3 +7,4 @@ pub mod gpus;
 pub mod hardware;
 pub mod http;
 pub mod parakeet;
+pub mod parakeet_cpp;
