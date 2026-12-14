@@ -431,6 +431,38 @@ bind = CTRL ALT, f, exec, wl-dictate-toggle --toggle
 Logs: `journalctl --user -u wl-dictate -f` and
 `~/.local/state/wl-dictate/worker.log`.
 
+## Rust build (preview)
+
+The Rust binary `wl-dictate` (`rust/wl-dictate`) is replacing the Python
+app. It needs only `cargo`, `curl` and `unzip`; no Python venv.
+
+```sh
+utils/build_rust.sh      # -> dist/wl-dictate (+ .sha256), stripped release build
+utils/install_rust.sh    # -> ~/.local/bin/wl-dictate (PREFIX=/other for another prefix, no sudo)
+wl-dictate               # tray; also --toggle, --devices, --check-models, ...
+```
+
+The build embeds ONNX Runtime 1.32.0 (GPU build). If `WLD_ORT_CAPI` is not
+set, the script downloads the pinned `onnxruntime-gpu` wheel, verifies its
+sha256 and caches the two needed libraries under
+`~/.cache/wl-dictate/onnxruntime-gpu-1.32.0/` (about 240 MB download, once).
+It then checks the binary size (`WLD_MAX_MB`, default 90), that no build path
+leaked in, and runs `--help`, `--check-models --json` and `--devices`
+(`WLD_SKIP_SMOKE=1` skips them). The CUDA provider is still downloaded on
+first use.
+
+To run it as the service, copy
+[`systemd/wl-dictate-rust.service`](systemd/wl-dictate-rust.service) over
+your installed unit, or change one line in
+`~/.config/systemd/user/wl-dictate.service`:
+
+```ini
+ExecStart=%h/.local/bin/wl-dictate
+```
+
+then `systemctl --user daemon-reload && systemctl --user restart wl-dictate.service`.
+The repo's `systemd/wl-dictate.service` still starts the Python app.
+
 ## Build the binary
 
 ```sh
