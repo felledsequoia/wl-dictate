@@ -10,6 +10,7 @@ mod extras;
 mod fields;
 mod form;
 mod keymap;
+mod links;
 mod model;
 pub(crate) mod portal;
 mod save;

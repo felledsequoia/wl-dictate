@@ -1,5 +1,5 @@
 import { LineEdit, TextEdit, ComboBox } from "std-widgets.slint";
-import { Theme, Btn, Switch, DropButton } from "widgets.slint";
+import { Theme, Btn, Switch, DropButton, LinkStrip } from "widgets.slint";
 
 // One row of a card. `kind` is one of: bool number line choice combo text
 // button file linebutton note. `id` addresses the Rust-side binding.
@@ -110,6 +110,12 @@ component SettingRow inherits VerticalLayout {
         font-size: 12px;
         wrap: word-wrap;
     }
+    if root.r.kind == "links": LinkStrip {
+        labels: root.r.choices;
+        activated(n) => {
+            root.pressed(root.r.id + n);
+        }
+    }
     if root.r.kind == "pickeradd": HorizontalLayout {
         spacing: 6px;
         ComboBox {
@@ -147,7 +153,7 @@ component SettingRow inherits VerticalLayout {
             }
         }
     }
-    if root.r.kind != "text" && root.r.kind != "note" && root.r.kind != "pickeradd" && root.r.kind != "linebutton": HorizontalLayout {
+    if root.r.kind != "text" && root.r.kind != "note" && root.r.kind != "pickeradd" && root.r.kind != "linebutton" && root.r.kind != "links": HorizontalLayout {
         spacing: 16px;
         LabelBlock {
             horizontal-stretch: 1;

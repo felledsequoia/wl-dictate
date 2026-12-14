@@ -133,14 +133,30 @@ impl Form {
         PageView {
             title: ABOUT.into(),
             subtitle: "Files and diagnostics".into(),
-            groups: vec![GroupView {
-                plain: false,
-                title: "Files".into(),
-                rows: vec![
-                    file(X_OPEN, "Config file", &self.files.config),
-                    file(X_LOG, "Worker log", &self.files.log),
-                ],
-            }],
+            groups: vec![
+                GroupView {
+                    plain: false,
+                    title: "Files".into(),
+                    rows: vec![
+                        file(X_OPEN, "Config file", &self.files.config),
+                        file(X_LOG, "Worker log", &self.files.log),
+                    ],
+                },
+                self.links_group(),
+            ],
+        }
+    }
+
+    /// Icon links to the author plus the version line.
+    fn links_group(&self) -> GroupView {
+        let labels = links::LINKS.iter().map(|l| l.0.to_owned()).collect();
+        GroupView {
+            plain: true,
+            title: "Author".into(),
+            rows: vec![
+                RowView::new(self.xid(X_LINKS), "links", "").choices(labels, 0),
+                RowView::new(0, "note", &links::author_line()),
+            ],
         }
     }
 }

@@ -99,6 +99,9 @@ impl Form {
             Some(X_LEX_OPEN) => self.open_words_file(),
             Some(X_LEX_BROWSE) => Effect::Browse(self.words_dir()),
             Some(X_LEX_RESET) => self.set_words_file(""),
+            Some(n) if (X_LINKS..X_LINKS + links::LINKS.len()).contains(&n) => {
+                links::url(n - X_LINKS).map_or(Effect::None, |u| Effect::Open(u.to_owned()))
+            }
             _ => Effect::None,
         }
     }
