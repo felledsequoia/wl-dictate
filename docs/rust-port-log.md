@@ -324,4 +324,4 @@ every generated input.
   parakeet parity (CPU, in suite) + 194-clip CUDA/CPU comparison, build
   ok, binary 97,876,216 bytes. Smoke: service loads on cuda (load 6.0 s
   under start-up contention, earlier runs 2.0-7.2 s), warm-up 2.4 s,
-  ready, wake word ready. Next: whisper (ct2rs) per the plan.
+  ready, wake word ready. Next: transcriber.py (whisper-rs) per the plan.
