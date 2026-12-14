@@ -9,6 +9,7 @@ mod assets;
 mod cfg;
 mod check_models;
 mod devices;
+mod settings;
 mod toggle;
 mod worker;
 
@@ -54,6 +55,8 @@ fn main() -> ExitCode {
         v @ ("--hold-start" | "--hold-start-contextual" | "--hold-stop") => {
             toggle::main(v.trim_start_matches('-'))
         }
+        "--settings" => settings::main(),
+        "--wordfix-dialog" => settings::wordfix_main(&args[1..]),
         "--check-models" => check_models::main(&args[1..]),
         "--devices" => devices::main(),
         "-h" | "--help" => {

@@ -1,0 +1,58 @@
+{
+  "engine": "whisper",
+  "model": "distil-small.en",
+  "model_idle_unload_s": 90,
+  "input_device": 2,
+  "input_device_name": "Blue Yeti – Mono",
+  "word_fixes": {
+    "wild dictate": "wl-dictate",
+    "harvester": "harvestr"
+  },
+  "vad": {
+    "min_silence_ms": 1200,
+    "onset": 0.55,
+    "bogus": 1
+  },
+  "typing": {
+    "electron_app_classes": [
+      "vesktop",
+      "slack"
+    ],
+    "wtype_delay_ms": 9
+  },
+  "hands_free": {
+    "wake_word": true,
+    "wake_phrase": "okay computer"
+  },
+  "ui": {
+    "osd_x": 120,
+    "osd_y": 40,
+    "idle_stop_s": 30
+  },
+  "cloud": {
+    "language": "en",
+    "timeout_s": 12
+  },
+  "contextual": {
+    "enabled": true,
+    "persona": "I'm Taz. Casual: ünïcode ok.",
+    "vocabulary": [
+      "Hyprland",
+      "harvestr"
+    ],
+    "app_hints": {
+      "vesktop": "very casual"
+    },
+    "profile": "mine",
+    "profiles": {
+      "mine": {
+        "backend": "anthropic",
+        "base_url": "",
+        "model": "claude-haiku-4-5",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_file": ""
+      }
+    }
+  },
+  "not_a_key": true
+}

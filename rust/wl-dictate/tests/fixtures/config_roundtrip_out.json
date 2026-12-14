@@ -1,0 +1,139 @@
+{
+  "engine": "whisper",
+  "parakeet_model": "nemo-parakeet-tdt-0.6b-v2",
+  "model": "distil-small.en",
+  "device": "auto",
+  "vulkan_precision": "f16",
+  "gpu": "",
+  "word_fixes": {
+    "wild dictate": "wl-dictate",
+    "harvester": "harvestr"
+  },
+  "compute_type": "auto",
+  "model_idle_unload_s": 90.0,
+  "input_device": 2,
+  "input_device_name": "Blue Yeti \u2013 Mono",
+  "streaming": {
+    "enabled": true,
+    "infer_interval_s": 0.5,
+    "min_infer_interval_s": 0.25,
+    "min_new_audio_s": 0.3,
+    "max_buffer_s": 8.0,
+    "verify_trims": true,
+    "tail_confidence_min": 0.3,
+    "audio_context_s": 6.0,
+    "hold_period_s": 3.0
+  },
+  "vad": {
+    "backend": "auto",
+    "onset": 0.55,
+    "offset": 0.35,
+    "onset_frames": 2,
+    "min_silence_ms": 1200,
+    "speculative_silence_ms": 200,
+    "pre_roll_ms": 320,
+    "min_speech_s": 0.3,
+    "max_utterance_s": 120.0
+  },
+  "typing": {
+    "mode": "correcting",
+    "backend": "auto",
+    "wtype_timeout_s": 10.0,
+    "wtype_delay_ms": 9,
+    "wtype_press_delay_ms": 0,
+    "electron_workaround": true,
+    "electron_app_classes": [
+      "vesktop",
+      "slack"
+    ],
+    "sentence_trailing_space": true,
+    "capitalize_sentences": true
+  },
+  "audio": {
+    "persistent_capture": true
+  },
+  "ui": {
+    "osd": true,
+    "sound_cues": false,
+    "idle_stop_s": 30.0,
+    "osd_x": 120,
+    "osd_y": 40
+  },
+  "hands_free": {
+    "wake_word": true,
+    "wake_phrase": "okay computer",
+    "stop_phrase": "stop dictation",
+    "wake_threshold": 0.15,
+    "wake_score": 2.0
+  },
+  "cloud": {
+    "fallback": true,
+    "base_url": "https://api.groq.com/openai/v1",
+    "model": "whisper-large-v3-turbo",
+    "api_key_env": "GROQ_API_KEY",
+    "api_key_file": "~/.config/wl-dictate/groq.key",
+    "language": "en",
+    "timeout_s": 12.0
+  },
+  "lexicon": {
+    "enabled": false,
+    "use_mined": true
+  },
+  "contextual": {
+    "enabled": true,
+    "profile": "mine",
+    "auto_select": true,
+    "timeout_s": 10.0,
+    "max_output_tokens": 1000,
+    "context_max_chars": 4000,
+    "screenshot": "local",
+    "stream": true,
+    "min_silence_ms": 800,
+    "notify": true,
+    "persona": "I'm Taz. Casual: \u00fcn\u00efcode ok.",
+    "vocabulary": [
+      "Hyprland",
+      "harvestr"
+    ],
+    "app_hints": {
+      "vesktop": "very casual"
+    },
+    "profiles": {
+      "local": {
+        "backend": "openai",
+        "base_url": "http://127.0.0.1:8890/v1",
+        "model": "qwen3.5-9b",
+        "api_key_env": "",
+        "api_key_file": ""
+      },
+      "openrouter": {
+        "backend": "openai",
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "api_key_env": "OPENAI_API_KEY",
+        "api_key_file": "~/.config/wl-dictate/openrouter.key"
+      },
+      "local35": {
+        "backend": "openai",
+        "base_url": "http://127.0.0.1:8888/v1",
+        "model": "qwen36-35b-a3b",
+        "api_key_env": "",
+        "api_key_file": ""
+      },
+      "anthropic": {
+        "backend": "anthropic",
+        "base_url": "",
+        "model": "claude-haiku-4-5",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_file": "~/.config/wl-dictate/anthropic.key"
+      },
+      "mine": {
+        "backend": "anthropic",
+        "base_url": "",
+        "model": "claude-haiku-4-5",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_file": ""
+      }
+    }
+  }
+}

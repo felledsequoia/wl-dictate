@@ -65,6 +65,7 @@ this and `git log --oneline -20` at the start of every session.
 | worker.py (live session) + emitter.py + render.py | rust/wl-dictate src/worker/{live,emit,render,proc}.rs | partial | 6fb7714 | Live (streaming) sessions in standard mode: capture via the shared CaptureManager, Silero VAD (energy fallback) + VadGate, streaming::Session on the ThreadExecutor with the loaded model, TextFormatter + live lexicon fixes, render thread (latest-wins publish), correcting/commit emitters over vkbd/wtype/wl-copy (stdout/null via WL_DICTATE_EMIT), session thread with stop/join. Silero model and common_words.txt now embedded too. E2E (utils/live_session_e2e.py: fixture into a PipeWire null sink, worker reads its monitor): Rust commits and final screen identical to the Python worker in correcting (20 s) and commit (full 61 s, 86 commits) modes. Not yet: parakeet-batch engine, contextual transforms, hands-free wake word / stop phrase, idle unload, Whisper. |
 | batch.py (parakeet-batch session) | rust/wl-dictate src/worker/batch.rs, model.rs recognize | done | a8066ec | wldictate-core::batch flow with the shared capture manager, VAD, Model::recognize (ONNX tokens / parakeet.cpp doc text through parakeet_words::recognize split_long; cloud in CLOUD_CHUNK_S requests), fresh TextFormatter + lexicon fixes, one commit-mode emitter per session. E2E (utils/live_session_e2e.py --engine parakeet-batch, full 61 s clip): commit and screen text identical to the Python worker; decode 0.30 s vs 0.31 s. |
 | handsfree.py (wake word + stop phrase) | rust/wldictate-engines/src/kws_model.rs, rust/wl-dictate src/worker/handsfree.rs | done | 0fec842 | HandsFree controller: background spotter build (sherpa-onnx add-on install, KWS model download + sha256 + .tar.bz2 extract via the pure-Rust bzip2 crate), wake listener thread on the shared capture (emits wake, keeps queued audio), pause/WAKE_KEEP_AUDIO_S, wake_on/off, in-session stop-phrase stream. E2E (utils/handsfree_e2e.py: espeak-ng phrases + clip through a PipeWire null sink, script acts as tray): events, commits and screen identical to the Python worker. |
+| settings_ui.py + settings_widgets.py + settings_extras.py + settings_schema.py + wordfix_dialog.py | rust/wl-dictate src/settings/, ui/*.slint | done | (rp-settings) | `wl-dictate --settings` and `wl-dictate --wordfix-dialog [WORD...]` in slint (winit Wayland + femtovg, software fonts via fontique). Schema table generated from settings_schema.py (utils/dump_settings_schema.py, fixture tests/fixtures/settings_schema.json); all 8 pages + About, every widget kind (switch, int/float spin with limits/suffix, choice, device/GPU/profile pickers, combo, multi-line list/map/fixes editors), LLM-endpoint editor (add/edit), API key store (mode 600), reset page, live dirty/restart status line, Esc closes, Ctrl+S saves. Save merges the changed paths into a fresh read of config.json and writes via wldictate-io save_to; load-then-save is byte-identical to Python Config.save (utils/dump_config_roundtrip.py fixtures). Real runs under a temp XDG_CONFIG_HOME on the live Hyprland session: every page screenshotted, switch click + Save wrote only the changed key (stdout `{"event":"saved",...}`), word-fix dialog replaced/added a rule. Binary 54,466,720 B vs 42,414,472 B without the UI (+12.05 MB, slint+winit+femtovg+wayland); first frame ~460-650 ms from launch (devices scan ~140-230 ms of it), RSS ~194 MB. |
 
 ## Deviations from the harness
 
@@ -467,3 +468,13 @@ every generated input.
   phrase), idle unload, contextual transforms.
 - 2026-12-14 (44): Rust hands-free 0fec842. Next: idle unload, contextual
   transforms, Whisper gate, tray, settings window.
+- 2026-12-14 (45): settings window + word-fix dialog in slint (branch
+  rp-settings). CLI contract: `wl-dictate --settings` edits/saves
+  config.json itself and exits 0; prints one JSON line per save
+  `{"event":"saved","changed":[paths],"restart":bool}` on stdout (restart =
+  a non-live path changed: the tray should restart the worker).
+  `wl-dictate --wordfix-dialog [WORD...]` (recent words, newest first; the
+  first is prefilled) saves `word_fixes` itself, prints
+  `{"saved":bool,"heard":..,"wanted":..}` and exits 0 (also on cancel,
+  saved=false). Window title "wl-dictate Settings"/"Add word fix", app id
+  `wl-dictate`. Not compared side by side with the PyQt window.

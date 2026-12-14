@@ -1,0 +1,254 @@
+//! The slint side of the settings window: renders `Form` pages into the
+//! `SettingsWindow` component and forwards its callbacks to the form.
+
+use std::cell::RefCell;
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::time::Instant;
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use wldictate_core::config::defaults;
+use wldictate_engines::gpus::{DRM, NVIDIA_INFO, list_gpus};
+use wldictate_io::audio::list_inputs;
+use wldictate_io::config_file::{config_path, load_from, state_dir};
+
+use super::form::{Dynamic, Effect, Files, Form, SaveResult};
+use super::view::{GroupView, PageView, RowView};
+
+slint::include_modules!();
+
+/// Qt's application name in the Python app (Wayland app id).
+pub const APP_ID: &str = "wl-dictate";
+/// Set to print the first-frame time on stderr.
+const TIMING_ENV: &str = "WLD_UI_TIMING";
+/// Start on this page (0-based sidebar index); for screenshot runs.
+const PAGE_ENV: &str = "WLD_SETTINGS_PAGE";
+
+fn shared(items: Vec<String>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(
+        items
+            .into_iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn row(r: RowView) -> Row {
+    Row {
+        id: r.id,
+        kind: r.kind.into(),
+        label: r.label.into(),
+        help: r.help.into(),
+        text: r.text.into(),
+        on: r.on,
+        choices: shared(r.choices),
+        index: r.index,
+        suffix: r.suffix.into(),
+        placeholder: r.placeholder.into(),
+        secret: r.secret,
+        caption: r.caption.into(),
+    }
+}
+
+fn group(g: GroupView) -> Group {
+    let rows: Vec<Row> = g.rows.into_iter().map(row).collect();
+    Group {
+        title: g.title.into(),
+        rows: ModelRc::new(VecModel::from(rows)),
+    }
+}
+
+/// Input devices by name, deduplicated, in index order.
+fn input_device_names() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (_, name, _) in list_inputs() {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn dynamic() -> Dynamic {
+    let gpus = list_gpus(std::path::Path::new(DRM), std::path::Path::new(NVIDIA_INFO));
+    Dynamic {
+        devices: input_device_names(),
+        gpus: gpus.iter().map(|g| (g.pci.clone(), g.label())).collect(),
+    }
+}
+
+type Shared = Rc<RefCell<Form>>;
+
+fn render(win: &SettingsWindow, form: &Shared) {
+    let view: PageView = form.borrow_mut().view(win.get_page() as usize);
+    win.set_page_title(view.title.into());
+    win.set_page_subtitle(view.subtitle.into());
+    let groups: Vec<Group> = view.groups.into_iter().map(group).collect();
+    win.set_groups(ModelRc::new(VecModel::from(groups)));
+}
+
+fn refresh_status(win: &SettingsWindow, form: &Shared) {
+    let (text, can_save) = form.borrow().status();
+    win.set_status(text.into());
+    win.set_status_error(false);
+    win.set_can_save(can_save);
+}
+
+fn open_path(path: &str) {
+    let spawned = Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Err(e) = spawned {
+        eprintln!("wl-dictate: could not open {path}: {e}");
+    }
+}
+
+fn apply(win: &SettingsWindow, form: &Shared, effect: Effect) {
+    match effect {
+        Effect::None => {}
+        Effect::Rebuild => render(win, form),
+        Effect::Open(path) => open_path(&path),
+    }
+    refresh_status(win, form);
+}
+
+/// stdout line after each successful save (see `docs/rust-port-log.md`).
+fn report_saved(saved: &super::save::Saved) {
+    let line = serde_json::json!({
+        "event": "saved",
+        "changed": saved.changed,
+        "restart": saved.restart,
+    });
+    println!("{line}");
+}
+
+fn on_save(win: &SettingsWindow, form: &Shared) {
+    let result = form.borrow_mut().save(&config_path());
+    match result {
+        SaveResult::NothingToSave => {}
+        SaveResult::Saved(saved) => {
+            report_saved(&saved);
+            refresh_status(win, form);
+            win.set_status("Saved.".into());
+        }
+        SaveResult::Failed(msg) => {
+            win.set_status(msg.into());
+            win.set_status_error(true);
+        }
+    }
+}
+
+fn wire_edits(win: &SettingsWindow, form: &Shared) {
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_toggled(move |id, on| {
+        f.borrow_mut().toggled(id, on);
+        refresh_status(&w.unwrap(), &f);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_number_edited(move |id, t| {
+        f.borrow_mut().number_edited(id, &t);
+        refresh_status(&w.unwrap(), &f);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_number_commit(move |id, t| {
+        let shown = f.borrow_mut().number_commit(id, &t);
+        refresh_status(&w.unwrap(), &f);
+        shown.into()
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_number_step(move |id, dir| {
+        let shown = f.borrow_mut().number_step(id, dir);
+        refresh_status(&w.unwrap(), &f);
+        shown.into()
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_text_edited(move |id, t| {
+        f.borrow_mut().text_edited(id, &t);
+        refresh_status(&w.unwrap(), &f);
+    });
+}
+
+fn wire_actions(win: &SettingsWindow, form: &Shared) {
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_chosen(move |id, i| {
+        let effect = f.borrow_mut().chosen(id, i);
+        apply(&w.unwrap(), &f, effect);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_pressed(move |id| {
+        let effect = f.borrow_mut().pressed(id);
+        apply(&w.unwrap(), &f, effect);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_page_selected(move |page| {
+        let w = w.unwrap();
+        w.set_page(page);
+        render(&w, &f);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_reset_page(move || {
+        let w = w.unwrap();
+        f.borrow_mut().reset_page(w.get_page() as usize);
+        render(&w, &f);
+        refresh_status(&w, &f);
+    });
+    let (w, f) = (win.as_weak(), form.clone());
+    win.on_save(move || on_save(&w.unwrap(), &f));
+    win.on_close_window(|| {
+        let _ = slint::quit_event_loop();
+    });
+}
+
+fn first_frame_timer(win: &SettingsWindow, t0: Instant) {
+    if std::env::var_os(TIMING_ENV).is_none() {
+        return;
+    }
+    let mut seen = false;
+    let _ = win.window().set_rendering_notifier(move |state, _| {
+        if matches!(state, slint::RenderingState::AfterRendering) && !seen {
+            seen = true;
+            eprintln!("first_frame_ms {:.1}", t0.elapsed().as_secs_f64() * 1e3);
+        }
+    });
+}
+
+fn lap(label: &str, t0: Instant) {
+    if std::env::var_os(TIMING_ENV).is_some() {
+        eprintln!("{label}_ms {:.1}", t0.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
+/// `wl-dictate --settings`: show the window until it is closed.
+pub fn run() -> Result<(), slint::PlatformError> {
+    let t0 = Instant::now();
+    let original = load_from(&config_path(), &[]).config;
+    let files = Files {
+        config: config_path().display().to_string(),
+        log: state_dir().join("worker.log").display().to_string(),
+    };
+    lap("config", t0);
+    let dynamic = dynamic();
+    lap("devices", t0);
+    let form = Form::new(original, defaults::config(), &dynamic, files);
+    let nav = form.nav();
+    let form: Shared = Rc::new(RefCell::new(form));
+    let win = SettingsWindow::new()?;
+    lap("window_new", t0);
+    slint::set_xdg_app_id(APP_ID)?;
+    if let Some(page) = std::env::var(PAGE_ENV).ok().and_then(|p| p.parse().ok()) {
+        win.set_page(page); // for screenshots of every page
+    }
+    win.set_nav(shared(nav));
+    win.set_version(env!("CARGO_PKG_VERSION").into());
+    wire_edits(&win, &form);
+    wire_actions(&win, &form);
+    render(&win, &form);
+    refresh_status(&win, &form);
+    first_frame_timer(&win, t0);
+    lap("shown", t0);
+    win.show()?;
+    slint::run_event_loop()
+}

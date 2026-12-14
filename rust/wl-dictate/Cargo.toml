@@ -17,3 +17,7 @@ rustix.workspace = true
 wldictate-core.workspace = true
 wldictate-io.workspace = true
 wldictate-engines.workspace = true
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit-wayland", "renderer-femtovg", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "1.19"

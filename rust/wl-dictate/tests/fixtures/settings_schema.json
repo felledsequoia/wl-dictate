@@ -1,0 +1,1328 @@
+{
+ "pages": [
+  {
+   "key": "general",
+   "title": "General",
+   "subtitle": "Engine, microphone and model memory",
+   "groups": [
+    {
+     "title": "Speech recognition",
+     "settings": [
+      {
+       "path": "engine",
+       "label": "Engine",
+       "kind": "choice",
+       "help": "Parakeet types while you talk and punctuates itself.",
+       "choices": [
+        [
+         "parakeet",
+         "Parakeet (live, fastest, recommended)"
+        ],
+        [
+         "whisper",
+         "Whisper (live, supports vocabulary biasing)"
+        ],
+        [
+         "parakeet-batch",
+         "Parakeet batch (text after you stop)"
+        ],
+        [
+         "cloud",
+         "Cloud API (audio leaves this machine)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "device",
+       "label": "Compute device",
+       "kind": "choice",
+       "help": "Automatic uses CUDA on NVIDIA and Vulkan on AMD.",
+       "choices": [
+        [
+         "auto",
+         "Automatic"
+        ],
+        [
+         "cuda",
+         "NVIDIA GPU (CUDA)"
+        ],
+        [
+         "vulkan",
+         "Any GPU (Vulkan)"
+        ],
+        [
+         "cpu",
+         "CPU"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "gpu",
+       "label": "GPU",
+       "kind": "gpu",
+       "help": "Which graphics card runs the speech model.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vulkan_precision",
+       "label": "Vulkan precision",
+       "kind": "choice",
+       "help": "Parakeet on Vulkan only. Downloads the model once.",
+       "choices": [
+        [
+         "f16",
+         "f16 (faster, 1.4 GB)"
+        ],
+        [
+         "q8_0",
+         "q8_0 (smaller, 0.9 GB)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "parakeet_model",
+       "label": "Parakeet model",
+       "kind": "str",
+       "help": "Any onnx-asr model name.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "model",
+       "label": "Whisper model",
+       "kind": "combo",
+       "help": "Whisper engine only. Any faster-whisper model id works.",
+       "choices": [
+        [
+         "auto",
+         "auto (pick for this hardware)"
+        ],
+        [
+         "tiny.en",
+         "tiny.en"
+        ],
+        [
+         "base.en",
+         "base.en"
+        ],
+        [
+         "small.en",
+         "small.en"
+        ],
+        [
+         "distil-small.en",
+         "distil-small.en"
+        ],
+        [
+         "medium.en",
+         "medium.en"
+        ],
+        [
+         "large-v3-turbo",
+         "large-v3-turbo"
+        ],
+        [
+         "large-v3",
+         "large-v3"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "compute_type",
+       "label": "Whisper precision",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "auto",
+         "Automatic"
+        ],
+        [
+         "float16",
+         "float16"
+        ],
+        [
+         "float32",
+         "float32"
+        ],
+        [
+         "int8",
+         "int8"
+        ],
+        [
+         "int8_float16",
+         "int8_float16"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Microphone",
+     "settings": [
+      {
+       "path": "input_device_name",
+       "label": "Input device",
+       "kind": "device",
+       "help": "Matched by name, so it survives device renumbering.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "audio.persistent_capture",
+       "label": "Keep the microphone open",
+       "kind": "bool",
+       "help": "Avoids USB audio glitches on toggle. Audio is discarded while off.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Memory",
+     "settings": [
+      {
+       "path": "model_idle_unload_s",
+       "label": "Unload model when idle",
+       "kind": "int",
+       "help": "Frees GPU memory (~3.6 GB for Parakeet). Reload takes ~4 s; your speech is buffered meanwhile.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 86400,
+       "step": 60,
+       "decimals": 2,
+       "suffix": " s",
+       "special_zero": "Never",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "handsfree",
+   "title": "Hands-free",
+   "subtitle": "Wake phrase and stop phrase",
+   "groups": [
+    {
+     "title": "Wake word",
+     "settings": [
+      {
+       "path": "hands_free.wake_word",
+       "label": "Listen for the wake phrase",
+       "kind": "bool",
+       "help": "A small keyword spotter runs on the CPU (~3 % of one core) while dictation is off.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "hands_free.wake_phrase",
+       "label": "Wake phrase",
+       "kind": "str",
+       "help": "Any English phrase. Two or three distinct words work best.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": "hey dictate"
+      },
+      {
+       "path": "hands_free.stop_phrase",
+       "label": "Stop phrase",
+       "kind": "str",
+       "help": "Say it to end dictation. Leave empty to disable.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": "(disabled)"
+      }
+     ]
+    },
+    {
+     "title": "Sensitivity",
+     "settings": [
+      {
+       "path": "hands_free.wake_threshold",
+       "label": "Trigger threshold",
+       "kind": "float",
+       "help": "Lower = triggers more easily (and more false triggers).",
+       "choices": [],
+       "minimum": 0.01,
+       "maximum": 0.99,
+       "step": 0.01,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "hands_free.wake_score",
+       "label": "Phrase boost",
+       "kind": "float",
+       "help": "Higher = more eager to hear the phrase.",
+       "choices": [],
+       "minimum": 0.5,
+       "maximum": 5.0,
+       "step": 0.1,
+       "decimals": 1,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "typing",
+   "title": "Typing",
+   "subtitle": "How text reaches the focused window",
+   "groups": [
+    {
+     "title": "Behaviour",
+     "settings": [
+      {
+       "path": "typing.mode",
+       "label": "Typing mode",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "correcting",
+         "Live correcting (words fix themselves in place)"
+        ],
+        [
+         "commit",
+         "Append only (never rewrites, ~1 s behind)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.capitalize_sentences",
+       "label": "Capitalize sentences",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "word_fixes",
+       "label": "Word fixes",
+       "kind": "fixes",
+       "help": "One per line: heard -> wanted. Whole words, any engine.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": "wild dictate -> wl-dictate"
+      },
+      {
+       "path": "lexicon.enabled",
+       "label": "Fix words that sound like my words",
+       "kind": "bool",
+       "help": "Corrects near-misses of your names and jargon (from Word fixes, the vocabulary and the mined list). Off by default.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "lexicon.use_mined",
+       "label": "Include words mined from my own text",
+       "kind": "bool",
+       "help": "Reads ~/.local/share/wl-dictate/lexicon.txt (utils/mine_lexicon.py).",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.sentence_trailing_space",
+       "label": "Space after a finished sentence",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Keystroke delivery",
+     "settings": [
+      {
+       "path": "typing.backend",
+       "label": "Keyboard backend",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "auto",
+         "Automatic"
+        ],
+        [
+         "vkbd",
+         "Virtual keyboard (persistent)"
+        ],
+        [
+         "wtype",
+         "wtype subprocess"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.wtype_delay_ms",
+       "label": "Delay per key",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 100,
+       "step": 1,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.wtype_press_delay_ms",
+       "label": "Delay before first key",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 500,
+       "step": 1,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.wtype_timeout_s",
+       "label": "Typing timeout",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 1,
+       "maximum": 60,
+       "step": 0.5,
+       "decimals": 1,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Electron apps",
+     "settings": [
+      {
+       "path": "typing.electron_workaround",
+       "label": "Paste long replacements",
+       "kind": "bool",
+       "help": "Discord, Slack and other Electron apps get Ctrl+V instead of slow keystrokes.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "typing.electron_app_classes",
+       "label": "Electron window classes",
+       "kind": "list",
+       "help": "One window class per line.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "detection",
+   "title": "Speech detection",
+   "subtitle": "When an utterance starts and ends",
+   "groups": [
+    {
+     "title": "Voice activity",
+     "settings": [
+      {
+       "path": "vad.backend",
+       "label": "Detector",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "auto",
+         "Automatic"
+        ],
+        [
+         "silero",
+         "Silero (neural)"
+        ],
+        [
+         "energy",
+         "Energy (loudness)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.min_silence_ms",
+       "label": "Pause that ends an utterance",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 100,
+       "maximum": 5000,
+       "step": 50,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.speculative_silence_ms",
+       "label": "Start final decode after",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 2000,
+       "step": 50,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "Off",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.pre_roll_ms",
+       "label": "Pre-roll",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 2000,
+       "step": 10,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.min_speech_s",
+       "label": "Shortest speech kept",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.0,
+       "maximum": 5.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.max_utterance_s",
+       "label": "Longest utterance",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 5,
+       "maximum": 600,
+       "step": 5,
+       "decimals": 0,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Thresholds",
+     "settings": [
+      {
+       "path": "vad.onset",
+       "label": "Speech onset",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.01,
+       "maximum": 1.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.offset",
+       "label": "Speech offset",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.01,
+       "maximum": 1.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "vad.onset_frames",
+       "label": "Onset frames",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 1,
+       "maximum": 20,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "streaming",
+   "title": "Streaming",
+   "subtitle": "Live re-decoding while you talk",
+   "groups": [
+    {
+     "title": "Live text",
+     "settings": [
+      {
+       "path": "streaming.enabled",
+       "label": "Type while I talk",
+       "kind": "bool",
+       "help": "Off = text appears after each pause.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.infer_interval_s",
+       "label": "Re-decode every (max)",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.1,
+       "maximum": 5.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.min_infer_interval_s",
+       "label": "Re-decode every (min)",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.1,
+       "maximum": 5.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.min_new_audio_s",
+       "label": "New audio per decode",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.05,
+       "maximum": 5.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.tail_confidence_min",
+       "label": "Hold uncertain words below",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.0,
+       "maximum": 1.0,
+       "step": 0.05,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Long speech and pauses",
+     "settings": [
+      {
+       "path": "streaming.max_buffer_s",
+       "label": "Decode window",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 2,
+       "maximum": 30,
+       "step": 0.5,
+       "decimals": 1,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.verify_trims",
+       "label": "Verify buffer cuts",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.audio_context_s",
+       "label": "Pause continuity context",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 10,
+       "step": 0.5,
+       "decimals": 1,
+       "suffix": " s",
+       "special_zero": "Off",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "streaming.hold_period_s",
+       "label": "Hold full stop at a pause",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 30,
+       "step": 0.5,
+       "decimals": 1,
+       "suffix": " s",
+       "special_zero": "Off",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "contextual",
+   "title": "Contextual",
+   "subtitle": "LLM rewrite of each utterance (Ctrl+Alt+D)",
+   "groups": [
+    {
+     "title": "Mode",
+     "settings": [
+      {
+       "path": "contextual.enabled",
+       "label": "Enable contextual dictation",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.profile",
+       "label": "LLM endpoint",
+       "kind": "profile",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.auto_select",
+       "label": "Fall back when the endpoint can't run here",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.stream",
+       "label": "Type the rewrite as it generates",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.screenshot",
+       "label": "Attach a window screenshot",
+       "kind": "choice",
+       "help": "",
+       "choices": [
+        [
+         "off",
+         "Never"
+        ],
+        [
+         "local",
+         "Only for local models"
+        ],
+        [
+         "always",
+         "Always"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.notify",
+       "label": "Show notifications",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Limits",
+     "settings": [
+      {
+       "path": "contextual.timeout_s",
+       "label": "Timeout",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0.5,
+       "maximum": 60,
+       "step": 0.5,
+       "decimals": 1,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.max_output_tokens",
+       "label": "Max output tokens",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 16,
+       "maximum": 32000,
+       "step": 50,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.context_max_chars",
+       "label": "Context size",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 100000,
+       "step": 500,
+       "decimals": 2,
+       "suffix": " chars",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.min_silence_ms",
+       "label": "Pause that ends a message",
+       "kind": "int",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 10000,
+       "step": 100,
+       "decimals": 2,
+       "suffix": " ms",
+       "special_zero": "Same as standard",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "Personal style",
+     "settings": [
+      {
+       "path": "contextual.persona",
+       "label": "About you",
+       "kind": "text",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": "I'm Taz. Casual with friends. Sign work emails 'T'."
+      },
+      {
+       "path": "contextual.vocabulary",
+       "label": "Vocabulary",
+       "kind": "list",
+       "help": "Names and jargon, one per line. Also biases Whisper.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "contextual.app_hints",
+       "label": "Per-app hints",
+       "kind": "map",
+       "help": "One per line: window-class: instruction",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": "vesktop: very casual, emoji fine"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "cloud",
+   "title": "Cloud",
+   "subtitle": "Transcription API for machines without a GPU",
+   "groups": [
+    {
+     "title": "Fallback",
+     "settings": [
+      {
+       "path": "cloud.fallback",
+       "label": "Use the cloud when there is no NVIDIA GPU",
+       "kind": "bool",
+       "help": "Only with an API key. Each finished utterance is uploaded.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "cloud.base_url",
+       "label": "API base URL",
+       "kind": "str",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "cloud.model",
+       "label": "Model",
+       "kind": "str",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "cloud.language",
+       "label": "Language",
+       "kind": "str",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": "auto-detect"
+      },
+      {
+       "path": "cloud.timeout_s",
+       "label": "Timeout",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 1,
+       "maximum": 60,
+       "step": 1,
+       "decimals": 0,
+       "suffix": " s",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    },
+    {
+     "title": "API key",
+     "settings": [
+      {
+       "path": "cloud.api_key_env",
+       "label": "Environment variable",
+       "kind": "str",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
+       "path": "cloud.api_key_file",
+       "label": "Key file",
+       "kind": "str",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "interface",
+   "title": "Interface",
+   "subtitle": "Indicators, sounds and auto-stop",
+   "groups": [
+    {
+     "title": "Feedback",
+     "settings": [
+      {
+       "path": "ui.osd",
+       "label": "Show the dictating pill",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "ui.sound_cues",
+       "label": "Play start/stop sounds",
+       "kind": "bool",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      },
+      {
+       "path": "ui.idle_stop_s",
+       "label": "Auto-stop after silence",
+       "kind": "float",
+       "help": "",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 3600,
+       "step": 15,
+       "decimals": 0,
+       "suffix": " s",
+       "special_zero": "Never",
+       "live": true,
+       "placeholder": ""
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "live_paths": [
+  "hands_free.wake_word",
+  "input_device",
+  "input_device_name",
+  "lexicon.enabled",
+  "lexicon.use_mined",
+  "ui.idle_stop_s",
+  "ui.osd",
+  "ui.osd_x",
+  "ui.osd_y",
+  "ui.sound_cues",
+  "word_fixes"
+ ]
+}

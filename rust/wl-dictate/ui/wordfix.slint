@@ -1,0 +1,120 @@
+import { LineEdit, ComboBox } from "std-widgets.slint";
+import { Theme, Btn } from "widgets.slint";
+
+// "Add word fix": pick a heard word, type what it should be, save.
+export component WordFixDialog inherits Window {
+    title: "Add word fix";
+    preferred-width: 420px;
+    min-width: 380px;
+    background: Theme.bg;
+    default-font-size: 14px;
+    in property <[string]> recent;
+    in-out property <string> heard;
+    in-out property <string> wanted;
+    in property <string> note;
+    callback heard-edited(string);
+    callback save();
+    callback cancel();
+
+    init => {
+        keys.focus();
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 18px;
+            padding-top: 16px;
+            padding-bottom: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: 84px;
+                    text: "Heard";
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.heard;
+                    edited(t) => {
+                        root.heard-edited(t);
+                    }
+                    accepted(t) => {
+                        root.save();
+                    }
+                }
+            }
+
+            if root.recent.length > 1: HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: 84px;
+                    text: "Recent";
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.recent;
+                    selected(v) => {
+                        root.heard = v;
+                        root.heard-edited(v);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: 84px;
+                    text: "Should be";
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.wanted;
+                    placeholder-text: "What it should say";
+                    accepted(t) => {
+                        root.save();
+                    }
+                }
+            }
+
+            Text {
+                text: root.note;
+                wrap: word-wrap;
+                color: Theme.dim;
+                min-height: root.note == "" ? 0px : 18px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Btn {
+                    text: "Cancel";
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+
+                Btn {
+                    text: "Save";
+                    variant: "primary";
+                    clicked => {
+                        root.save();
+                    }
+                }
+            }
+        }
+    }
+}
