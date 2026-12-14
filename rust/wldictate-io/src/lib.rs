@@ -7,6 +7,7 @@ pub mod hypr;
 pub mod kws;
 pub mod notify;
 pub mod render;
+pub mod single_instance;
 pub mod vad;
 pub mod vkbd;
 pub mod wtype;

@@ -9,12 +9,9 @@ lock behind.
 
 from __future__ import annotations
 
-import fcntl
-import os
+from wldictate_native import single_instance_already_running
 
 from .config import APP_NAME, runtime_dir
-
-_held: int | None = None  # fd kept open for the life of the process
 
 
 def lock_path() -> str:
@@ -22,15 +19,7 @@ def lock_path() -> str:
 
 
 def already_running(path: str | None = None) -> bool:
-    """Take the instance lock. True if another process already holds it."""
-    global _held
-    path = path or lock_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        return True
-    _held = fd
-    return False
+    """Take the instance lock. True if another process already holds it.
+    The lock fd stays open for the life of the process.
+    Rust: ``wldictate-io::single_instance``."""
+    return single_instance_already_running(path or lock_path())

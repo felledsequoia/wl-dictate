@@ -24,6 +24,7 @@ mod parakeet;
 mod parakeet_cpp;
 mod phonetic;
 mod render;
+mod single_instance;
 mod streaming;
 mod streaming_host;
 mod textproc;
@@ -67,6 +68,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     streaming::register(m)?;
     textproc::register(m)?;
     wordfix::register(m)?;
+    single_instance::register(m)?;
     transform::register(m)?;
     transform_backend::register(m)?;
     transform_context::register(m)?;
