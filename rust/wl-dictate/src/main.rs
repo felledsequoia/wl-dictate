@@ -35,6 +35,16 @@ Usage:
 /// Exit code for a usage error (Python's `sys.exit(2)`).
 const USAGE_ERROR: u8 = 2;
 
+/// Print-only commands: a closed pipe (`wl-dictate --help | head -1`) ends
+/// the process quietly, like other CLI tools, instead of a `println!` panic.
+/// Not for the tray or worker: they write to child pipes and must survive. [REH]
+fn quiet_sigpipe() {
+    // SAFETY: called before any thread starts; resets one signal disposition.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(first) = args.first() else {
@@ -49,9 +59,16 @@ fn main() -> ExitCode {
         }
         "--settings" => settings::main(),
         "--wordfix-dialog" => settings::wordfix_main(&args[1..]),
-        "--check-models" => check_models::main(&args[1..]),
-        "--devices" => devices::main(),
+        "--check-models" => {
+            quiet_sigpipe();
+            check_models::main(&args[1..])
+        }
+        "--devices" => {
+            quiet_sigpipe();
+            devices::main()
+        }
         "-h" | "--help" => {
+            quiet_sigpipe();
             println!("{HELP}");
             ExitCode::SUCCESS
         }

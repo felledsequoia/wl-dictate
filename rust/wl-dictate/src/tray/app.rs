@@ -77,7 +77,12 @@ impl App {
         }
         hyprland::ensure_binds(view::flag(&self.config, "contextual.enabled"));
         self.devices = mic::devices();
-        match TrayItem::new(self.tx.clone()).spawn() {
+        // At login the bar (the StatusNotifierWatcher) can start after us:
+        // wait for it and register when it appears, instead of giving up. [REH]
+        match TrayItem::new(self.tx.clone())
+            .assume_sni_available(true)
+            .spawn()
+        {
             Ok(h) => self.item = Some(h),
             Err(e) => eprintln!("could not register the tray icon: {e}"),
         }
