@@ -4,7 +4,10 @@ the worker types into the stdout device (``WL_DICTATE_EMIT=stdout``).
 
     uv run python utils/live_session_e2e.py [worker-cmd...] [--mode correcting]
 
-``--engine parakeet-batch`` exercises batch sessions. Default worker: ``python wl_dictate.py --worker``. Prints the commit events
+``--engine parakeet-batch`` exercises batch sessions. ``--stub PORT`` runs
+contextual mode against ``utils/llm_stub.py`` on that port (the stub must
+already be running); ``--idle-unload S`` sets ``model_idle_unload_s``.
+Default worker: ``python wl_dictate.py --worker``. Prints the commit events
 and the reconstructed screen text as JSON. Creates and removes a null sink
 named ``wld_e2e`` (silent: nothing reaches the speakers).
 """
@@ -43,7 +46,35 @@ def screen(stderr_lines: list[str]) -> str:
     return text
 
 
-def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
+def contextual_cfg(port: int, stream: bool = True) -> dict:
+    profile = {
+        "backend": "openai",
+        "base_url": f"http://127.0.0.1:{port}/v1",
+        "model": "stub",
+    }
+    return {
+        "contextual": {
+            "enabled": True,
+            "profile": "stub",
+            "auto_select": False,
+            "profiles": {"stub": profile},
+            "screenshot": "off",
+            "notify": False,
+            "stream": stream,
+        }
+    }
+
+
+def run(
+    cmd: list[str],
+    mode: str,
+    seconds: float | None,
+    engine: str,
+    extra: dict | None = None,
+    start_mode: str = "standard",
+    tail_wait: float = 0.0,
+    pre_wait: float = 0.0,
+) -> dict:
     pcm = np.load(FIXTURE)["pcm"]
     if seconds:
         pcm = pcm[: int(seconds * 16000)]
@@ -58,6 +89,7 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         # PortAudio's ALSA "pulse" device honours PULSE_SOURCE.
         "input_device_name": "pulse",
     }
+    cfg.update(extra or {})
     (home / "wl-dictate" / "config.json").write_text(json.dumps(cfg))
     env = {
         **os.environ,
@@ -102,7 +134,8 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
 
     try:
         wait_for("ready", 120)
-        send({"cmd": "start", "mode": "standard", "device_name": "pulse"})
+        time.sleep(pre_wait)  # e.g. let the idle unload fire first
+        send({"cmd": "start", "mode": start_mode, "device_name": "pulse"})
         wait_for("listening", 30)
         time.sleep(0.5)
         subprocess.run(
@@ -121,8 +154,10 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         time.sleep(3.0)
         send({"cmd": "stop"})
         wait_for("stopped", 60)
+        time.sleep(tail_wait)  # e.g. let the idle unload fire
         send({"cmd": "quit"})
         p.wait(30)
+        events.extend(json.loads(x) for x in stdout if x.startswith("{"))
     finally:
         if p.poll() is None:
             p.kill()
@@ -143,6 +178,9 @@ def main() -> int:
     ap.add_argument("--mode", default="correcting")
     ap.add_argument("--seconds", type=float, default=None)
     ap.add_argument("--engine", default="parakeet")
+    ap.add_argument("--stub", type=int, default=None)
+    ap.add_argument("--no-stream", action="store_true")
+    ap.add_argument("--idle-unload", type=float, default=0.0)
     a = ap.parse_args()
     cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
     if len(cmd) == 1:
@@ -160,7 +198,13 @@ def main() -> int:
         check=True,
     ).stdout.strip()
     try:
-        print(json.dumps(run(cmd, a.mode, a.seconds, a.engine), indent=1))
+        extra: dict = {"model_idle_unload_s": a.idle_unload}
+        start = "standard"
+        if a.stub:
+            extra.update(contextual_cfg(a.stub, not a.no_stream))
+            start = "contextual"
+        out = run(cmd, a.mode, a.seconds, a.engine, extra, start)
+        print(json.dumps(out, indent=1))
     finally:
         subprocess.run(["pactl", "unload-module", mod], check=False)
     return 0

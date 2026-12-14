@@ -26,6 +26,8 @@ pub enum Fail {
 pub struct Done {
     pub code: i64,
     pub stdout: String,
+    /// The undecoded stdout (grim's PNG).
+    pub stdout_raw: Vec<u8>,
     pub stderr: String,
 }
 
@@ -118,6 +120,7 @@ pub fn run(
     Ok(Done {
         code,
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stdout_raw: stdout,
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
 }

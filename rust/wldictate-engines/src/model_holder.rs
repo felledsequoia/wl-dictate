@@ -39,6 +39,10 @@ impl<E> Holder<E> {
         self.inner.as_ref()
     }
 
+    pub fn get_mut(&mut self) -> Option<&mut E> {
+        self.inner.as_mut()
+    }
+
     pub fn last_used(&self) -> f64 {
         self.last_used
     }
