@@ -65,6 +65,17 @@ def contextual_cfg(port: int, stream: bool = True) -> dict:
     }
 
 
+SPEECH_RMS = 200  # int16 units; below this a 20 ms frame counts as silence
+
+
+def speech_end_s(pcm: np.ndarray) -> float:
+    """Seconds into ``pcm`` where the last 20 ms frame above SPEECH_RMS ends."""
+    n = len(pcm) // 320
+    fr = pcm[: n * 320].astype(np.float64).reshape(n, 320)
+    loud = np.nonzero(np.sqrt((fr**2).mean(axis=1)) >= SPEECH_RMS)[0]
+    return float((loud[-1] + 1) * 0.02) if len(loud) else 0.0
+
+
 def run(
     cmd: list[str],
     mode: str,
@@ -116,16 +127,22 @@ def run(
         target=lambda: err.extend(x.rstrip("\n") for x in stderr), daemon=True
     ).start()
 
-    def wait_for(ev: str, timeout: float) -> None:
-        end = time.monotonic() + timeout
+    def pump() -> None:
         for line in stdout:
             if line.startswith("{"):
                 e = json.loads(line)
+                e["_t"] = time.monotonic()
                 events.append(e)
-                if e["ev"] == ev:
-                    return
-            if time.monotonic() > end:
-                break
+
+    pumper = threading.Thread(target=pump, daemon=True)
+    pumper.start()
+
+    def wait_for(ev: str, timeout: float) -> None:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if any(e["ev"] == ev for e in events):
+                return
+            time.sleep(0.005)
         raise RuntimeError(f"no {ev!r} event; got {events[-5:]}")
 
     def send(cmd_: dict) -> None:
@@ -137,7 +154,9 @@ def run(
         time.sleep(pre_wait)  # e.g. let the idle unload fire first
         send({"cmd": "start", "mode": start_mode, "device_name": "pulse"})
         wait_for("listening", 30)
+        n_before = len(events)
         time.sleep(0.5)
+        t_play_start = time.monotonic()
         subprocess.run(
             [
                 "pacat",
@@ -151,18 +170,33 @@ def run(
             input=pcm.astype("<i2").tobytes(),
             check=True,
         )
+        t_play_end = time.monotonic()
         time.sleep(3.0)
+        t_stop = time.monotonic()
         send({"cmd": "stop"})
         wait_for("stopped", 60)
         time.sleep(tail_wait)  # e.g. let the idle unload fire
         send({"cmd": "quit"})
         p.wait(30)
-        events.extend(json.loads(x) for x in stdout if x.startswith("{"))
+        pumper.join(5)  # events after "stopped" (e.g. the idle unload log)
     finally:
         if p.poll() is None:
             p.kill()
     time.sleep(0.2)
+    stopped = next(e["_t"] for e in events if e["ev"] == "stopped")
     return {
+        "timing": {  # seconds on one monotonic clock, relative to play end
+            "speech_end_s": speech_end_s(pcm),
+            "play_s": t_play_end - t_play_start,
+            "speech_end_at": t_play_start - t_play_end + speech_end_s(pcm),
+            "stop_sent": t_stop - t_play_end,
+            "stopped": stopped - t_play_end,
+            "commits": [
+                round(e["_t"] - t_play_end, 3)
+                for e in events[n_before:]
+                if e["ev"] == "commit"
+            ],
+        },
         "commits": [e["text"] for e in events if e["ev"] == "commit"],
         "errors": [e["msg"] for e in events if e["ev"] == "error"],
         "screen": screen(err),

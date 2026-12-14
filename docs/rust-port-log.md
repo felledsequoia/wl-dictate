@@ -509,3 +509,82 @@ every generated input.
   unchanged, so no test rerun. Not verified: systemd unit under a real
   user manager (only `systemd-analyze verify`, which just flagged the
   binary missing), cold start / RSS of the packaged binary.
+- 2026-12-14 (45): final-phase measurement harness (plan step 7.4),
+  `utils/measure_port.py` (+ `measure_worker.py`, `measure_report.py`);
+  `live_session_e2e.py` now timestamps events. Raw numbers:
+  `docs/rust-port-measure.json`. Binary: this branch's `wl-dictate`
+  (`cargo build --release -p wl-dictate`, 42,414,472 bytes), commit
+  bdb219e + harness. RTX 3090 x2, shared machine.
+
+  Commands (all from the worktree):
+  `python3 utils/measure_port.py --rust $TARGET/release/wl-dictate --wait-gpu 2400`
+  (size, cli x7, worker 1 warm-up + 3 boots, decode, e2e) and
+  `... --only e2e --e2e-runs 5` (interleaved rounds);
+  `python3 utils/measure_report.py docs/rust-port-measure.json`.
+
+  | | Python source | Python PyInstaller | Rust |
+  |---|---|---|---|
+  | Binary (MiB) | n/a | 93.5 | 40.4 |
+  | Install: code / venv (MiB) | 2.2 / 1065 | (in binary) | (in binary) |
+  | --help median (s) | 0.052 | 1.479 | 0.002 |
+  | --check-models --json median (s) | 0.135 | 2.464 | 0.053 |
+  | Worker ready median (s) | 7.465 | 9.363 | 8.76 |
+  | Worker RSS at ready (MiB) | 1429.8 | 1429.1 | 1351.5 |
+  | Worker idle CPU 10 s (%) | 0.1 | 0.2 | 0.1 |
+  | E2E speech end to last commit, median (s) | 0.84 | 0.84 | 0.84 |
+  | E2E stop to stopped, median (s) | 0.03 | 0.04 | 0.04 |
+
+  | Decode (GPU 1) | ref (onnx-asr, Python) | native (Rust engine) |
+  |---|---|---|
+  | 2 s window p50 / p95 (ms) | 32.2 / 51.0 | 28.3 / 45.7 |
+  | 5 s window p50 / p95 (ms) | 65.9 / 99.6 | 44.8 / 82.7 |
+  | 10 s window p50 / p95 (ms) | 107.1 / 132.8 | 69.2 / 112.5 |
+  | 20 s window p50 / p95 (ms) | 184.0 / 221.9 | 123.4 / 180.1 |
+  | per-clip p50 / p95 (ms), 320 clips | 162.7 / 336.0 | 169.0 / 337.8 |
+  | WER | 2.363 % | 2.363 % |
+
+  How to read it:
+  - Python source = `.venv/bin/python wl_dictate.py`; PyInstaller =
+    `dist/wl-dictate` (v1.8.0 build in the main checkout); Rust = this
+    binary. Decode "ref" is the pre-port onnx-asr Python
+    (`tests/py_reference`), "native" is the Rust engine crate the binary
+    links, run through PyO3 by `utils/bench_parakeet_port.py` (1 fresh
+    process each, GPU 1). The binary has no file-decode CLI, so the decode
+    row is the engine, not the binary. Both Python worker rows already
+    decode in Rust (PyO3), which is why worker RSS, ready time and e2e are
+    close for all three.
+  - Worker: temp `XDG_CONFIG_HOME` config (parakeet, wake word off,
+    persistent capture off), `CUDA_VISIBLE_DEVICES=1`; ready = first
+    `{"ev":"ready"}` after spawn, median of 3 boots after one discarded
+    boot; RSS = VmRSS summed over the process tree 2 s after ready; idle
+    CPU = utime+stime delta over the next 10 s. Per-boot ready times
+    (s): Python source 7.5/5.7/8.3, PyInstaller 11.7/7.7/9.4, Rust
+    8.0/8.8/9.0. Ready time is dominated by model load + CUDA warm-up, so
+    Rust is not faster here (7.5 vs 8.8 s median; spread is larger than the
+    gap).
+  - E2E: 20 s of `tests/fixtures/replay/correcting_trim.npz` played in
+    real time into a PipeWire null sink, `WL_DICTATE_EMIT=stdout`;
+    speech end = last 20 ms frame with RMS >= 200 (18.18 s), commit time
+    from the worker's stdout `commit` event. Last commit arrives 0.84 s
+    after speech end for all three (5 rounds each, interleaved; one
+    PyInstaller round 0.87 s, one Python-source round 0.90 s). The
+    figure is mostly the live session's endpoint wait, not decode.
+    pacat buffering adds ~0.1 s of uncertainty.
+  - Context: 1-min load average 8-19 (other agents building/benchmarking
+    on the box). CLI timings come from the second full
+    run (1-min load 10.8 at start); the first attempt under load 46 gave
+    `--help` 15 s for the PyInstaller binary and was discarded as
+    uncontrolled. GPU 1 was idle (0-1 %, 22 MiB, 3 samples) at the start
+    of the full run and at the e2e start; it was busy again (other jobs)
+    when sampled after the full run (`gpu_after`), so decode p95 and the
+    WER-run timings could have seen contention late in the run. WER is
+    unaffected.
+  - Findings: Rust binary is 40.4 MiB (plan estimate 20-35 MB, missed);
+    CLI start 2 ms / 53 ms vs 1.48 s / 2.46 s for the PyInstaller binary
+    and 52 ms / 135 ms for Python source; worker RSS 1352 vs 1430 MiB;
+    idle CPU 0.1 % for all; WER 2.363 % identical.
+  - Not verified: tray RSS and toggle latency (tray not ported; the
+    `--tray CMD` hook in `measure_worker.tray_bench` exists but is
+    untested); idle CPU/RSS with `persistent_capture` on (benchmark config
+    turns it off); Whisper engine; AMD/Vulkan decode; a decode run through
+    the binary itself (needs a file-decode entry point).
