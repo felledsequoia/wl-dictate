@@ -5821,6 +5821,7 @@ name = "wldictate-core"
 version = "1.8.0"
 dependencies = [
  "fancy-regex",
+ "serde_json",
  "unicode-general-category",
  "unicode-normalization",
 ]
