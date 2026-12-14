@@ -5,7 +5,10 @@ use std::path::Path;
 
 use wldictate_core::config::raw::{Map, Raw, get};
 
-use super::extras::{BACKENDS, PROFILE_FIELDS, Profiles, key_status, write_key_file};
+use super::extras::{
+    BACKENDS, PROFILE_FIELDS, Profiles, effective_words_path, ensure_words_file, key_status,
+    words_file_status, write_key_file,
+};
 use super::fields::{Choice, Field, Val};
 use super::model::{changed_paths, get_path, needs_worker_restart, set_path};
 use super::save::{Saved, persist, problems};
@@ -26,6 +29,12 @@ const X_KEY: usize = 7;
 const X_STORE: usize = 8; // "Store key", the key row's button
 const X_OPEN: usize = 9; // config file
 const X_LOG: usize = 10; // worker log
+// The words-file row: its buttons press `X_LEX_OPEN`, `+ 1` and `+ 2`.
+const X_LEX_OPEN: usize = 11;
+const X_LEX_BROWSE: usize = 12;
+const X_LEX_RESET: usize = 13;
+const LEX_PATH: &str = "lexicon.mined_path";
+const LEX_SWITCH: &str = "lexicon.use_mined";
 
 /// Runtime options for the device and GPU pickers.
 #[derive(Debug, Clone, Default)]
@@ -50,6 +59,8 @@ pub enum Effect {
     Rebuild,
     /// Open this path with the desktop's handler.
     Open(String),
+    /// Pick a words file (the portal dialog); starts in this folder.
+    Browse(String),
     /// Ask for a new endpoint name (Python's `QInputDialog`).
     AskName,
 }
@@ -69,6 +80,8 @@ pub struct Form {
     prof: Profiles,
     key_input: String,
     key_note: String,
+    /// Why the words file could not be created, shown under the row.
+    lex_note: String,
     files: Files,
 }
 
@@ -114,6 +127,7 @@ impl Form {
             prof: Profiles::default(),
             key_input: String::new(),
             key_note: String::new(),
+            lex_note: String::new(),
             files,
         };
         form.load(&original);

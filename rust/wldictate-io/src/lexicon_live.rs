@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use wldictate_core::config::normalize;
-use wldictate_core::config::raw::{Key, Map, Raw};
+use wldictate_core::config::raw::{Key, Map, Raw, get};
 use wldictate_core::lexicon_live::{PROTECT_RANK, SPAN_RANK, common_words, mined_entries};
 use wldictate_core::pyjson::{Json, loads};
 
@@ -28,7 +28,35 @@ pub fn lexicon_path() -> PathBuf {
     base.join("wl-dictate").join("lexicon.txt")
 }
 
-/// The mined words; empty when the file cannot be read.
+/// `~` and `~/...` expanded (`os.path.expanduser` for the forms the config uses).
+pub fn expand_user(path: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+    match (path, home) {
+        ("~", Some(home)) => PathBuf::from(home),
+        (p, Some(home)) if p.starts_with("~/") => PathBuf::from(home).join(&p[2..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// The mined file a config asks for: `lexicon.mined_path` (`~` expanded),
+/// or the standard [`lexicon_path`] when that is empty or not a string.
+pub fn mined_file(cfg: &Map) -> PathBuf {
+    let set = match get(cfg, "lexicon") {
+        Some(Raw::Map(l)) => match get(l, "mined_path") {
+            Some(Raw::Str(s)) => s.trim().to_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    if set.is_empty() {
+        lexicon_path()
+    } else {
+        expand_user(&set)
+    }
+}
+
+/// The mined words; empty (with a warning on stderr, which is the worker
+/// log) when the file is missing or cannot be read.
 pub fn read_mined(path: &Path) -> Result<Vec<String>, MinedDecodeError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(mined_entries(&text)),
@@ -36,7 +64,18 @@ pub fn read_mined(path: &Path) -> Result<Vec<String>, MinedDecodeError> {
             "{}: not valid UTF-8",
             path.display()
         ))),
-        Err(_) => Ok(vec![]),
+        Err(e) => {
+            let why = if e.kind() == io::ErrorKind::NotFound {
+                "file not found".to_owned()
+            } else {
+                e.to_string()
+            };
+            eprintln!(
+                "WARNING: lexicon: mined words file {}: {why}; skipping it",
+                path.display()
+            );
+            Ok(vec![])
+        }
     }
 }
 
@@ -92,7 +131,8 @@ pub fn mtime(path: &Path) -> f64 {
     std::fs::metadata(path).map_or(0.0, |m| m.mtime() as f64 + m.mtime_nsec() as f64 * 1e-9)
 }
 
-type Stamp = (String, f64, f64);
+/// (config path, config mtime, mined file the config asked for, its mtime).
+type Stamp = (String, f64, PathBuf, f64);
 
 /// The reload cache. `T` is the built fixes object (the host's handle).
 ///
@@ -110,28 +150,33 @@ impl<T> Live<T> {
         }
     }
 
-    fn current(&self, stamp: &Stamp) -> (bool, Arc<T>) {
+    fn current(&self) -> (Option<Stamp>, Arc<T>) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        (state.0.as_ref() == Some(stamp), state.1.clone())
+        (state.0.clone(), state.1.clone())
     }
 
     /// The fixes for the config at `path`, rebuilt with `build` when the
-    /// config or mined file changed. A missing, unreadable or broken config
-    /// keeps the last build; a `build` error is returned and retried next time.
+    /// config or the mined file it names changed (so a new
+    /// `lexicon.mined_path` or an edit of that file applies on the next
+    /// call). A missing, unreadable or broken config keeps the last build;
+    /// a `build` error is returned and retried next time.
     pub fn get<E>(
         &self,
         path: &str,
         build: impl FnOnce(&Map) -> Result<T, E>,
     ) -> Result<Arc<T>, E> {
         let p = Path::new(path);
-        let stamp = (path.to_owned(), mtime(p), mtime(&lexicon_path()));
-        let (same, last) = self.current(&stamp);
-        if stamp.1 == 0.0 || same {
+        let cfg_mtime = mtime(p);
+        let (old, last) = self.current();
+        let unchanged = |s: &Stamp| s.0 == path && s.1 == cfg_mtime && mtime(&s.2) == s.3;
+        if cfg_mtime == 0.0 || old.as_ref().is_some_and(unchanged) {
             return Ok(last);
         }
         let Some(cfg) = load_config(p) else {
             return Ok(last);
         };
+        let mined = mined_file(&cfg);
+        let stamp = (path.to_owned(), cfg_mtime, mined.clone(), mtime(&mined));
         let built = Arc::new(build(&cfg)?);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         *state = (Some(stamp), built.clone());
@@ -163,6 +208,82 @@ mod tests {
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(get(&live).map(|v| *v), Ok(1));
         assert_eq!(get(&live).map(|v| *v), Ok(1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wld-lex-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn mined_file_uses_the_config_path() {
+        let cfg = |p: &str| {
+            let mut c = wldictate_core::config::defaults::config();
+            let lex = wldictate_core::config::raw::section(&mut c, "lexicon");
+            wldictate_core::config::raw::set(lex, "mined_path", Raw::str(p));
+            c
+        };
+        assert_eq!(mined_file(&cfg("")), lexicon_path());
+        assert_eq!(mined_file(&cfg("  ")), lexicon_path());
+        assert_eq!(mined_file(&cfg("/x/w.txt")), PathBuf::from("/x/w.txt"));
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(mined_file(&cfg("~/w.txt")), home.join("w.txt"));
+        assert_eq!(mined_file(&Map::new()), lexicon_path());
+    }
+
+    #[test]
+    fn reader_reads_a_custom_file_and_survives_a_missing_one() {
+        let dir = tmpdir("read");
+        let file = dir.join("mine.txt");
+        std::fs::write(&file, "Liedenbrock\n\n  \nHyprland\n").unwrap();
+        assert_eq!(
+            read_mined(&file),
+            Ok(vec!["Liedenbrock".into(), "Hyprland".into()])
+        );
+        assert_eq!(read_mined(&dir.join("absent.txt")), Ok(vec![]));
+        assert_eq!(read_mined(&dir), Ok(vec![])); // a directory: warn, no crash
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert!(read_mined(&file).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rebuilds_when_the_path_or_the_file_changes() {
+        let dir = tmpdir("live");
+        let (cfg, a, b) = (
+            dir.join("config.json"),
+            dir.join("a.txt"),
+            dir.join("b.txt"),
+        );
+        let write_cfg = |p: &Path| {
+            let json = format!(
+                "{{\"lexicon\": {{\"mined_path\": {:?}}}}}",
+                p.to_str().unwrap()
+            );
+            std::fs::write(&cfg, json).unwrap();
+        };
+        let live = Live::new(Vec::<String>::new());
+        let get = |live: &Live<Vec<String>>| {
+            live.get(cfg.to_str().unwrap(), |c| {
+                read_mined(&mined_file(c)).map_err(|_| ())
+            })
+            .map(|v| (*v).clone())
+        };
+        std::fs::write(&a, "alpha\n").unwrap();
+        std::fs::write(&b, "beta\n").unwrap();
+        write_cfg(&a);
+        assert_eq!(get(&live), Ok(vec!["alpha".to_owned()]));
+        // Same config, the named file edited (mtime must move).
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&a, "alpha\ngamma\n").unwrap();
+        assert_eq!(get(&live), Ok(vec!["alpha".to_owned(), "gamma".to_owned()]));
+        // The path changes.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_cfg(&b);
+        assert_eq!(get(&live), Ok(vec!["beta".to_owned()]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

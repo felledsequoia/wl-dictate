@@ -2,7 +2,7 @@ import { LineEdit, TextEdit, ComboBox } from "std-widgets.slint";
 import { Theme, Btn, Switch, DropButton } from "widgets.slint";
 
 // One row of a card. `kind` is one of: bool number line choice combo text
-// button linebutton note. `id` addresses the Rust-side binding.
+// button file linebutton note. `id` addresses the Rust-side binding.
 export struct Row {
     id: int,
     kind: string,
@@ -205,6 +205,30 @@ component SettingRow inherits VerticalLayout {
                 model: root.r.choices;
                 picked-at(i) => {
                     root.chosen(root.r.id, i);
+                }
+            }
+        }
+        if root.r.kind == "file": HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            Btn {
+                text: "Open";
+                clicked => {
+                    root.pressed(root.r.id);
+                }
+            }
+
+            Btn {
+                text: "Browse…";
+                clicked => {
+                    root.pressed(root.r.id + 1);
+                }
+            }
+
+            Btn {
+                text: "Reset";
+                clicked => {
+                    root.pressed(root.r.id + 2);
                 }
             }
         }

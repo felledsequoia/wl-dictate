@@ -34,6 +34,8 @@ pub enum Kind {
     Gpu,
     /// Word fixes, `a -> b` lines.
     Fixes,
+    /// A file path with Open / Browse / Reset buttons.
+    File,
 }
 
 /// One editable value.
@@ -144,6 +146,7 @@ mod tests {
             Kind::Profile => "profile",
             Kind::Gpu => "gpu",
             Kind::Fixes => "fixes",
+            Kind::File => "file",
         }
     }
 

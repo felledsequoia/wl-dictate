@@ -216,6 +216,8 @@ pub fn config() -> Map {
             Raw::Map(map(vec![
                 ("enabled", b(false)),
                 ("use_mined", b(true)),
+                // Empty: the standard `$XDG_DATA_HOME/wl-dictate/lexicon.txt`.
+                ("mined_path", s("")),
                 ("words", Raw::List(vec![])),
             ])),
         ),

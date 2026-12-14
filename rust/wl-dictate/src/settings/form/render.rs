@@ -28,7 +28,11 @@ impl Form {
         for g in page.groups {
             let mut rows = Vec::new();
             for _ in g.settings {
-                rows.push(field_row(next, &self.fields[next]));
+                let f = &self.fields[next];
+                rows.push(match f.s.kind {
+                    Kind::File => self.words_file_row(f),
+                    _ => field_row(next, f),
+                });
                 next += 1;
             }
             out.push(GroupView {
@@ -38,6 +42,16 @@ impl Form {
             });
         }
         out
+    }
+
+    /// The words-file row: the path in use, how many words it holds, and
+    /// the Open / Browse / Reset buttons (ids `X_LEX_OPEN` + 0..3).
+    fn words_file_row(&self, f: &Field) -> RowView {
+        let mut help = words_file_status(f.text());
+        if !self.lex_note.is_empty() {
+            help = format!("{help}\n{}", self.lex_note);
+        }
+        RowView::new(self.xid(X_LEX_OPEN), "file", f.s.label).help(&help)
     }
 
     fn endpoint_group(&self) -> GroupView {
@@ -128,7 +142,7 @@ fn field_row(id: usize, f: &Field) -> RowView {
             row
         }
         Kind::Text | Kind::List | Kind::Map | Kind::Fixes => row.text(f.text()).with_kind("text"),
-        Kind::Str => row.text(f.text()),
+        Kind::Str | Kind::File => row.text(f.text()),
     }
 }
 

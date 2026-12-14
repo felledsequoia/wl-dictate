@@ -5814,6 +5814,7 @@ dependencies = [
  "wldictate-core",
  "wldictate-engines",
  "wldictate-io",
+ "zbus 5.19.0",
 ]
 
 [[package]]
