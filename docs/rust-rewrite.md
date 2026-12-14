@@ -87,7 +87,7 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `wl_dictate.py` | 81 | CLI: tray, `--worker`, `--toggle`, `--devices`, `--check-models` | `main.rs` with a small hand-written argument match. Keep every flag. |
+| `wl_dictate.py` | 81 | CLI: tray, `--worker`, `--toggle`, `--devices`, `--check-models` | **In progress** (TBD): `rust/wl-dictate` binary (2.7 MB). `--help`, unknown option, `--toggle*`/`--hold-*`, `--devices`, `--check-models` (report, `--json`, `--pick-model`, argparse errors) done with identical output and exit codes; `--help` 1.0 ms vs 1357 ms for the one-file binary. `--worker` and the tray print "not ported" (exit 2) until done. |
 | `toggle.py` | 45 | sends a verb to the tray socket | **Done:** `rust/wl-dictate-toggle`, 337 KB, std only, 1 ms. |
 | `single_instance.py` | 27 | one tray per session (file lock) | **Done** (77a0239): `wldictate-io::single_instance`, `flock` via `rustix` on the same lock file; OS errors raise the same OSError subclasses with errno. |
 | `ipc.py` | 132 | JSON-lines protocol tray <-> worker | **Done** (bc18365): `wldictate-core::ipc` on `wldictate-core::pyjson`, a JSON reader/writer with Python `json` semantics (NaN/Infinity, big ints, last duplicate key wins, 4300-digit int limit, deep nesting raises RecursionError, `ensure_ascii` output). |

@@ -1551,6 +1551,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wl-dictate"
+version = "1.8.0"
+dependencies = [
+ "rustix",
+ "wldictate-core",
+ "wldictate-engines",
+ "wldictate-io",
+]
+
+[[package]]
 name = "wldictate-core"
 version = "1.8.0"
 dependencies = [

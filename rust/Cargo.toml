@@ -3,7 +3,7 @@
 # Hyprland binds point at rust/wl-dictate-toggle/target/release/.
 [workspace]
 resolver = "3"
-members = ["wldictate-core", "wldictate-io", "wldictate-engines", "wldictate-py"]
+members = ["wldictate-core", "wldictate-io", "wldictate-engines", "wldictate-py", "wl-dictate"]
 exclude = ["wl-dictate-toggle"]
 
 [workspace.package]

@@ -1,0 +1,17 @@
+[package]
+name = "wl-dictate"
+description = "wl-dictate: tray, dictation worker and CLI in one program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wl-dictate"
+path = "src/main.rs"
+
+[dependencies]
+rustix.workspace = true
+wldictate-core.workspace = true
+wldictate-io.workspace = true
+wldictate-engines.workspace = true
