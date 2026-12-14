@@ -86,9 +86,4 @@ def test_boot_events_match(tmp_path, name):
     (cfg_dir / "config.json").write_text(json.dumps(cfg))
     py = _events([sys.executable, str(ROOT / "wl_dictate.py"), "--worker"], tmp_path)
     rs = _events([str(RUST), "--worker"], tmp_path)
-    # The one documented difference: a start command (sessions not ported).
-    assert [
-        e
-        for e in rs
-        if e.get("msg") != "dictation sessions are not available in the Rust worker yet"
-    ] == py
+    assert rs == py

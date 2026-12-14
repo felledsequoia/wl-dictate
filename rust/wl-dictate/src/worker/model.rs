@@ -63,6 +63,12 @@ impl Model {
         }
     }
 
+    /// The live engine may stream interim decodes through this model
+    /// (the cloud API decodes finals only: each request costs money).
+    pub fn live_decodes(&self) -> bool {
+        !matches!(self, Model::Cloud(_))
+    }
+
     /// Words of one decode of `audio` (a retry variant).
     fn words(&mut self, audio: &[f32]) -> Result<Vec<Word>, String> {
         match self {

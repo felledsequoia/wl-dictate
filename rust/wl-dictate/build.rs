@@ -57,6 +57,14 @@ fn main() {
         println!("cargo:rerun-if-changed={}", p.display());
         hashed.push(p);
     }
+    for rel in [
+        "../../wldictate/assets/silero_vad_v6.onnx",
+        "../../wldictate/data/common_words.txt",
+    ] {
+        let p = manifest.join(rel);
+        println!("cargo:rerun-if-changed={}", p.display());
+        hashed.push(p);
+    }
     println!("cargo:rustc-env=WLD_ORT_LIB={}", lib.display());
     println!("cargo:rustc-env=WLD_ORT_SHARED={}", shared.display());
     println!("cargo:rustc-env=WLD_ASSET_HASH={:016x}", fnv(&hashed));

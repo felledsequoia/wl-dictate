@@ -1,0 +1,152 @@
+//! `subprocess.run(argv, input=..., env=..., timeout=..., capture_output=True)`
+//! for the typing helpers (wtype, wl-copy, wl-paste, hyprctl).
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use wldictate_core::pycompat::py_repr;
+use wldictate_engines::http::fmt_g;
+use wldictate_io::vkbd::py_oserror;
+
+const POLL: Duration = Duration::from_millis(2);
+
+/// Why a command did not finish; each carries Python's exception text.
+#[derive(Debug)]
+pub enum Fail {
+    Timeout(String),
+    NotFound(String),
+    Os(String),
+}
+
+/// A finished command: exit code, stdout, stderr (lossy UTF-8).
+pub struct Done {
+    pub code: i64,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn argv_repr(argv: &[String]) -> String {
+    let items: Vec<String> = argv.iter().map(|a| py_repr(a)).collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn reader(mut r: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = r.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Run `argv` with `env` (replacing the environment), `input` on stdin.
+pub fn run(
+    argv: &[String],
+    input: Option<&str>,
+    env: &HashMap<String, String>,
+    timeout_s: f64,
+) -> Result<Done, Fail> {
+    let (prog, args) = argv.split_first().expect("non-empty argv");
+    let spawned = Command::new(prog)
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Fail::NotFound(format!(
+                "{}: {}",
+                py_oserror(&e),
+                py_repr(prog)
+            )));
+        }
+        Err(e) => return Err(Fail::Os(py_oserror(&e))),
+    };
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        let text = text.to_owned();
+        thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes()); // closes on drop
+        });
+    }
+    let out = reader(child.stdout.take().expect("piped"));
+    let err = reader(child.stderr.take().expect("piped"));
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
+    let timed_out = || {
+        Fail::Timeout(format!(
+            "Command '{}' timed out after {} seconds",
+            argv_repr(argv),
+            fmt_g(timeout_s)
+        ))
+    };
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(timed_out());
+            }
+            Err(e) => return Err(Fail::Os(py_oserror(&e))),
+        }
+    };
+    // A daemonizing child (wl-copy) may keep the pipes open: never wait
+    // past the deadline for them.
+    let left = || deadline.saturating_duration_since(Instant::now()).max(POLL);
+    let stdout = out.recv_timeout(left()).unwrap_or_default();
+    let stderr = err.recv_timeout(left()).unwrap_or_default();
+    let code = status.code().map_or_else(
+        || {
+            use std::os::unix::process::ExitStatusExt;
+            -i64::from(status.signal().unwrap_or(0))
+        },
+        i64::from,
+    );
+    Ok(Done {
+        code,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> HashMap<String, String> {
+        std::env::vars().collect()
+    }
+
+    #[test]
+    fn runs_with_input_and_reports_failures() {
+        let argv = ["cat".to_owned()];
+        let d = run(&argv, Some("héllo"), &env(), 5.0).unwrap();
+        assert_eq!((d.code, d.stdout.as_str()), (0, "héllo"));
+        let argv = ["sleep".to_owned(), "5".to_owned()];
+        assert!(matches!(
+            run(&argv, None, &env(), 0.05),
+            Err(Fail::Timeout(_))
+        ));
+        let argv = ["wld-no-such-program".to_owned()];
+        match run(&argv, None, &env(), 1.0) {
+            Err(Fail::NotFound(m)) => assert_eq!(
+                m,
+                "[Errno 2] No such file or directory: 'wld-no-such-program'"
+            ),
+            _ => panic!("expected NotFound"),
+        }
+    }
+}

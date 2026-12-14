@@ -1,0 +1,168 @@
+"""End-to-end live session through a real audio path: a recorded fixture
+is played into a PipeWire null sink whose monitor is the worker's mic, and
+the worker types into the stdout device (``WL_DICTATE_EMIT=stdout``).
+
+    uv run python utils/live_session_e2e.py [worker-cmd...] [--mode correcting]
+
+Default worker: ``python wl_dictate.py --worker``. Prints the commit events
+and the reconstructed screen text as JSON. Creates and removes a null sink
+named ``wld_e2e`` (silent: nothing reaches the speakers).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+SINK = "wld_e2e"
+FIXTURE = ROOT / "tests" / "fixtures" / "replay" / "correcting_trim.npz"
+REWRITE = re.compile(r"^\[rewrite\] -(\d+) \+(.*)$")
+EMIT = re.compile(r"^\[emit\] (.*)$")
+
+
+def screen(stderr_lines: list[str]) -> str:
+    text = ""
+    for line in stderr_lines:
+        if m := REWRITE.match(line):
+            n = int(m.group(1))
+            text = (text[:-n] if n else text) + ast.literal_eval(m.group(2))
+        elif m := EMIT.match(line):
+            text += ast.literal_eval(m.group(1))
+    return text
+
+
+def run(cmd: list[str], mode: str, seconds: float | None) -> dict:
+    pcm = np.load(FIXTURE)["pcm"]
+    if seconds:
+        pcm = pcm[: int(seconds * 16000)]
+    home = Path(tempfile.mkdtemp(prefix="wld-e2e-"))
+    (home / "wl-dictate").mkdir()
+    cfg = {
+        "typing": {"mode": mode},
+        "hands_free": {"wake_word": False},
+        "contextual": {"enabled": False},
+        "audio": {"persistent_capture": False},
+        # PortAudio's ALSA "pulse" device honours PULSE_SOURCE.
+        "input_device_name": "pulse",
+    }
+    (home / "wl-dictate" / "config.json").write_text(json.dumps(cfg))
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(home),
+        "WL_DICTATE_EMIT": "stdout",
+        "WL_DICTATE_NO_AUTOSELECT": "1",
+        "HF_HUB_OFFLINE": "1",
+        "PULSE_SOURCE": f"{SINK}.monitor",
+        "PIPEWIRE_NODE": f"{SINK}.monitor",
+    }
+    p = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert p.stdin and p.stdout and p.stderr
+    stdin, stdout, stderr = p.stdin, p.stdout, p.stderr
+    events: list[dict] = []
+    err: list[str] = []
+    threading.Thread(
+        target=lambda: err.extend(x.rstrip("\n") for x in stderr), daemon=True
+    ).start()
+
+    def wait_for(ev: str, timeout: float) -> None:
+        end = time.monotonic() + timeout
+        for line in stdout:
+            if line.startswith("{"):
+                e = json.loads(line)
+                events.append(e)
+                if e["ev"] == ev:
+                    return
+            if time.monotonic() > end:
+                break
+        raise RuntimeError(f"no {ev!r} event; got {events[-5:]}")
+
+    def send(cmd_: dict) -> None:
+        stdin.write(json.dumps(cmd_) + "\n")
+        stdin.flush()
+
+    try:
+        wait_for("ready", 120)
+        send({"cmd": "start", "mode": "standard", "device_name": "pulse"})
+        wait_for("listening", 30)
+        time.sleep(0.5)
+        subprocess.run(
+            [
+                "pacat",
+                "--playback",
+                f"--device={SINK}",
+                "--rate=16000",
+                "--channels=1",
+                "--format=s16le",
+                "--latency-msec=20",
+            ],
+            input=pcm.astype("<i2").tobytes(),
+            check=True,
+        )
+        time.sleep(3.0)
+        send({"cmd": "stop"})
+        wait_for("stopped", 60)
+        send({"cmd": "quit"})
+        p.wait(30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    time.sleep(0.2)
+    return {
+        "commits": [e["text"] for e in events if e["ev"] == "commit"],
+        "errors": [e["msg"] for e in events if e["ev"] == "error"],
+        "screen": screen(err),
+        "stderr": err[-15:],
+        "exit": p.returncode,
+        "log": [e.get("msg", e["ev"]) for e in events],
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", nargs="*")
+    ap.add_argument("--mode", default="correcting")
+    ap.add_argument("--seconds", type=float, default=None)
+    a = ap.parse_args()
+    cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
+    if len(cmd) == 1:
+        cmd.append("--worker")
+    mod = subprocess.run(
+        [
+            "pactl",
+            "load-module",
+            "module-null-sink",
+            f"sink_name={SINK}",
+            "sink_properties=device.description=wld-e2e",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    try:
+        print(json.dumps(run(cmd, a.mode, a.seconds), indent=1))
+    finally:
+        subprocess.run(["pactl", "unload-module", mod], check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

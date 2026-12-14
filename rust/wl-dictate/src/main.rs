@@ -2,7 +2,7 @@
 //! (port of `wl_dictate.py`; plan step 7 in `docs/rust-rewrite.md`).
 //!
 //! Every flag of the Python entry point is kept, with the same output and
-//! exit codes. The tray is not ported yet and the worker only boots: until they are,
+//! exit codes. The tray is not ported yet and the worker runs live sessions only: until they are,
 //! the Python program stays the one the service runs.
 
 mod assets;

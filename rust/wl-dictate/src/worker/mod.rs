@@ -4,12 +4,17 @@
 //! `wldictate-core::worker::run`; this module supplies the objects.
 //!
 //! Ported so far: startup (config, GPU pin, contextual profile pick, engine
-//! load + warmup, mic pre-open) and the command loop. Dictation sessions,
-//! hands-free wake word, idle model unload and Whisper are not: a start
-//! command reports an error.
+//! load + warmup, mic pre-open), the command loop and live (streaming)
+//! sessions in standard mode. Not yet: the parakeet-batch engine,
+//! contextual transforms, hands-free wake word / stop phrase, idle model
+//! unload and Whisper.
 
+mod emit;
+mod live;
 mod load;
 mod model;
+mod proc;
+mod render;
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -17,7 +22,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use wldictate_core::config::raw::{Map, Raw};
 use wldictate_core::ipc::{self, Command, Device};
@@ -38,7 +44,10 @@ pub const NOTIFY_TITLE: &str = "Dictation Tool";
 pub const NOTIFY_MS: u32 = 3000;
 /// `hardware._AUTOSELECT_ENV`: "1" turns the contextual profile pick off.
 const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
-const NOT_PORTED: &str = "dictation sessions are not available in the Rust worker yet";
+const BATCH_NOT_PORTED: &str = "the parakeet-batch engine is not available in the Rust worker yet";
+const CONTEXTUAL_NOT_PORTED: &str = "not available in the Rust worker yet";
+/// Poll step while joining a session thread.
+const JOIN_POLL: Duration = Duration::from_millis(10);
 
 /// parakeet.cpp + Vulkan was loaded: skip C++ static teardown at exit
 /// (ggml's Vulkan cleanup segfaults).
@@ -62,8 +71,12 @@ impl Out {
     }
 }
 
-/// The mic stream the capture manager owns.
-pub struct Mic(Capture);
+/// The mic stream the capture manager owns (shared with the session).
+pub struct Mic(pub Arc<Capture>);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 impl CaptureT for Mic {
     type Err = String;
@@ -90,7 +103,7 @@ impl CaptureT for Mic {
 fn open_capture(device: &Option<i32>) -> Result<Mic, String> {
     let c = Capture::new(*device);
     c.start()?;
-    Ok(Mic(c))
+    Ok(Mic(Arc::new(c)))
 }
 
 /// A command's device as `int | None` (a bool counts as 0/1).
@@ -140,8 +153,10 @@ struct Run {
     cfg: Map,
     warnings: Vec<String>,
     out: Out,
-    model: Option<Model>,
-    captures: CaptureManager<Mic>,
+    model: Option<Arc<Mutex<Model>>>,
+    captures: Arc<Mutex<CaptureManager<Mic>>>,
+    stop: Arc<AtomicBool>,
+    session: Option<JoinHandle<()>>,
     mic: (Option<i32>, Option<String>),
     commands: Option<Receiver<Option<Command>>>,
 }
@@ -158,7 +173,9 @@ impl Run {
             warnings,
             out: Out::default(),
             model: None,
-            captures: CaptureManager::new(persistent),
+            captures: Arc::new(Mutex::new(CaptureManager::new(persistent))),
+            stop: Arc::default(),
+            session: None,
             mic,
             commands: None,
         }
@@ -228,7 +245,7 @@ impl Boot for Run {
     fn load_engine(&mut self) -> Result<Option<String>, String> {
         let out = self.out.clone();
         let (m, engine) = load::load_engine(&mut load::Host::new(&self.cfg, &out))?;
-        self.model = m;
+        self.model = m.map(|m| Arc::new(Mutex::new(m)));
         Ok(self.model.is_some().then_some(engine))
     }
     fn set_engine(&mut self, engine: &str) -> Result<(), String> {
@@ -259,8 +276,7 @@ impl Boot for Run {
             return Ok(false);
         }
         let (device, name) = self.mic.clone();
-        self.captures
-            .acquire(&device, name.as_deref(), true, open_capture)?;
+        lock(&self.captures).acquire(&device, name.as_deref(), true, open_capture)?;
         Ok(true)
     }
     fn start_inputs(&mut self) -> Result<(), String> {
@@ -318,7 +334,7 @@ impl Worker for Run {
         })
     }
     fn session_running(&mut self) -> Result<bool, String> {
-        Ok(false)
+        Ok(self.session.as_ref().is_some_and(|t| !t.is_finished()))
     }
     fn idle(&mut self) -> Result<(), String> {
         Ok(())
@@ -327,16 +343,31 @@ impl Worker for Run {
         Ok(())
     }
     fn has_session(&mut self) -> Result<bool, String> {
-        Ok(false)
+        Ok(self.session.is_some())
     }
-    fn stop_and_join(&mut self, _timeout: f64) -> Result<bool, String> {
+    fn stop_and_join(&mut self, timeout: f64) -> Result<bool, String> {
+        self.stop.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
+        let Some(t) = self.session.as_ref() else {
+            return Ok(false);
+        };
+        while !t.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(JOIN_POLL);
+        }
+        if !t.is_finished() {
+            return Ok(true); // left running, as a Python daemon thread
+        }
+        if let Some(t) = self.session.take() {
+            let _ = t.join();
+        }
         Ok(false)
     }
     fn reap(&mut self) -> Result<(), String> {
+        self.session = None;
         Ok(())
     }
     fn make_transformer(&mut self) -> Result<(), String> {
-        Err("not available in the Rust worker yet".into())
+        Err(CONTEXTUAL_NOT_PORTED.into())
     }
     fn resolve_by_name(
         &mut self,
@@ -357,12 +388,32 @@ impl Worker for Run {
     fn pause_wake(&mut self) -> Result<bool, String> {
         Ok(false)
     }
-    fn start(&mut self, _launch: Launch<Option<i32>, ()>) -> Result<(), String> {
-        self.out.emit("error", None, Some(NOT_PORTED));
+    fn start(&mut self, launch: Launch<Option<i32>, ()>) -> Result<(), String> {
+        if launch.batch {
+            self.out.emit("error", None, Some(BATCH_NOT_PORTED));
+            return Ok(());
+        }
+        let model = self.model.clone().ok_or("no model loaded")?;
+        self.stop.store(false, Ordering::SeqCst);
+        let spec = live::Spec {
+            cfg: self.cfg.clone(),
+            model,
+            captures: self.captures.clone(),
+            device: launch.device,
+            device_name: launch.device_name,
+            stop: self.stop.clone(),
+            keep_buffer: launch.woke,
+            out: self.out.clone(),
+        };
+        let t = std::thread::Builder::new()
+            .name("audio-session".into())
+            .spawn(move || live::run(spec))
+            .map_err(|e| e.to_string())?;
+        self.session = Some(t);
         Ok(())
     }
     fn shutdown_captures(&mut self) -> Result<(), String> {
-        self.captures.shutdown()
+        lock(&self.captures).shutdown()
     }
 }
 

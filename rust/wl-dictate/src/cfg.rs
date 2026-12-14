@@ -54,3 +54,26 @@ pub fn device_at(m: &Map, path: &[&str]) -> Option<i32> {
         _ => None,
     }
 }
+
+/// An int setting (a bool counts as 0/1); `default` when absent.
+pub fn i64_at(m: &Map, path: &[&str], default: i64) -> i64 {
+    match at(m, path) {
+        Some(Raw::Int(i)) => i64::try_from(*i).unwrap_or(default),
+        Some(Raw::Bool(b)) => i64::from(*b),
+        _ => default,
+    }
+}
+
+/// The strings of a list setting.
+pub fn strs_at(m: &Map, path: &[&str]) -> Vec<String> {
+    match at(m, path) {
+        Some(Raw::List(items)) => items
+            .iter()
+            .filter_map(|r| match r {
+                Raw::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
