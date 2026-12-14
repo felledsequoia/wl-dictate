@@ -1,0 +1,513 @@
+{
+ "commands": {
+  "python_src": [
+   "/mnt/nasirjones/py/wl-dictate/.venv/bin/python",
+   "/mnt/nasirjones/py/wl-dictate-wt/rp-measure/wl_dictate.py"
+  ],
+  "python_dist": [
+   "/mnt/nasirjones/py/wl-dictate/dist/wl-dictate"
+  ],
+  "rust": [
+   "/home/pry/.hermes/cache/scratch/target-rp-measure/release/wl-dictate"
+  ]
+ },
+ "gpu": {
+  "gpus": {
+   "0": {
+    "util": [
+     20,
+     20,
+     54
+    ],
+    "mib": [
+     2017,
+     2017,
+     2017
+    ],
+    "idle": false
+   },
+   "1": {
+    "util": [
+     0,
+     0,
+     0
+    ],
+    "mib": [
+     22,
+     22,
+     22
+    ],
+    "idle": true
+   }
+  },
+  "use": 1
+ },
+ "loadavg_start": [
+  10.79,
+  16.64,
+  27.75
+ ],
+ "size": {
+  "rust_bytes": 42414472,
+  "python_dist_bytes": 98058904,
+  "python_src_bytes": 2318519,
+  "python_venv_bytes": 1116641212
+ },
+ "cli": {
+  "python_src": {
+   "help": {
+    "median_s": 0.052,
+    "all_s": [
+     0.055,
+     0.053,
+     0.053,
+     0.051,
+     0.052,
+     0.051,
+     0.051
+    ],
+    "exit": [
+     0
+    ]
+   },
+   "check_models_json": {
+    "median_s": 0.135,
+    "all_s": [
+     0.179,
+     0.123,
+     0.143,
+     0.135,
+     0.135,
+     0.126,
+     0.129
+    ],
+    "exit": [
+     0
+    ]
+   }
+  },
+  "python_dist": {
+   "help": {
+    "median_s": 1.479,
+    "all_s": [
+     1.816,
+     1.467,
+     1.442,
+     1.488,
+     1.472,
+     1.479,
+     1.484
+    ],
+    "exit": [
+     0
+    ]
+   },
+   "check_models_json": {
+    "median_s": 2.464,
+    "all_s": [
+     2.86,
+     2.352,
+     2.502,
+     1.9,
+     2.981,
+     2.464,
+     1.813
+    ],
+    "exit": [
+     0
+    ]
+   }
+  },
+  "rust": {
+   "help": {
+    "median_s": 0.002,
+    "all_s": [
+     0.113,
+     0.002,
+     0.002,
+     0.001,
+     0.002,
+     0.002,
+     0.002
+    ],
+    "exit": [
+     0
+    ]
+   },
+   "check_models_json": {
+    "median_s": 0.053,
+    "all_s": [
+     0.061,
+     0.053,
+     0.053,
+     0.053,
+     0.053,
+     0.053,
+     0.052
+    ],
+    "exit": [
+     0
+    ]
+   }
+  }
+ },
+ "worker": {
+  "python_src": {
+   "runs": [
+    {
+     "ready": true,
+     "ready_s": 7.465,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 5.699,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 8.343,
+     "rss_mib": 1429.8,
+     "idle_cpu_pct": 0.1,
+     "exit": 0
+    }
+   ],
+   "ready_median_s": 7.465,
+   "rss_mib": 1429.8,
+   "idle_cpu_pct": 0.1
+  },
+  "python_dist": {
+   "runs": [
+    {
+     "ready": true,
+     "ready_s": 11.667,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 7.72,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 9.363,
+     "rss_mib": 1429.1,
+     "idle_cpu_pct": 0.2,
+     "exit": 0
+    }
+   ],
+   "ready_median_s": 9.363,
+   "rss_mib": 1429.1,
+   "idle_cpu_pct": 0.2
+  },
+  "rust": {
+   "runs": [
+    {
+     "ready": true,
+     "ready_s": 8.015,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 8.76,
+     "exit": 0
+    },
+    {
+     "ready": true,
+     "ready_s": 8.977,
+     "rss_mib": 1351.5,
+     "idle_cpu_pct": 0.1,
+     "exit": 0
+    }
+   ],
+   "ready_median_s": 8.76,
+   "rss_mib": 1351.5,
+   "idle_cpu_pct": 0.1
+  }
+ },
+ "decode": {
+  "gpu": 1,
+  "note": "ref = onnx-asr (pre-port Python); native = Rust engine crate (the one the binary links) via PyO3; the binary has no file-decode CLI",
+  "ref": {
+   "exit": 0,
+   "meta": {
+    "impl": "ref",
+    "device": "cuda",
+    "load_s": 7.0,
+    "warmup_s": 4.51,
+    "latency_ms": {
+     "2": {
+      "p50": 32.2,
+      "p95": 51.0
+     },
+     "5": {
+      "p50": 65.9,
+      "p95": 99.6
+     },
+     "10": {
+      "p50": 107.1,
+      "p95": 132.8
+     },
+     "20": {
+      "p50": 184.0,
+      "p95": 221.9
+     }
+    },
+    "all_clips_s": 56.8
+   },
+   "per_clip": {
+    "p50_ms": 162.7,
+    "p95_ms": 336.0
+   }
+  },
+  "native": {
+   "exit": 0,
+   "meta": {
+    "impl": "native",
+    "device": "cuda",
+    "load_s": 5.24,
+    "warmup_s": 3.69,
+    "latency_ms": {
+     "2": {
+      "p50": 28.3,
+      "p95": 45.7
+     },
+     "5": {
+      "p50": 44.8,
+      "p95": 82.7
+     },
+     "10": {
+      "p50": 69.2,
+      "p95": 112.5
+     },
+     "20": {
+      "p50": 123.4,
+      "p95": 180.1
+     }
+    },
+    "all_clips_s": 58.5
+   },
+   "per_clip": {
+    "p50_ms": 169.0,
+    "p95_ms": 337.8
+   }
+  },
+  "score": [
+   "/home/pry/.hermes/cache/scratch/measure-ref.json: n=320 WER 2.363% {\"impl\": \"ref\", \"device\": \"cuda\", \"load_s\": 7.0, \"warmup_s\": 4.51, \"latency_ms\": {\"2\": {\"p50\": 32.2, \"p95\": 51.0}, \"5\": {\"p50\": 65.9, \"p95\": 99.6}, \"10\": {\"p50\": 107.1, \"p95\": 132.8}, \"20\": {\"p50\": 184.0, \"p95\": 221.9}}, \"all_clips_s\": 56.8}",
+   "/home/pry/.hermes/cache/scratch/measure-native.json: n=320 WER 2.363% {\"impl\": \"native\", \"device\": \"cuda\", \"load_s\": 5.24, \"warmup_s\": 3.69, \"latency_ms\": {\"2\": {\"p50\": 28.3, \"p95\": 45.7}, \"5\": {\"p50\": 44.8, \"p95\": 82.7}, \"10\": {\"p50\": 69.2, \"p95\": 112.5}, \"20\": {\"p50\": 123.4, \"p95\": 180.1}}, \"all_clips_s\": 58.5}"
+  ]
+ },
+ "e2e": {
+  "python_src": [
+   {
+    "speech_end_to_last_commit_s": 0.903,
+    "stop_to_stopped_s": 0.075,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.84,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 7, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.837,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.839,
+    "stop_to_stopped_s": 0.036,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.84,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 7, 22",
+    "gpu_after": "1, 0, 22"
+   }
+  ],
+  "python_dist": [
+   {
+    "speech_end_to_last_commit_s": 0.838,
+    "stop_to_stopped_s": 0.056,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 82, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.841,
+    "stop_to_stopped_s": 0.035,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.839,
+    "stop_to_stopped_s": 0.036,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.871,
+    "stop_to_stopped_s": 0.058,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 3, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.839,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 1, 22"
+   }
+  ],
+  "rust": [
+   {
+    "speech_end_to_last_commit_s": 0.836,
+    "stop_to_stopped_s": 0.035,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 7, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.836,
+    "stop_to_stopped_s": 0.035,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.84,
+    "stop_to_stopped_s": 0.035,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 0, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.84,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 0, 22",
+    "gpu_after": "1, 7, 22"
+   },
+   {
+    "speech_end_to_last_commit_s": 0.836,
+    "stop_to_stopped_s": 0.034,
+    "commits": 2,
+    "errors": [],
+    "gpu_before": "1, 1, 22",
+    "gpu_after": "1, 0, 22"
+   }
+  ]
+ },
+ "loadavg_end": [
+  17.25,
+  18.88,
+  25.25
+ ],
+ "gpu_after": {
+  "gpus": {
+   "0": {
+    "util": [
+     70,
+     28,
+     56
+    ],
+    "mib": [
+     1893,
+     1897,
+     1897
+    ],
+    "idle": false
+   },
+   "1": {
+    "util": [
+     81,
+     67,
+     85
+    ],
+    "mib": [
+     4299,
+     4299,
+     4299
+    ],
+    "idle": false
+   }
+  },
+  "use": null
+ },
+ "tray": {
+  "verified": false,
+  "reason": "no tray binary yet"
+ },
+ "e2e_meta": {
+  "gpu": {
+   "gpus": {
+    "0": {
+     "util": [
+      18,
+      26,
+      29
+     ],
+     "mib": [
+      2027,
+      2034,
+      2038
+     ],
+     "idle": false
+    },
+    "1": {
+     "util": [
+      0,
+      0,
+      0
+     ],
+     "mib": [
+      22,
+      22,
+      22
+     ],
+     "idle": true
+    }
+   },
+   "use": 1
+  },
+  "loadavg_start": [
+   18.9,
+   12.65,
+   12.83
+  ],
+  "loadavg_end": [
+   9.44,
+   13.32,
+   13.66
+  ],
+  "runs": 5,
+  "clip_s": 20
+ }
+}

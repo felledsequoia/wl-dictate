@@ -43,6 +43,17 @@ def screen(stderr_lines: list[str]) -> str:
     return text
 
 
+SPEECH_RMS = 200  # int16 units; below this a 20 ms frame counts as silence
+
+
+def speech_end_s(pcm: np.ndarray) -> float:
+    """Seconds into ``pcm`` where the last 20 ms frame above SPEECH_RMS ends."""
+    n = len(pcm) // 320
+    fr = pcm[: n * 320].astype(np.float64).reshape(n, 320)
+    loud = np.nonzero(np.sqrt((fr**2).mean(axis=1)) >= SPEECH_RMS)[0]
+    return float((loud[-1] + 1) * 0.02) if len(loud) else 0.0
+
+
 def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
     pcm = np.load(FIXTURE)["pcm"]
     if seconds:
@@ -111,6 +122,7 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
         wait_for("listening", 30)
         n_before = len(events)
         time.sleep(0.5)
+        t_play_start = time.monotonic()
         subprocess.run(
             [
                 "pacat",
@@ -138,6 +150,9 @@ def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
     stopped = next(e["_t"] for e in events if e["ev"] == "stopped")
     return {
         "timing": {  # seconds on one monotonic clock, relative to play end
+            "speech_end_s": speech_end_s(pcm),
+            "play_s": t_play_end - t_play_start,
+            "speech_end_at": t_play_start - t_play_end + speech_end_s(pcm),
             "stop_sent": t_stop - t_play_end,
             "stopped": stopped - t_play_end,
             "commits": [

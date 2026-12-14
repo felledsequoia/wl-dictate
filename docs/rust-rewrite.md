@@ -9,14 +9,17 @@ the first module loaded through PyO3).
 
 What Rust would give, measured or estimated against v1.8.0:
 
-| | Python now | Rust (estimate) |
-|---|---|---|
-| Release binary | 99 MiB | 20–35 MB |
-| Binary start | 1.4–1.9 s (unpacks itself every run) | under 0.1 s |
-| Key press to tray (`--toggle`) | 55 ms from source, 1.4 s from the binary | 1 ms (measured, done) |
-| Tray memory | 88 MB | 10–20 MB |
-| Decode time | 28–40 ms on an idle RTX 3090 | about the same |
-| Worker memory | 1.5 GB | about the same |
+| | Python now | Rust (estimate) | Rust (measured, 2026-12-14) |
+|---|---|---|---|
+| Release binary | 99 MiB (measured: 93.5 MiB dist) | 20–35 MB | 40.4 MiB (42.4 MB); over the estimate |
+| Binary start | 1.4–1.9 s (unpacks itself every run; measured `--help` 1.48 s, `--check-models --json` 2.46 s) | under 0.1 s | `--help` 2 ms, `--check-models --json` 53 ms |
+| Key press to tray (`--toggle`) | 55 ms from source, 1.4 s from the binary | 1 ms (measured, done) | not verified: tray not ported |
+| Tray memory | 88 MB | 10–20 MB | not verified: tray not ported |
+| Decode time | 28–40 ms on an idle RTX 3090 | about the same | 2 s window p50 28.3 ms (onnx-asr 32.2); 20 s window 123 ms (184) |
+| Worker memory | 1.5 GB | about the same | 1352 MiB at ready (Python 1430 MiB) |
+
+Measured column: `utils/measure_port.py`, raw numbers in
+`rust-port-measure.json`, method and caveats in `rust-port-log.md` (45).
 
 Decode time and worker memory are ONNX Runtime and the model. They do not
 change with the language. A half-precision model would help them; a rewrite

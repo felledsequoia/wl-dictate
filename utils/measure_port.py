@@ -166,7 +166,7 @@ def decode_phase(gpu: dict, tmp: Path) -> dict:
 
 def _e2e_run(c: list[str], env: dict) -> dict:
     r = subprocess.run(
-        [sys.executable, E2E, *c, "--worker", "--seconds", "20"],
+        [sys.executable, E2E, "--seconds", "20", "--", *c, "--worker"],
         capture_output=True,
         text=True,
         env=env,
@@ -175,9 +175,10 @@ def _e2e_run(c: list[str], env: dict) -> dict:
     try:
         d = json.loads(r.stdout)
         tm = d["timing"]
+        end = tm["speech_end_at"]  # approx: pacat buffering adds ~0.1 s
         return {
+            "speech_end_to_last_commit_s": round(tm["commits"][-1] - end, 3),
             "stop_to_stopped_s": round(tm["stopped"] - tm["stop_sent"], 3),
-            "last_commit_after_stop_s": round(tm["commits"][-1] - tm["stop_sent"], 3),
             "commits": len(tm["commits"]),
             "errors": d["errors"],
         }
@@ -185,11 +186,25 @@ def _e2e_run(c: list[str], env: dict) -> dict:
         return {"failed": (r.stderr or r.stdout)[-200:]}
 
 
+def _gpu_now(idx: int) -> str:
+    q = [*NV[:1], f"--id={idx}", *NV[1:]]
+    return subprocess.run(q, capture_output=True, text=True, check=False).stdout.strip()
+
+
 def e2e_phase(a, t, gpu: dict) -> dict:
+    """Interleaved rounds, so GPU contention hits all targets alike."""
     if gpu["use"] is None:
         return {"verified": False, "reason": "no idle GPU"}
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu["use"])}
-    return {n: [_e2e_run(c, env) for _ in range(a.e2e_runs)] for n, c in t.items()}
+    out: dict = {n: [] for n in t}
+    for _ in range(a.e2e_runs):
+        for n, c in t.items():
+            before = _gpu_now(gpu["use"])
+            r = _e2e_run(c, env)
+            out[n].append(
+                {**r, "gpu_before": before, "gpu_after": _gpu_now(gpu["use"])}
+            )
+    return out
 
 
 def main() -> int:
