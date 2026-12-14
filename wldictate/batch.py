@@ -6,6 +6,10 @@ dictation decodes in ~0.15 s on GPU after the stop key.
 
 Trade-off: no text appears until you stop. ``engine: "parakeet"`` runs the
 same model through the live streaming engine.
+
+The session flow (recording, speech count, overrun reports, the decode
+decision and the event order) runs in Rust (``wldictate-core::batch``);
+this module supplies the capture, VAD, model, formatter and typing.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 import numpy as np
+from wldictate_native import batch_run_session
 
 from . import lexicon_live
 from .emitter import make_emitter
@@ -25,7 +30,6 @@ from .parakeet import (  # noqa: F401 - re-exported for worker/tests
     split_long,
 )
 from .textproc import TextFormatter
-from .transcriber import SAMPLE_RATE
 from .vad import make_vad
 
 Emit = Callable[..., None]
@@ -33,48 +37,6 @@ Emit = Callable[..., None]
 
 class Recognizer(Protocol):
     def recognize(self, audio: np.ndarray) -> str: ...
-
-
-class _Recording:
-    """Collects frames and counts speech frames (VAD) while recording."""
-
-    def __init__(self, vad, onset: float) -> None:
-        self._vad = vad
-        self._onset = onset
-        self.frames: list[np.ndarray] = []
-        self.speech_frames = 0
-
-    def add(self, frame: np.ndarray) -> None:
-        self.frames.append(frame)
-        if self._vad.prob(frame) >= self._onset:
-            self.speech_frames += 1
-
-    def speech_s(self) -> float:
-        return (
-            self.speech_frames * len(self.frames[0]) / SAMPLE_RATE
-            if self.frames
-            else 0.0
-        )
-
-    def audio(self) -> np.ndarray:
-        return np.concatenate(self.frames) if self.frames else np.zeros(0, np.float32)
-
-
-def _record(
-    capture, recording: _Recording, stop_event: threading.Event, emit: Emit
-) -> None:
-    emit("listening")
-    last_drop_warn = 0.0
-    while not stop_event.is_set():
-        for frame in capture.get_frames(timeout=0.05):
-            recording.add(frame)
-        dropped = capture.take_dropped()
-        if dropped and time.monotonic() - last_drop_warn > 5.0:
-            emit("error", msg=f"audio overrun: dropped {dropped} chunks")
-            last_drop_warn = time.monotonic()
-    # The stop key lands right after the last word: keep what is queued.
-    for frame in capture.get_frames(timeout=0.05):
-        recording.add(frame)
 
 
 def format_transcript(raw: str, cfg) -> str:
@@ -106,21 +68,6 @@ def _type_text(cfg, text: str, emit: Emit) -> None:
         emitter.close()
 
 
-def _transcribe(cfg, transcriber: Recognizer, rec: _Recording, emit: Emit) -> None:
-    if rec.speech_s() < cfg.vad.min_speech_s:
-        emit("log", msg=f"no speech detected ({rec.speech_s():.2f}s); nothing typed")
-        return
-    audio = rec.audio()
-    t0 = time.monotonic()
-    raw = transcriber.recognize(audio)
-    decode_s = time.monotonic() - t0
-    emit("log", msg=f"decoded {len(audio) / SAMPLE_RATE:.1f}s audio in {decode_s:.2f}s")
-    text = format_transcript(raw, cfg)
-    if text:
-        _type_text(cfg, text, emit)
-        emit("commit", text=text)
-
-
 def run_batch_session(
     cfg,
     transcriber: Recognizer,
@@ -135,17 +82,17 @@ def run_batch_session(
     ``captures`` is the worker's capture manager (acquire/release/invalidate);
     ``emit(ev, text=..., msg=...)`` reports protocol events to the tray.
     """
-    try:
-        recording = _Recording(make_vad(cfg.vad.backend), cfg.vad.onset)
-        capture = captures.acquire(device, device_name)
-        try:
-            _record(capture, recording, stop_event, emit)
-            captures.release()
-        except Exception:
-            captures.invalidate()
-            raise
-        _transcribe(cfg, transcriber, recording, emit)
-    except Exception as e:
-        emit("error", msg=f"session failed: {e}")
-    finally:
-        emit("stopped")
+    batch_run_session(
+        onset=cfg.vad.onset,
+        min_speech_s=cfg.vad.min_speech_s,
+        make_vad=lambda: make_vad(cfg.vad.backend),
+        captures=captures,
+        device=device,
+        device_name=device_name,
+        stop_event=stop_event,
+        transcriber=transcriber,
+        format=lambda raw: format_transcript(raw, cfg),
+        type_text=lambda text: _type_text(cfg, text, emit),
+        emit=emit,
+        clock=time,
+    )

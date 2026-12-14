@@ -508,3 +508,21 @@ class NativeModelHolder:
     def ensure(self) -> Any: ...
     def touch(self) -> None: ...
     def take_if_idle(self, now: float | None = None) -> Any | None: ...
+
+# wldictate/batch.py
+
+def batch_run_session(
+    *,
+    onset: float,
+    min_speech_s: float,
+    make_vad: Callable[[], Any],
+    captures: Any,
+    device: int | None,
+    device_name: str | None,
+    stop_event: Any,
+    transcriber: Any,
+    format: Callable[[str], str],
+    type_text: Callable[[str], None],
+    emit: Callable[..., None],
+    clock: Any,
+) -> None: ...

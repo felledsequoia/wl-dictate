@@ -115,7 +115,7 @@ Sizes are lines of code without blank lines and comments.
 | `coverage.py` | 55 | detects decodes that dropped speech | **Done** (96cb408): numpy-exact energy/percentile (`npcompat.rs`); lost_speech 178 → 156 µs. |
 | `render.py` | 210 | typing thread, latest-wins coalescing | **Done** (8656751): `wldictate-io::render`, `Mutex<Queue>` + `Condvar` (pending publish slot + ordered jobs). |
 | `worker.py` | 657 | the worker loop: commands in, events out, engine and VAD wiring | Rewrite after its parts exist. Same event names so the tray and logs do not change. |
-| `batch.py` | 118 | record, then decode once | Small; port with the worker. |
+| `batch.py` | 118 | record, then decode once | **Done** (HASH): `wldictate-core::batch` (session flow behind a host trait; Python supplies capture, VAD, model, typing until the worker moves). |
 | `model_holder.py` | 75 | load on demand, unload when idle | **Done** (3fdab3f): `wldictate-engines::model_holder` (state machine + lock in Rust; Python transcriber still held as a PyObject until the worker moves). |
 
 ### Audio, speech detection, wake word

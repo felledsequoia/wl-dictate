@@ -22,10 +22,16 @@ pub fn py_str(py: Python<'_>, e: &PyErr) -> String {
 
 /// A float32 numpy array copy of `audio`.
 pub fn np_array<'py>(py: Python<'py>, audio: &[f32]) -> PyResult<Bound<'py, PyAny>> {
-    let bytes: Vec<u8> = audio.iter().flat_map(|f| f.to_ne_bytes()).collect();
+    // One copy, straight into the bytearray numpy wraps (writable).
+    // SAFETY: f32 has no padding or invalid bit patterns; the byte view
+    // covers exactly the slice and lives only for this copy.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(audio.as_ptr().cast::<u8>(), std::mem::size_of_val(audio))
+    };
+    let buf = PyByteArray::new(py, bytes);
     py.import("numpy")?
         .getattr("frombuffer")?
-        .call((PyByteArray::new(py, &bytes), "float32"), None)
+        .call((buf, "float32"), None)
 }
 
 /// `transcriber.Word` objects.
