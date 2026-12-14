@@ -1,8 +1,10 @@
 # Whisper engine gate: whisper.cpp (Rust) vs CTranslate2 (Python)
 
-Status: **gate failed for `small.en`** (the default model). The Rust engine is
-built, wired into the worker and works, but ships **disabled** (opt-in with
-`WLD_WHISPER_CPP=1`). Per `docs/rust-rewrite.md` step 8 the owner decides.
+Status: gate failed for `small.en`; the owner accepted whisper.cpp anyway and
+made `large-v3-turbo` the default model (docs/rust-port-log.md, Behaviour
+changes). The `WLD_WHISPER_CPP` opt-in is gone. Add-on build:
+`utils/build_whisper_addon.sh`; install from a local archive with
+`WLD_WHISPER_ADDON_ARCHIVE` (no hosted asset yet).
 
 ## What was built
 

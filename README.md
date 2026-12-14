@@ -323,7 +323,7 @@ change:
 | `device` | `auto` | `auto`, `cuda`, `vulkan` or `cpu` (see [GPU choice](#gpu-choice)) |
 | `vulkan_precision` | `f16` | `f16` or `q8_0` |
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
-| `model` | `small.en` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
+| `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
 | `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |

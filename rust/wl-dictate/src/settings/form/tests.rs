@@ -114,7 +114,7 @@ fn reset_page_restores_defaults_but_not_the_microphone() {
     form.reset_page(0); // General
     let cur = form.current();
     assert_eq!(get_path(&cur, "engine"), Some(&Raw::str("parakeet")));
-    assert_eq!(get_path(&cur, "model"), Some(&Raw::str("small.en")));
+    assert_eq!(get_path(&cur, "model"), Some(&Raw::str("large-v3-turbo")));
     assert_eq!(
         get_path(&cur, "input_device_name"),
         Some(&Raw::str("Blue Yeti – Mono"))

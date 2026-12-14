@@ -142,7 +142,7 @@ mod tests {
                 "unknown config key ignored: vad.bogus",
             ]
         );
-        assert_eq!(text(&n.config, "model"), "small.en");
+        assert_eq!(text(&n.config, "model"), "large-v3-turbo");
     }
 
     #[test]
