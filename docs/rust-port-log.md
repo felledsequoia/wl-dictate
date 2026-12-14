@@ -621,3 +621,44 @@ every generated input.
     untested); idle CPU/RSS with `persistent_capture` on (benchmark config
     turns it off); Whisper engine; AMD/Vulkan decode; a decode run through
     the binary itself (needs a file-decode entry point).
+
+## Contextual: Anthropic backend, screenshot capture, revise/history (rp-ctx)
+
+Harness: `utils/ctx_parity.py` runs the Python worker (`utils/py_worker_stub_url.py`,
+main venv) and the Rust release binary through `utils/live_session_e2e.py`
+against `utils/llm_stub.py` (now also the Anthropic Messages API: JSON and the
+`message_start` .. `message_stop` SSE events, faults via `--fault KIND:WORD`),
+with `hyprctl`/`wl-paste`/`grim` PATH shims (`utils/ctx_shims.py`: log argv + the
+Wayland env, answer deterministically, `grim` emits a 3 MB blob) so no real screen
+or clipboard is touched and no screenshot is ever written. Dummy key from env
+(`sk-ant-dummy-e2e`); no real key or .env read. The Anthropic endpoint is
+redirected by `WL_DICTATE_ANTHROPIC_URL` (loopback `http://` only; a Python
+wrapper patches `AnthropicBackend.URL`, the Rust worker reads the variable).
+Compared per run: commits, screen, errors, exit, every stub request (headers,
+body, and a hash of the exact request bytes), and every shim call. A pair is
+rerun when the dictated commits differ (segmentation under machine load).
+
+Results (Python vs Rust): all IDENTICAL
+- Anthropic stream and `--no-stream`, 20 s fixture: 4 requests each (prewarm
+  `max_tokens: 0` + real), 6 shim calls.
+- Screenshot `always` (Anthropic, stream and non-stream) and `local` (OpenAI
+  stub): same hyprctl/wl-paste/grim calls (`grim -s 0.500 -g "10,20 2240x1000" -`),
+  same Wayland env, same image part (base64 hash equal); Anthropic with `local`
+  sends no image and never calls grim; `SHIM_GRIM_FAIL` run: no image, same text.
+- Faults on Anthropic: HTTP 500 (`HttpError: HTTP 500: stub failure`), mid-stream
+  error event (`HttpError: stream error: stub overloaded`), `stop_reason:
+  max_tokens`; same errors, plain text kept on screen.
+- Revise/history (espeak-ng in contextual mode, 8 utterances): "make that shorter"
+  answered `@@REVISE@@ ...` replaces the previous output; history turns (cap 4)
+  appear in later requests; "new line", "press enter", "scratch that", "undo that"
+  executed without an LLM call; Anthropic stream and OpenAI non-stream.
+
+Bug fixed (aba61ec): Rust request bodies went through serde_json (sorted keys,
+compact separators), so they differed byte-wise from Python's `json.dumps`
+(e.g. Anthropic image `source` key order, Content-Length). Bodies are now built in
+insertion order and dumped with `pyjson` (ensure_ascii, `", "` / `": "`).
+
+Not verified: the real `api.anthropic.com` (TLS, real key, prompt-cache hits);
+real grim/Hyprland on the live screen (shims only); ASR missed some espeak
+phrases ("delete that", "copy that" is a no-op on the stdout emitter), so those
+were not driven end to end; Python-side `unicode`/escape cases only unit-tested.

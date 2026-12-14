@@ -229,7 +229,17 @@ def say(text: str, tmp: Path, rate: int = 16000) -> np.ndarray:
 
     wav = tmp / "say.wav"
     subprocess.run(
-        ["espeak-ng", "-v", "en-us", "-s", "140", "-w", str(wav), text], check=True
+        [
+            "espeak-ng",
+            "-v",
+            "en-us",
+            "-s",
+            os.environ.get("WLD_ESPEAK_SPEED", "140"),
+            "-w",
+            str(wav),
+            text,
+        ],
+        check=True,
     )
     with wave.open(str(wav)) as w:
         src = w.getframerate()

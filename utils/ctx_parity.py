@@ -34,13 +34,18 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def run_one(label: str, worker: list[str], out: Path, opts: list[str]) -> dict:
+def run_one(
+    label: str, worker: list[str], out: Path, opts: list[str], faults: list[str]
+) -> dict:
     port = free_port()
     log = out / f"{label}.requests.jsonl"
     shims = out / f"{label}.shims.jsonl"
     for f in (log, shims):
         f.unlink(missing_ok=True)
-    stub = subprocess.Popen([sys.executable, str(STUB), str(port), "--log", str(log)])
+    stub = subprocess.Popen(
+        [sys.executable, str(STUB), str(port), "--log", str(log)]
+        + [x for f in faults for x in ("--fault", f)]
+    )
     try:
         time.sleep(1.0)
         cmd = [sys.executable, str(E2E), *worker]
@@ -97,6 +102,9 @@ def main() -> int:
     ap.add_argument("name")
     ap.add_argument("--rust", default=os.environ.get("WLD_RUST_BIN"))
     ap.add_argument("--py", default=os.environ.get("WLD_PY"), help="main-venv python")
+    ap.add_argument(
+        "--fault", action="append", default=[], help="KIND:WORD, see llm_stub"
+    )
     ap.add_argument("--retries", type=int, default=4)
     ap.add_argument("--out", default=os.environ.get("WLD_OUT"))
     a, opts = ap.parse_known_args()
@@ -105,8 +113,8 @@ def main() -> int:
     out = Path(a.out) / a.name
     out.mkdir(parents=True, exist_ok=True)
     for attempt in range(1, a.retries + 1):
-        py = run_one("py", [a.py, str(WRAPPER)], out, opts)
-        rs = run_one("rs", [a.rust], out, opts)
+        py = run_one("py", [a.py, str(WRAPPER)], out, opts, a.fault)
+        rs = run_one("rs", [a.rust], out, opts, a.fault)
         if py["commits"] == rs["commits"]:
             break
         # The commit events are the dictated words, before any transform: a

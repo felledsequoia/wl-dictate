@@ -94,6 +94,10 @@ def sse(event: str | None, data: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
+    # ``--fault KIND:WORD``: for a transcript containing WORD, KIND is
+    # ``stream_error`` (error event after the first chunk) or ``truncate``
+    # (stop reason max_tokens / length). WORD ``boom`` is always HTTP 500.
+    faults: list[tuple[str, str]] = []
     log_path: str | None = None
     delay = 0.0
 
@@ -126,13 +130,16 @@ class Handler(BaseHTTPRequestHandler):
         transcript = transcript_of(body)
         if body.get("max_tokens") in (0, 1):  # prewarm
             text = "x"
-        elif ERROR_WORD in transcript:
+        elif ERROR_WORD in transcript or any(
+            k == "error500" and w in transcript for k, w in self.faults
+        ):
             self._send(
                 500, b'{"error": {"message": "stub failure"}}', "application/json"
             )
             return
         else:
             text = reply_text(transcript, body)
+        fault = next((k for k, w in self.faults if w in transcript), None)
         if not body.get("stream"):
             self._send(
                 200,
@@ -143,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for payload in self._events(anthropic, text):
+        for payload in self._events(anthropic, text, fault):
             self.wfile.write(payload)
             self.wfile.flush()
             time.sleep(self.delay)
@@ -162,8 +169,9 @@ class Handler(BaseHTTPRequestHandler):
         return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
 
     @staticmethod
-    def _events(anthropic: bool, text: str):
+    def _events(anthropic: bool, text: str, fault: str | None = None):
         parts = chunks(text)
+        stop = "max_tokens" if fault == "truncate" else "end_turn"
         if anthropic:
             msg = {
                 "id": "msg_stub",
@@ -178,20 +186,28 @@ class Handler(BaseHTTPRequestHandler):
                 {"type": "content_block_start", "index": 0, "content_block": block},
             )
             yield sse("ping", {"type": "ping"})
-            for part in parts:
+            for i, part in enumerate(parts):
+                if fault == "stream_error" and i == 1:
+                    err = {"type": "overloaded_error", "message": "stub overloaded"}
+                    yield sse("error", {"type": "error", "error": err})
+                    return
                 delta = {"type": "text_delta", "text": part}
                 yield sse(
                     "content_block_delta",
                     {"type": "content_block_delta", "index": 0, "delta": delta},
                 )
             yield sse("content_block_stop", {"type": "content_block_stop", "index": 0})
-            delta = {"stop_reason": "end_turn", "stop_sequence": None}
+            delta = {"stop_reason": stop, "stop_sequence": None}
             yield sse("message_delta", {"type": "message_delta", "delta": delta})
             yield sse("message_stop", {"type": "message_stop"})
             return
-        for part in [*parts, None]:
+        for i, part in enumerate([*parts, None]):
+            if fault == "stream_error" and i == 1:
+                yield sse(None, {"error": {"message": "stub overloaded"}})
+                return
             delta = {} if part is None else {"content": part}
-            choice = {"delta": delta, "finish_reason": "stop" if part is None else None}
+            last = "length" if fault == "truncate" else "stop"
+            choice = {"delta": delta, "finish_reason": last if part is None else None}
             yield sse(None, {"choices": [choice]})
         yield b"data: [DONE]\n\n"
 
@@ -201,7 +217,9 @@ def main() -> None:
     ap.add_argument("port", type=int)
     ap.add_argument("--log")
     ap.add_argument("--delay", type=float, default=0.05)
+    ap.add_argument("--fault", action="append", default=[])
     a = ap.parse_args()
+    Handler.faults = [tuple(f.split(":", 1)) for f in a.fault]
     Handler.log_path, Handler.delay = a.log, a.delay
     ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
