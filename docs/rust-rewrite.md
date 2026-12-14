@@ -135,7 +135,7 @@ Sizes are lines of code without blank lines and comments.
 | `transcriber.py` | 141 | faster-whisper backend | `whisper-rs`. Different engine (whisper.cpp vs CTranslate2): re-run the README accuracy table before switching. |
 | `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | **Done** (a8a4b85): `wldictate-engines::{cloud,http}`, `ureq` on rustls/ring + system CAs (+718 KB); requests and errors identical to urllib on a local server. |
 | `addons.py` | 254 | pinned downloads with sha256 | **Done** (9345440): `wldictate-engines::addons`, ureq + ring sha256 + zip/tar; resumes with Range; trees identical to Python. |
-| `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | **Done** (TBD): probes, backend choice and progress lines in `wldictate-engines::addon_setup`. The frozen-binary install/import plumbing (`ensure_*`, sys.path, provider symlink) stays Python and goes with it (ort loads providers directly). |
+| `addon_setup.py` | 136 | picks CUDA / Vulkan / CPU, installs add-ons | **Done** (2394cb3): probes, backend choice and progress lines in `wldictate-engines::addon_setup`. The frozen-binary install/import plumbing (`ensure_*`, sys.path, provider symlink) stays Python and goes with it (ort loads providers directly). |
 | `gpus.py` | 76 | lists GPUs from sysfs, pins the worker to one | **Done** (7636f91): `wldictate-engines::gpus`, std fs only; identical to Python on real and fake sysfs. |
 | `hardware.py` | 399 | VRAM/RAM checks and model choice | **Done** (698c1a7): `wldictate-engines::hardware`; probes, parsers, tiers and selection in Rust; report output byte-identical. |
 
