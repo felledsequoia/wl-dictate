@@ -5,10 +5,11 @@
 //!
 //! Ported so far: startup (config, GPU pin, contextual profile pick, engine
 //! load + warmup, mic pre-open), the command loop and live (streaming)
-//! sessions in standard mode. Not yet: the parakeet-batch engine,
+//! sessions in standard mode and parakeet-batch sessions. Not yet:
 //! contextual transforms, hands-free wake word / stop phrase, idle model
 //! unload and Whisper.
 
+mod batch;
 mod emit;
 mod live;
 mod load;
@@ -44,7 +45,6 @@ pub const NOTIFY_TITLE: &str = "Dictation Tool";
 pub const NOTIFY_MS: u32 = 3000;
 /// `hardware._AUTOSELECT_ENV`: "1" turns the contextual profile pick off.
 const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
-const BATCH_NOT_PORTED: &str = "the parakeet-batch engine is not available in the Rust worker yet";
 const CONTEXTUAL_NOT_PORTED: &str = "not available in the Rust worker yet";
 /// Poll step while joining a session thread.
 const JOIN_POLL: Duration = Duration::from_millis(10);
@@ -74,7 +74,7 @@ impl Out {
 /// The mic stream the capture manager owns (shared with the session).
 pub struct Mic(pub Arc<Capture>);
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -193,6 +193,15 @@ impl Run {
         if let Some((_, v)) = cur.iter_mut().find(|(k, _)| k.text == *last) {
             *v = Raw::str(value);
         }
+    }
+
+    fn spawn(&mut self, body: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        let t = std::thread::Builder::new()
+            .name("audio-session".into())
+            .spawn(body)
+            .map_err(|e| e.to_string())?;
+        self.session = Some(t);
+        Ok(())
     }
 
     fn contextual_profiles(&self) -> Vec<wldictate_engines::hardware::Profile> {
@@ -389,12 +398,20 @@ impl Worker for Run {
         Ok(false)
     }
     fn start(&mut self, launch: Launch<Option<i32>, ()>) -> Result<(), String> {
-        if launch.batch {
-            self.out.emit("error", None, Some(BATCH_NOT_PORTED));
-            return Ok(());
-        }
         let model = self.model.clone().ok_or("no model loaded")?;
         self.stop.store(false, Ordering::SeqCst);
+        if launch.batch {
+            let spec = batch::Spec {
+                cfg: self.cfg.clone(),
+                model,
+                captures: self.captures.clone(),
+                device: launch.device,
+                device_name: launch.device_name,
+                stop: self.stop.clone(),
+                out: self.out.clone(),
+            };
+            return self.spawn(move || batch::run(spec));
+        }
         let spec = live::Spec {
             cfg: self.cfg.clone(),
             model,
@@ -405,12 +422,7 @@ impl Worker for Run {
             keep_buffer: launch.woke,
             out: self.out.clone(),
         };
-        let t = std::thread::Builder::new()
-            .name("audio-session".into())
-            .spawn(move || live::run(spec))
-            .map_err(|e| e.to_string())?;
-        self.session = Some(t);
-        Ok(())
+        self.spawn(move || live::run(spec))
     }
     fn shutdown_captures(&mut self) -> Result<(), String> {
         lock(&self.captures).shutdown()

@@ -92,6 +92,29 @@ impl Model {
         }
     }
 
+    /// Plain text of a whole recording (`recognize`; parakeet-batch).
+    pub fn recognize(&mut self, audio: &[f32]) -> Result<String, String> {
+        match self {
+            Model::Onnx(p) => pw::recognize(audio, |a| p.recognize(a).map(|d| d.tokens)),
+            Model::Cpp { ctx, .. } => pw::recognize(audio, |a| {
+                let doc = ctx.decode(a)?;
+                let text = doc.get("text").and_then(|t| t.as_str()).unwrap_or_default();
+                Ok(vec![text.to_owned()])
+            }),
+            Model::Cloud(c) => {
+                let step = (cloud::CLOUD_CHUNK_S * SAMPLE_RATE as f64) as usize;
+                let mut parts = vec![];
+                for chunk in audio.chunks(step) {
+                    let t = c.request(chunk, None)?;
+                    if !t.is_empty() {
+                        parts.push(t);
+                    }
+                }
+                Ok(parts.join(" "))
+            }
+        }
+    }
+
     /// Timestamped words for the live engine (`transcribe`). Only the
     /// cloud API takes a text `prompt`.
     pub fn transcribe(

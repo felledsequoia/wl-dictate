@@ -51,7 +51,7 @@ fn apply(b: &Built, text: &str) -> String {
 }
 
 /// The fixes for the current config file, rebuilt when it changes.
-fn fixes(text: &str) -> String {
+pub(super) fn fixes(text: &str) -> String {
     static LIVE: OnceLock<lexio::Live<Built>> = OnceLock::new();
     let live = LIVE.get_or_init(|| {
         lexio::Live::new(Built::Fixer(WordFixer::new(Vec::<(String, String)>::new())))
@@ -78,14 +78,14 @@ fn fixes(text: &str) -> String {
 
 // ── VAD ─────────────────────────────────────────────────────────────────────
 
-enum Vad {
+pub(super) enum Vad {
     Silero(Box<Silero>),
     Energy(EnergyVad),
 }
 
 impl Vad {
     /// `make_vad`: Silero, falling back to energy unless "silero" was asked.
-    fn new(backend: &str) -> Result<Self, String> {
+    pub(super) fn new(backend: &str) -> Result<Self, String> {
         if backend == "energy" {
             return Ok(Vad::Energy(EnergyVad::default()));
         }
@@ -101,7 +101,7 @@ impl Vad {
         Silero::new(&env, &assets::silero_model()?).map(|s| Vad::Silero(Box::new(s)))
     }
 
-    fn prob(&mut self, frame: &[f32]) -> Result<f64, String> {
+    pub(super) fn prob(&mut self, frame: &[f32]) -> Result<f64, String> {
         match self {
             Vad::Silero(s) => s.prob(frame).map(f64::from),
             Vad::Energy(e) => Ok(e.prob(frame)),
@@ -255,7 +255,7 @@ fn options(cfg: &Map, live: bool, correcting: bool) -> Options {
     }
 }
 
-fn typing(cfg: &Map) -> Typing {
+pub(super) fn typing(cfg: &Map) -> Typing {
     let t = |k: &str| str_at(cfg, &["typing", k]).to_owned();
     Typing {
         mode: t("mode"),

@@ -4,7 +4,7 @@ the worker types into the stdout device (``WL_DICTATE_EMIT=stdout``).
 
     uv run python utils/live_session_e2e.py [worker-cmd...] [--mode correcting]
 
-Default worker: ``python wl_dictate.py --worker``. Prints the commit events
+``--engine parakeet-batch`` exercises batch sessions. Default worker: ``python wl_dictate.py --worker``. Prints the commit events
 and the reconstructed screen text as JSON. Creates and removes a null sink
 named ``wld_e2e`` (silent: nothing reaches the speakers).
 """
@@ -43,13 +43,14 @@ def screen(stderr_lines: list[str]) -> str:
     return text
 
 
-def run(cmd: list[str], mode: str, seconds: float | None) -> dict:
+def run(cmd: list[str], mode: str, seconds: float | None, engine: str) -> dict:
     pcm = np.load(FIXTURE)["pcm"]
     if seconds:
         pcm = pcm[: int(seconds * 16000)]
     home = Path(tempfile.mkdtemp(prefix="wld-e2e-"))
     (home / "wl-dictate").mkdir()
     cfg = {
+        "engine": engine,
         "typing": {"mode": mode},
         "hands_free": {"wake_word": False},
         "contextual": {"enabled": False},
@@ -141,6 +142,7 @@ def main() -> int:
     ap.add_argument("cmd", nargs="*")
     ap.add_argument("--mode", default="correcting")
     ap.add_argument("--seconds", type=float, default=None)
+    ap.add_argument("--engine", default="parakeet")
     a = ap.parse_args()
     cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
     if len(cmd) == 1:
@@ -158,7 +160,7 @@ def main() -> int:
         check=True,
     ).stdout.strip()
     try:
-        print(json.dumps(run(cmd, a.mode, a.seconds), indent=1))
+        print(json.dumps(run(cmd, a.mode, a.seconds, a.engine), indent=1))
     finally:
         subprocess.run(["pactl", "unload-module", mod], check=False)
     return 0
