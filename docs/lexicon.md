@@ -10,9 +10,12 @@ Off by default. Turn it on in Settings (*Personal lexicon*)
 
 ## Where the words come from
 
-1. The "wanted" side of your Word fixes.
-2. `contextual.vocabulary`.
-3. Words mined from your own text: Hermes chat messages, Obsidian vaults and git
+1. `lexicon.words`: the **My words** list (Settings > Typing, under the
+   switches). Plain words, one per line. Live: a change applies on the next
+   sentence, no restart. Needs `lexicon.enabled`.
+2. The "wanted" side of your Word fixes.
+3. `contextual.vocabulary`.
+4. Words mined from your own text: Hermes chat messages, Obsidian vaults and git
    commit subjects. Run `uv run python utils/mine_lexicon.py`. It writes
    `~/.local/share/wl-dictate/lexicon.txt` (mode 0600), prints counts only, and
    never writes into the repo. Ordinary English, emails, URLs, paths, hashes and
