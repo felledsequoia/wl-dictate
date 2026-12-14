@@ -80,3 +80,67 @@ export component Switch inherits Rectangle {
         }
     }
 }
+
+// The drop-down arrow of an editable combo (QComboBox with
+// setEditable(true)): a list of values under the field, picking one hands
+// it to the field. `list-width` is the width of the list.
+export component DropButton inherits Rectangle {
+    in property <[string]> model;
+    in property <length> list-width: 260px;
+    callback picked(string);
+    callback picked-at(int);
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent-dim : Theme.border;
+    background: Theme.surface-hi;
+    Text {
+        text: "▾";
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            list.show();
+        }
+    }
+
+    list := PopupWindow {
+        x: root.width - root.list-width;
+        y: root.height + 2px;
+        width: root.list-width;
+        height: root.model.length * 30px + 8px;
+        Rectangle {
+            background: Theme.surface;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 4px;
+                for item[i] in root.model: Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: row-ta.has-hover ? Theme.surface-hi : transparent;
+                    Text {
+                        x: 8px;
+                        text: item;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+
+                    row-ta := TouchArea {
+                        clicked => {
+                            root.picked(item);
+                            root.picked-at(i);
+                            list.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
