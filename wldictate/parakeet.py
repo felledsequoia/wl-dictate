@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from wldictate_native import BATCH_DECODE_BUDGET_S as _BATCH_DECODE_BUDGET_S
+
 from .coverage import MAX_UNCOVERED_S, lost_speech
 from .transcriber import SAMPLE_RATE, Transcriber, Word
 
@@ -37,8 +39,9 @@ MAX_CHUNK_S = 120.0
 SPLIT_SEARCH_S = 20.0
 _QUIET_WINDOW = SAMPLE_RATE // 10  # 0.1 s energy windows for split search
 # Upper bound for decoding one recording, used by the worker's join timeout
-# (CPU worst case: RTF ~0.06, so 10 min of audio ≈ 36 s).
-BATCH_DECODE_BUDGET_S = 60.0
+# (CPU worst case: RTF ~0.06, so 10 min of audio ≈ 36 s). Defined in Rust
+# (wldictate-core::worker) next to the join timeout that uses it.
+BATCH_DECODE_BUDGET_S: float = _BATCH_DECODE_BUDGET_S
 # Encoder frame: 10 ms feature step x 8 subsampling.
 _FRAME_S = 0.08
 # Silent leads for the shifted retry variants (two and four encoder frames).

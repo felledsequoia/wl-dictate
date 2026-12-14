@@ -14,23 +14,27 @@ import threading
 import time
 from queue import Empty, Queue
 
+from wldictate_native import (
+    worker_execute_voice_command,
+    worker_finish_voice_stop,
+    worker_handle_final,
+    worker_session_join_timeout,
+)
+
 from . import ipc, lexicon_live
 from .audio import AudioCapture
-from .batch import BATCH_DECODE_BUDGET_S, run_batch_session
-from .commands import match_command, strip_literal
+from .batch import run_batch_session
 from .config import Config
 from .emitter import CorrectingEmitter, make_emitter
 from .handsfree import (
     STOP_KEY,
     HandsFreeController,
     PhraseSpotter,
-    normalize_phrase,
-    strip_trailing_phrase,
 )
 from .model_holder import ManagedTranscriber
 from .parakeet import ParakeetTranscriber
 from .render import RenderProxy
-from .streaming import FINAL_DECODE_TIMEOUT_S, StreamingSession
+from .streaming import StreamingSession
 from .textproc import TextFormatter
 from .transcriber import FasterWhisperTranscriber, Transcriber
 from .transform import Transformer, TransformCoordinator, TransformUnavailable
@@ -61,30 +65,20 @@ def _handle_final(
 ) -> str | None:
     """Route a finalized utterance: voice command, verbatim escape, or
     contextual transform (in that priority order). Returns "stop" when the
-    utterance was the stop phrase (the caller ends the session)."""
+    utterance was the stop phrase (the caller ends the session).
+    Rust: ``wldictate-core::worker::route``."""
     if not final:
         return None
-    correcting = _is_correcting(emitter)
-    if not merge_all:  # a rollover chain is one long message, never a command
-        if stop_phrase and normalize_phrase(final) == normalize_phrase(stop_phrase):
-            if correcting:
-                emitter.sync("")  # the spoken command never stays on screen
-                formatter.reseed("")
-            return "stop"
-        command = match_command(final)
-        if command and correcting:
-            _execute_voice_command(command, emitter, formatter)
-            return None
-        literal = strip_literal(final) if correcting else None
-        if literal is not None:
-            # "literally ..."; type verbatim: remove the guard word from the
-            # screen and never send this utterance to the LLM.
-            emitter.sync(literal)
-            formatter.reseed(literal)
-            return None
-    if coordinator is not None:
-        coordinator.submit(final, merge_all=merge_all)
-    return None
+    stop = worker_handle_final(
+        final,
+        emitter,
+        formatter,
+        coordinator,
+        _is_correcting(emitter),
+        merge_all,
+        stop_phrase or "",
+    )
+    return "stop" if stop else None
 
 
 def _finish_voice_stop(
@@ -95,76 +89,30 @@ def _finish_voice_stop(
     Returns True when the phrase was erased."""
     if not final:
         return False
-    rest = strip_trailing_phrase(final, phrase)
-    if rest is None:  # trailing words don't resemble the phrase: keep them
-        _handle_final(final, emitter, formatter, coordinator, merge_all)
-        return False
-    if not _is_correcting(emitter):
-        return False  # commit mode: the text is already typed and stays
-    if coordinator is not None and rest.strip():
-        coordinator.submit(rest, merge_all=merge_all)
-        return True
-    emitter.sync(rest)
-    formatter.reseed(rest)
-    return True
+    return worker_finish_voice_stop(
+        final,
+        emitter,
+        formatter,
+        coordinator,
+        _is_correcting(emitter),
+        phrase,
+        merge_all,
+    )
 
 
 def _execute_voice_command(action: str, emitter: CorrectingEmitter, formatter) -> None:
     """Run one LLM-free edit command. The spoken command itself is on screen
     (live-typed) as the current utterance region and is always removed."""
-    if action == "scratch":
-        emitter.merge_previous()  # reach back over the previous utterance too
-        emitter.sync("")
-        formatter.reseed("")
-    elif action == "newline":
-        emitter.sync("\n")  # command text replaced by a line break
-        formatter.reseed("")
-    elif action == "enter":
-        emitter.sync("")  # remove the command text first
-        emitter.press_key("Return")
-        # Return typically submits (chat send); the text is no longer ours.
-        emitter.reset_regions()
-        formatter.reseed("")
-    elif action == "tab":
-        emitter.sync("")
-        emitter.press_key("Tab")
-        # Tab may move focus; screen ownership is unknown afterwards.
-        emitter.reset_regions()
-        formatter.reseed("")
-    elif action == "escape":
-        emitter.sync("")
-        emitter.press_key("Escape")
-        emitter.reset_regions()
-        formatter.reseed("")
-    elif action == "copy":
-        # Copy the previous utterance to the clipboard; remove the spoken
-        # command; the text itself stays on screen.
-        emitter.sync("")
-        text = emitter.previous_logical.strip()
-        if text:
-            emitter.set_clipboard(text)
-        formatter.reseed(emitter.previous_logical)
+    worker_execute_voice_command(action, emitter, formatter)
 
 
 def session_join_timeout(cfg: Config) -> float:
-    """Upper bound on legitimate session-thread shutdown work.
-
-    Derived from the same budgets the thread itself honors, so a healthy
-    thread is never declared wedged (the old fixed 10 s join was *shorter*
-    than the shutdown path's own timeouts, producing spurious "did not stop
-    in time" errors and orphaned threads holding the mic and emitter):
-
-    - finalize(): worst case waits a timed-out speculative final decode
-      plus a fresh one; 2 × FINAL_DECODE_TIMEOUT_S;
-    - coordinator.drain(): the in-flight transform's full LLM budget,
-      cfg.contextual.timeout_s (config-validated ≤ 60);
-    - margin for typing the final sync/replacement and teardown.
-
-    The parakeet-batch engine decodes the whole recording after stop, so it also
-    gets the batch decode budget.
-    """
-    base = 2.0 * FINAL_DECODE_TIMEOUT_S + cfg.contextual.timeout_s + 10.0
-    return base + (BATCH_DECODE_BUDGET_S if cfg.engine == BATCH_ENGINE else 0.0)
+    """Upper bound on legitimate session-thread shutdown work (finalize,
+    transform drain, typing; plus the batch decode budget for the
+    parakeet-batch engine). See ``wldictate-core::worker``."""
+    return worker_session_join_timeout(
+        cfg.contextual.timeout_s, cfg.engine == BATCH_ENGINE
+    )
 
 
 class _CaptureManager:

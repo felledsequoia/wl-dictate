@@ -526,3 +526,30 @@ def batch_run_session(
     emit: Callable[..., None],
     clock: Any,
 ) -> None: ...
+
+# wldictate/worker.py
+
+BATCH_DECODE_BUDGET_S: float
+
+def worker_handle_final(
+    final_: str | None,
+    emitter: Any,
+    formatter: Any,
+    coordinator: Any | None,
+    correcting: bool,
+    merge_all: bool,
+    stop_phrase: str,
+) -> bool: ...
+def worker_finish_voice_stop(
+    final_: str | None,
+    emitter: Any,
+    formatter: Any,
+    coordinator: Any | None,
+    correcting: bool,
+    phrase: str,
+    merge_all: bool,
+) -> bool: ...
+def worker_execute_voice_command(action: str, emitter: Any, formatter: Any) -> None: ...
+def worker_session_join_timeout(
+    contextual_timeout_s: float, batch_engine: bool
+) -> float: ...

@@ -30,6 +30,7 @@ mod textproc;
 mod vad;
 mod vkbd;
 mod wordfix;
+mod worker;
 
 #[pymodule]
 fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -57,5 +58,6 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     streaming::register(m)?;
     textproc::register(m)?;
     wordfix::register(m)?;
+    worker::register(m)?;
     Ok(())
 }
