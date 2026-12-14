@@ -97,7 +97,7 @@ cargo build --release --locked --manifest-path rust/wl-dictate-toggle/Cargo.toml
 rm -f "dist/wl-dictate-toggle"
 cp "$CARGO_TARGET_DIR/toggle/release/wl-dictate-toggle" "dist/wl-dictate-toggle"
 
-(cd dist && sha256sum "$NAME" > "$NAME.sha256")
+(cd dist && sha256sum "$NAME" > "$NAME.sha256" && sha256sum wl-dictate-toggle > wl-dictate-toggle.sha256)
 ls -lh "dist/$NAME" "dist/wl-dictate-toggle"
 echo "==> $ROOT/dist/$NAME: checks passed"
 echo "Install with:  utils/install_rust.sh"
