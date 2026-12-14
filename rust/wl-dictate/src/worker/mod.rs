@@ -17,7 +17,7 @@ mod llm;
 mod load;
 mod managed;
 mod model;
-mod proc;
+pub(crate) mod proc;
 mod render;
 mod transformer;
 

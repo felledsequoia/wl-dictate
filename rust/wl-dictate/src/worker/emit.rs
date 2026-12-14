@@ -452,7 +452,7 @@ pub fn make_emitter(t: &Typing) -> Emitter {
         "null" | "none" => Device::Null,
         "stdout" => Device::Stdout,
         _ => {
-            let mut env: Env = std::env::vars().collect();
+            let mut env: Env = super::proc::process_env();
             guess_wayland_env(&mut env);
             Device::Wtype(Box::new(Wtype {
                 timeout_s: t.timeout_s,

@@ -16,7 +16,7 @@ use wldictate_io::hypr::instance_dir;
 const IPC_TIMEOUT: Duration = Duration::from_millis(500);
 
 fn request(cmd: &str) -> Option<Vec<u8>> {
-    let env: HashMap<String, String> = std::env::vars().collect();
+    let env: HashMap<String, String> = crate::worker::proc::process_env();
     let sock = instance_dir(&env)?.join(".socket.sock");
     let mut s = UnixStream::connect(sock).ok()?;
     s.set_read_timeout(Some(IPC_TIMEOUT)).ok()?;

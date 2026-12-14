@@ -103,7 +103,7 @@ impl Transformer {
 
     /// Capture screen context now (runs on the transform thread).
     pub fn prefetch_context(&self) -> ScreenContext {
-        let mut env: Env = std::env::vars().collect();
+        let mut env: Env = super::proc::process_env();
         guess_wayland_env(&mut env);
         ctx::capture_context(&mut CtxHost(env), self.max_chars, self.screenshot).unwrap_or_default()
     }
