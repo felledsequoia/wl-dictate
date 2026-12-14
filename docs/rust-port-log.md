@@ -621,3 +621,35 @@ every generated input.
     untested); idle CPU/RSS with `persistent_capture` on (benchmark config
     turns it off); Whisper engine; AMD/Vulkan decode; a decode run through
     the binary itself (needs a file-decode entry point).
+- 2026-12-14 (46): settings window / word-fix dialog parity pass (branch
+  rp-settings2). Compared the PyQt window (offscreen grab of every page,
+  text dump of every widget) with the slint one (grim of every page) under
+  temp configs. Labels, help text, placeholders, choices and suffixes match
+  (schema generated). Differences found and fixed: spin boxes had -/+
+  buttons and an outside suffix (Python hides the buttons, suffix is inside
+  the text, width 160; now Up/Down step); choices were 360 px (now 300);
+  LLM endpoints card had an "Endpoint" label, an inline name field and
+  dividers, and hid fields with no endpoint (now picker + "Add endpoint"
+  on one row, name asked in a prompt like QInputDialog, no dividers, rows
+  always shown); Store API key card had an "API key" label and a 400 px
+  field (now full-width field + button, no label). Real bug: "Add endpoint"
+  and "Store key" pressed ids never matched the handler (the buttons did
+  nothing); ids reworked (button = row id + 1), tests updated. Word-fix
+  dialog: focus now starts in Heard with the cursor at the end of the
+  prefilled word (typed text appends there, as Python's combo does; checked
+  live in both), editable-combo style recent list (button + list) replaces
+  the "Recent" row, Ctrl+Enter saves. Files split: form.rs (form/edit.rs,
+  form/render.rs), schema per page (utils/dump_settings_schema.py writes
+  page_<key>.rs), settings.slint (rows.slint); every file <= 300 lines.
+  Live (debug build, temp HOME, input only while `hyprctl activewindow` was
+  our pid): word-fix recent list click, existing-rule note + prefilled
+  wanted, Ctrl+Enter wrote word_fixes and printed saved=true; settings
+  Up key stepped Trigger threshold 0.15 -> 0.16 and the status line showed
+  1 unsaved change; Whisper-model drop-down list opened. Not verified: Ctrl+S
+  while a field has focus did not save in the live run (not fixed: a
+  candidate edit, matching the control character, was not built because
+  the machine was overloaded); Add endpoint prompt, Store key, About Open
+  buttons and Reset page not exercised live; PyQt sidebar icons, line-edit
+  clear button and wheel stepping not ported; release build and the
+  nice/-j3 clippy/test re-run after the last edits not done. Note for
+  input tests: a top bar layer covers y<~56, so test windows go lower.
