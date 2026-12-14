@@ -490,3 +490,22 @@ every generated input.
   `{"saved":bool,"heard":..,"wanted":..}` and exits 0 (also on cancel,
   saved=false). Window title "wl-dictate Settings"/"Add word fix", app id
   `wl-dictate`. Not compared side by side with the PyQt window.
+- 2026-12-14 (45): Rust release packaging (branch rp-packaging):
+  `utils/build_rust.sh`, `utils/install_rust.sh`,
+  `systemd/wl-dictate-rust.service` (repo copy only; `wl-dictate.service`
+  and the installed unit untouched), README "Rust build (preview)".
+  Measured (16 cores): clean release build 534 s with a venv capi, 407 s
+  with a fresh target dir and the downloaded capi (second run, shared
+  registry); wheel download 240 MB in ~14 s, sha256 checked. dist/wl-dictate
+  = 42,406,272 B (40.4 MiB); embedded ORT 34.8 MB + models/VAD ~1.9 MB, so
+  Rust code is ~5.7 MB. Two builds from different target dirs and ORT
+  sources (venv vs downloaded wheel) give the same sha256 (30a6037a...), no
+  build path in the binary. Guards pass: size cap, no leaked path, no
+  dynamic ORT/Qt/Python, `--help`, `--check-models --json`, `--devices`.
+  Install script verified with PREFIX=scratch dir. Profile already has
+  opt-level s, lto, codegen-units 1, strip. Tried `panic = "abort"`:
+  41,961,976 B (-444 KB, -1.0%), no speed measured; not adopted (a thread
+  panic would abort the process, a behaviour change, for 1%). Profile
+  unchanged, so no test rerun. Not verified: systemd unit under a real
+  user manager (only `systemd-analyze verify`, which just flagged the
+  binary missing), cold start / RSS of the packaged binary.

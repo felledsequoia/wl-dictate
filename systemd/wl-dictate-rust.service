@@ -1,0 +1,21 @@
+[Unit]
+Description=wl-dictate realtime voice dictation tray (Rust binary)
+Documentation=https://github.com/felledsequoia/wl-dictate
+# Start once the graphical (Wayland) session is up, so the tray can attach and
+# wtype can reach the compositor.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+# Binary from utils/build_rust.sh + utils/install_rust.sh (default ~/.local/bin).
+# Override with `systemctl --user edit wl-dictate.service` if PREFIX differs.
+ExecStart=%h/.local/bin/wl-dictate
+# Always come back, on a crash and after a manual kill / clean exit.
+Restart=always
+RestartSec=2
+# The tray needs the compositor's environment: run once from your session
+# `systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR`.
+
+[Install]
+WantedBy=graphical-session.target
