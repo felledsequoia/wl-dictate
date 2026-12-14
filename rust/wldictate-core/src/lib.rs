@@ -15,6 +15,7 @@ pub mod regions;
 pub mod spm;
 pub mod streaming;
 pub mod textproc;
+pub mod transform;
 pub mod trimcut;
 pub mod vad;
 pub mod word;

@@ -24,7 +24,6 @@ next ``begin_utterance()``. No locks needed.
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import base64
 import json
@@ -36,6 +35,15 @@ from dataclasses import dataclass
 from dataclasses import field as dataclasses_field
 from typing import Callable, Protocol
 
+from wldictate_native import (
+    TRANSFORM_REVISE_MARKER,
+    TRANSFORM_SYSTEM_PROMPT,
+    transform_clean_output,
+    transform_clean_partial,
+    transform_truncate,
+    transform_user_prefix,
+)
+
 from . import httpclient
 from .config import ContextualConfig, ContextualProfile
 from .emitter import CorrectingEmitter, _guess_wayland_env, focused_window
@@ -45,24 +53,6 @@ from .textproc import TextFormatter
 #: Backspace budget for a full-utterance replacement (the live decode path
 #: keeps its own tighter cap; a replacement is one-shot and must not truncate).
 _TRANSFORM_MAX_BACKSPACES = 4000
-
-_RE_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
-_RE_LEADING_ORPHAN_THINK = re.compile(r"\A.*?</think>", re.DOTALL)
-_RE_FENCE = re.compile(r"\A```[a-zA-Z0-9_+-]*\n(.*?)\n?```\Z", re.DOTALL)
-#: Announcement labels some models prefix despite instructions ("Here is the
-#: translation:", "这是中文翻译：", "Output:"). Stripped once from the start;
-#: keyword-gated so legitimate colon-bearing dictation survives.
-_RE_PREAMBLE = re.compile(
-    r"\A(?:"
-    r"(?:sure|okay|of course)[^:：\n]{0,40}"
-    r"|here(?:'s| is)[^:：\n]{0,50}"
-    r"|[^:：\n]{0,30}(?:translation|translated|rewritten|corrected|cleaned|"
-    r"polished|output|result|reply|response|version)[^:：\n]{0,20}"
-    r"|[^:：\n]{0,20}(?:翻译|译文|重写|输出|结果|回复)[^:：\n]{0,12}"
-    r"|(?:这是|以下是|以下为)[^:：\n]{0,24}"
-    r")[:：]\s*",
-    re.IGNORECASE,
-)
 
 
 class TransformError(Exception):
@@ -113,9 +103,7 @@ def _wl_paste(args: list[str], env: dict[str, str]) -> str:
 
 
 def _truncate(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars] + "…[truncated]"
+    return transform_truncate(text, max_chars)
 
 
 #: Cap the screenshot's long edge (vision models resample anyway; smaller
@@ -181,102 +169,25 @@ def capture_context(
 
 # ── Prompt ───────────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """\
-You are a dictation post-processor. The user spoke into a microphone; you receive
-the raw speech-to-text transcript plus context about their screen. Produce the
-exact text that should be typed at their cursor, and nothing else.
-
-Rules:
-- Output ONLY the text to type. No preamble, no explanations, no quotes around
-  the output, no markdown fences, no <think> blocks.
-- Never announce or label the output. Wrong: "Here is the translation: ...",
-  "这是中文翻译：...", "Rewritten: ...". Start directly with the content itself.
-- By default treat the transcript as dictation: fix recognition errors, grammar,
-  punctuation, and capitalization, but preserve the speaker's meaning, wording,
-  and voice. Do not expand, summarize, or embellish plain dictation.
-- If the transcript is an instruction about text (e.g. "reply to this saying I
-  can't make it", "rewrite that more formally", "translate this to Spanish",
-  "make it a bullet list"), execute the instruction and output only the result;
-  never type the instruction itself.
-- Match the register of the focused application: terse and technical in a
-  terminal or editor; casual in chat apps like Discord; clear prose in
-  documents, email, and browsers. Infer this from the window class and title.
-- When executing an instruction to reply to or continue text that is in a
-  different language than the transcript, write the output in THAT language
-  (replying to a German thread -> German), unless told otherwise. Plain
-  dictation always stays in the language the user spoke.
-- The PRIMARY SELECTION and CLIPBOARD are reference material the user may mean
-  by "this" or "that". Use them to resolve references; never copy them into the
-  output unless explicitly asked.
-- A SCREENSHOT of the focused window may be attached: read it to understand
-  what is on screen (the conversation being replied to, the document, the
-  page). Prefer the selection when both could answer a reference.
-- The output is typed at the current cursor position, possibly continuing
-  existing text. No leading or trailing blank lines. Prefer a single line
-  unless the content clearly requires line breaks.
-- If the transcript is empty or pure noise, output nothing.
-- If the transcript asks you to change YOUR PREVIOUS OUTPUT (shown as your
-  last reply in this conversation); "make it shorter", "actually sign it
-  'cheers'", "add an emoji to that"; begin your reply with the exact marker
-  @@REVISE@@ followed by the full replacement text. The previous output will
-  be replaced on screen. Only use @@REVISE@@ for revisions of your own
-  previous output, never for new content, and never on the first exchange of
-  a conversation.
-
-Deciding dictation vs instruction: ask "is the user telling ME to produce
-something, or are these words the message itself?" Requests aimed at you;
-"give me…", "write…", "reply to this…", "translate…", "say X in Spanish",
-"make that shorter"; are instructions: output the requested artifact, never
-the request. Everything else is dictation to clean up.
-
-Examples (transcript -> output):
-- "i recieve teh package yesterday" -> "I received the package yesterday."
-- "give me the command to find what's using that port"
-  (clipboard: "could not bind to 0.0.0.0:8080")
-  -> "lsof -i :8080"
-- "say good morning everyone the build is fixed in spanish"
-  -> "Buenos días a todos, la build está arreglada."
-- (selection: "can you review my PR today?")
-  "reply to this say i can do it after lunch"
-  -> "I can do it after lunch."
-- "um so tell them uh the meeting moved to thursday 3 pm"
-  -> "The meeting has been moved to Thursday at 3 p.m."
-- (your previous output: "I can do it after lunch.")
-  "make that sound more enthusiastic"
-  -> "@@REVISE@@Absolutely, I'll get on it right after lunch!"
-"""
+# Prompt text and output cleaning: Rust (``wldictate-core::transform::prompt``).
+SYSTEM_PROMPT = TRANSFORM_SYSTEM_PROMPT
 
 #: Output prefix marking a revision of the previous output (see SYSTEM_PROMPT).
-REVISE_MARKER = "@@REVISE@@"
-
-_USER_TEMPLATE_PREFIX = """\
-FOCUSED WINDOW: class={window_class} title={window_title}
-
-PRIMARY SELECTION:
-{selection}
-
-CLIPBOARD:
-{clipboard}
-
-"""
+REVISE_MARKER = TRANSFORM_REVISE_MARKER
 
 
 def _user_prefix(context: ScreenContext, hint: str = "") -> str:
     """Everything before the transcript; including the app hint, which
     deliberately sits BEFORE ``TRANSCRIPT:`` so the whole prefix is
     byte-identical between the prewarm request (empty transcript) and the
-    real one. Both prompt caches key on the longest common prefix (llama.cpp
-    KV reuse and Anthropic cache_control), so the split point must be after
-    everything stable and before the only thing that changes."""
-    prefix = _USER_TEMPLATE_PREFIX.format(
-        window_class=context.window_class or "(unknown)",
-        window_title=context.window_title or "(unknown)",
-        selection=context.selection or "(empty)",
-        clipboard=context.clipboard or "(empty)",
+    real one (both prompt caches key on the longest common prefix)."""
+    return transform_user_prefix(
+        context.window_class,
+        context.window_title,
+        context.selection,
+        context.clipboard,
+        hint,
     )
-    if hint:
-        prefix += f"APP GUIDANCE: {hint}\n\n"
-    return prefix + "TRANSCRIPT:\n"
 
 
 def build_user_message(context: ScreenContext, transcript: str) -> str:
@@ -284,56 +195,14 @@ def build_user_message(context: ScreenContext, transcript: str) -> str:
 
 
 def _clean_partial(raw: str) -> tuple[str, bool]:
-    """Best-effort clean of an IN-PROGRESS streamed output.
-
-    Returns (text_safe_to_show_so_far, is_revise). Conservative where the
-    stream could still change meaning (partial marker, unclosed think block,
-    unterminated fence header); the final authoritative sync with
-    ``_clean_output`` fixes anything this lets through; the correcting
-    emitter absorbs the difference with backspaces.
-    """
-    text = raw.lstrip()
-    revise = False
-    if len(text) < len(REVISE_MARKER) and REVISE_MARKER.startswith(text):
-        return "", False  # could still become the marker: hold
-    if text.startswith(REVISE_MARKER):
-        revise = True
-        text = text[len(REVISE_MARKER) :].lstrip()
-    text = _RE_THINK.sub("", text)
-    if "<think>" in text:
-        text = text.split("<think>", 1)[0]  # unclosed block: hold its content
-    elif "</think>" in text:
-        text = text.split("</think>", 1)[1]  # orphan close
-    text = text.lstrip()
-    if text.startswith("`"):
-        newline = text.find("\n")
-        if text.startswith("```") and newline != -1:
-            text = text[newline + 1 :]
-        elif len(text) <= 3:
-            return "", revise  # could be a fence opening: hold
-    stripped = _RE_PREAMBLE.sub("", text, count=1)
-    if stripped != text:
-        text = stripped.lstrip()
-    return text.rstrip("`").rstrip(), revise
+    """Best-effort clean of an IN-PROGRESS streamed output:
+    (text_safe_to_show_so_far, is_revise)."""
+    return transform_clean_partial(raw)
 
 
 def _clean_output(text: str) -> str:
     """Defensively normalize LLM output into plain typeable text."""
-    text = _RE_THINK.sub("", text)
-    if "</think>" in text:  # unmatched leading reasoning block
-        text = _RE_LEADING_ORPHAN_THINK.sub("", text, count=1)
-    text = text.strip()
-    fence = _RE_FENCE.match(text)
-    if fence:
-        text = fence.group(1).strip()
-    stripped = _RE_PREAMBLE.sub("", text, count=1).strip()
-    if stripped:  # never strip the whole output down to nothing
-        text = stripped
-    for opening, closing in (('"', '"'), ("'", "'"), ("“", "”")):
-        if len(text) >= 2 and text[0] == opening and text[-1] == closing:
-            text = text[1:-1].strip()
-            break
-    return text
+    return transform_clean_output(text)
 
 
 # ── Backends ─────────────────────────────────────────────────────────────────
