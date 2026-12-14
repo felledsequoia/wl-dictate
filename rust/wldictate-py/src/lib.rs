@@ -18,6 +18,7 @@ mod hardware;
 mod hypr;
 mod lexicon;
 mod notify;
+mod parakeet;
 mod phonetic;
 mod render;
 mod streaming;
@@ -36,6 +37,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     cloud::register(m)?;
     addons::register(m)?;
     hardware::register(m)?;
+    parakeet::register(m)?;
     commands::register(m)?;
     config::register(m)?;
     lexicon::register(m)?;

@@ -130,7 +130,7 @@ Sizes are lines of code without blank lines and comments.
 
 | module | lines | does | in Rust |
 |---|---|---|---|
-| `parakeet.py` | 201 | Parakeet TDT via onnx-asr + ONNX Runtime | `ort`. Port onnx-asr's pieces: the mel preprocessor (it is an ONNX model itself), the encoder call, and the TDT greedy decode loop (~100 lines). Keep the 2 s length buckets and the warm-up. Check whether the `parakeet-rs` crate already does this before writing it. |
+| `parakeet.py` | 201 | Parakeet TDT via onnx-asr + ONNX Runtime | **Done** (HASH): `wldictate-engines::parakeet` on `ort`; text and timestamped words identical to onnx-asr on 194 clips (CUDA and CPU). onnx-asr kept for model download only. |
 | `parakeet_cpp.py` | 171 | Parakeet on parakeet.cpp + Vulkan | FFI to the same C API with `bindgen`. Same add-on download. |
 | `transcriber.py` | 141 | faster-whisper backend | `whisper-rs`. Different engine (whisper.cpp vs CTranslate2): re-run the README accuracy table before switching. |
 | `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | **Done** (a8a4b85): `wldictate-engines::{cloud,http}`, `ureq` on rustls/ring + system CAs (+718 KB); requests and errors identical to urllib on a local server. |

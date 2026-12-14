@@ -452,3 +452,22 @@ def hw_profile_fits(
 def hw_select_profile(
     current: str, profiles: list[tuple[str, str, str, str]], res: tuple[int, int, str]
 ) -> tuple[str, str | None]: ...
+
+# wldictate/parakeet.py
+
+class NativeParakeet:
+    def __init__(
+        self,
+        lib: str | os.PathLike[str],
+        encoder: str | os.PathLike[str],
+        decoder_joint: str | os.PathLike[str],
+        vocab: str | os.PathLike[str],
+        config: str | os.PathLike[str] | None,
+        preprocessor: str | os.PathLike[str],
+        cuda: bool,
+    ) -> None: ...
+    @property
+    def device(self) -> str: ...
+    def recognize(
+        self, audio: object
+    ) -> tuple[list[str], list[float], list[float], list[float]]: ...

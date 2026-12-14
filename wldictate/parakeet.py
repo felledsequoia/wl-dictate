@@ -1,4 +1,8 @@
-"""NVIDIA Parakeet TDT 0.6B (ONNX via ``onnx-asr``) transcriber.
+"""NVIDIA Parakeet TDT 0.6B (ONNX Runtime) transcriber.
+
+The model graphs and the decode (log-mel preprocessor, encoder, TDT greedy
+search) run in Rust (``wldictate-engines::parakeet``) on the process's
+``libonnxruntime``; ``onnx-asr`` only resolves and downloads model files.
 
 Used by both engines: the live streaming engine (``engine: "parakeet"``)
 calls :meth:`ParakeetTranscriber.transcribe` for timestamped words, exactly
@@ -13,8 +17,11 @@ and built-in punctuation/capitalization.
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -24,7 +31,6 @@ from .transcriber import SAMPLE_RATE, Transcriber, Word
 
 PARAKEET_DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
 _CUDA_EP = "CUDAExecutionProvider"
-_CPU_EP = "CPUExecutionProvider"
 # Parakeet uses full attention: memory grows with input length, so long
 # recordings are decoded in chunks cut at the quietest point near the limit.
 MAX_CHUNK_S = 120.0
@@ -49,38 +55,97 @@ PAD_BUCKET_S = 2.0
 WARM_MAX_S = 24.0
 
 
+class _Text:
+    """``recognize(audio, sample_rate) -> str`` (onnx-asr's text adapter)."""
+
+    def __init__(self, native) -> None:
+        self._native = native
+
+    def recognize(self, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> str:
+        tokens = self._native.recognize(_f32(audio))[0]
+        return "".join(tokens).lstrip(" ")
+
+
+class _Result:
+    def __init__(self, tokens, starts, ends, logprobs) -> None:
+        self.tokens, self.timestamps = tokens, starts
+        self.end_timestamps, self.logprobs = ends, logprobs
+
+
+class _Timestamped(_Text):
+    """``recognize(audio, sample_rate)`` -> tokens with timestamps."""
+
+    def recognize(self, audio: np.ndarray, sample_rate: int = SAMPLE_RATE):
+        return _Result(*self._native.recognize(_f32(audio)))
+
+
+def _f32(audio: np.ndarray) -> np.ndarray:
+    return np.ascontiguousarray(audio, dtype=np.float32)
+
+
+def _preprocessor(features: int, cuda: bool) -> str:
+    """onnx-asr's NeMo log-mel graph: the convolution variant on the GPU
+    (what onnx-asr picks there), the STFT one on the CPU."""
+    import onnx_asr.preprocessors
+
+    data = os.path.join(os.path.dirname(onnx_asr.preprocessors.__file__), "data")
+    return os.path.join(data, f"nemo{features}{'_conv' if cuda else ''}.onnx")
+
+
+def _model_files(model_name: str) -> dict[str, Path]:
+    """Resolve (downloading on first use) the model's files via onnx-asr."""
+    from onnx_asr.model_specs import create_asr_resolver
+
+    return create_asr_resolver(model_name).resolve_model()
+
+
 class ParakeetTranscriber(Transcriber):
-    """Parakeet TDT via onnx-asr: timestamped words (live) or text (batch)."""
+    """Parakeet TDT: timestamped words (live) or text (batch)."""
 
     def __init__(
         self, model_name: str = PARAKEET_DEFAULT_MODEL, device: str = "auto"
     ) -> None:
         self._model_name = model_name
         self._device_pref = device
-        # onnx-asr adapters (plain text / timestamped); Any: tests inject fakes.
+        # Text / timestamped decoders; Any: tests inject fakes.
         self._model: Any = None
         self._timestamped: Any = None
         self.device = "unloaded"
 
-    def _providers(self) -> list[str]:
+    def _want_cuda(self) -> bool:
         import onnxruntime
 
         if self._device_pref == "cpu":
-            return [_CPU_EP]
-        if _CUDA_EP in onnxruntime.get_available_providers():
-            return [_CUDA_EP, _CPU_EP]
-        return [_CPU_EP]
+            return False
+        return _CUDA_EP in onnxruntime.get_available_providers()
 
     def load(self) -> None:
-        import onnx_asr
+        import onnxruntime
 
-        providers = self._providers()
-        self._model = onnx_asr.load_model(self._model_name, providers=providers)
-        self._timestamped = self._model.with_timestamps()
-        # onnxruntime silently drops the CUDA EP when CUDA/cuDNN libs fail to
-        # load; report the provider the sessions actually got.
-        active = _session_providers(self._model)
-        self.device = "cuda" if _CUDA_EP in active else "cpu"
+        from wldictate_native import NativeParakeet
+
+        from .vad import _ort_library
+
+        files = _model_files(self._model_name)
+        config = files.get("config")
+        features = 80
+        if config is not None:
+            features = json.loads(Path(config).read_text()).get("features_size", 80)
+        cuda = self._want_cuda()
+        native = NativeParakeet(
+            _ort_library(onnxruntime),
+            files["encoder"],
+            files["decoder_joint"],
+            files["vocab"],
+            config,
+            _preprocessor(features, cuda),
+            cuda,
+        )
+        self._model = _Text(native)
+        self._timestamped = _Timestamped(native)
+        # The CUDA provider may fail to register (CUDA/cuDNN libs missing):
+        # report where the encoder actually runs.
+        self.device = native.device
 
     def warmup(self) -> float:
         """Throwaway decodes at every live bucket size (CUDA kernels, cuDNN
@@ -176,20 +241,6 @@ def drop_trailing_stop(words: list[Word]) -> list[Word]:
     if not stripped.strip():
         return words[:-1]
     return [*words[:-1], Word(stripped, last.start, last.end, last.prob)]
-
-
-def _session_providers(obj, depth: int = 4) -> set[str]:
-    """Providers of every onnxruntime session reachable from ``obj``."""
-    import onnxruntime
-
-    if isinstance(obj, onnxruntime.InferenceSession):
-        return set(obj.get_providers())
-    if depth == 0 or not hasattr(obj, "__dict__"):
-        return set()
-    found: set[str] = set()
-    for value in vars(obj).values():
-        found |= _session_providers(value, depth - 1)
-    return found
 
 
 def _quietest(audio: np.ndarray, lo: int, hi: int) -> int:
