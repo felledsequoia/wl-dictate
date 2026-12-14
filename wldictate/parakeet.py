@@ -96,10 +96,11 @@ def _preprocessor(features: int, cuda: bool) -> str:
 
 
 def _model_files(model_name: str) -> dict[str, Path]:
-    """Resolve (downloading on first use) the model's files via onnx-asr."""
-    from onnx_asr.model_specs import create_asr_resolver
+    """Resolve (downloading on first use) the model's files in the Hugging
+    Face cache (Rust: ``wldictate-engines::parakeet_models``)."""
+    from wldictate_native import parakeet_model_files
 
-    return create_asr_resolver(model_name).resolve_model()
+    return {role: Path(path) for role, path in parakeet_model_files(model_name)}
 
 
 class ParakeetTranscriber(Transcriber):

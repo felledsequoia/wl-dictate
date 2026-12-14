@@ -60,7 +60,27 @@ impl NativeParakeet {
     }
 }
 
+/// onnx-asr's `resolve_model()` for Parakeet TDT models: role -> path
+/// (`config` only when present). Downloads missing files; raises
+/// FileNotFoundError on failure.
+#[pyfunction]
+fn parakeet_model_files(py: Python<'_>, model: String) -> PyResult<Vec<(&'static str, PathBuf)>> {
+    let f = py
+        .detach(|| wldictate_engines::parakeet_models::resolve(&model))
+        .map_err(pyo3::exceptions::PyFileNotFoundError::new_err)?;
+    let mut out = vec![
+        ("encoder", f.encoder),
+        ("decoder_joint", f.decoder_joint),
+        ("vocab", f.vocab),
+    ];
+    if let Some(c) = f.config {
+        out.push(("config", c));
+    }
+    Ok(out)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeParakeet>()?;
+    m.add_function(wrap_pyfunction!(parakeet_model_files, m)?)?;
     Ok(())
 }
