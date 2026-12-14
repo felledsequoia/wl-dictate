@@ -6,16 +6,19 @@ hours. With ``model_idle_unload_s`` set, the model is dropped after that much
 idle time and reloaded when dictation next starts. The reload happens after
 the microphone is already capturing (30 s queue), so no speech is lost; the
 first words just appear a moment later.
+
+The state machine and its lock live in Rust
+(``wldictate-engines::model_holder``); this class keeps the transcriber API.
 """
 
 from __future__ import annotations
 
 import gc
-import threading
-import time
 from typing import Callable
 
 import numpy as np
+
+from wldictate_native import NativeModelHolder
 
 from .transcriber import Transcriber, Word
 
@@ -31,51 +34,40 @@ class ManagedTranscriber(Transcriber):
         live_decodes: bool = True,
         log: Callable[[str], None] = lambda _m: None,
     ) -> None:
-        self._loader = loader
         self._idle_unload_s = idle_unload_s
         self._log = log
-        self._lock = threading.Lock()
-        self._inner: Transcriber | None = None
-        self._last_used = time.monotonic()
+        self._native = NativeModelHolder(loader, float(idle_unload_s), log)
         self.live_decodes = live_decodes
 
     @property
     def loaded(self) -> bool:
-        return self._inner is not None
+        return self._native.loaded
+
+    @property
+    def _last_used(self) -> float:
+        return self._native.last_used
 
     @property
     def device(self) -> str:
-        inner = self._inner
+        inner = self._native.current()
         return getattr(inner, "device", "unloaded") if inner else "unloaded"
 
     def adopt(self, inner: Transcriber) -> None:
         """Install an already loaded+warmed model (worker startup)."""
-        with self._lock:
-            self._inner = inner
-            self._last_used = time.monotonic()
+        self._native.adopt(inner)
 
     def ensure(self) -> Transcriber:
-        with self._lock:
-            if self._inner is None:
-                t0 = time.monotonic()
-                self._log("reloading model after idle unload...")
-                self._inner = self._loader()
-                self._log(f"model reloaded in {time.monotonic() - t0:.2f}s")
-            self._last_used = time.monotonic()
-            return self._inner
+        return self._native.ensure()
 
     def touch(self) -> None:
-        self._last_used = time.monotonic()
+        self._native.touch()
 
     def maybe_unload(self, now: float | None = None) -> bool:
         """Drop the model if idle long enough. Call only between sessions."""
-        if self._idle_unload_s <= 0 or self._inner is None:
+        dropped = self._native.take_if_idle(now)
+        if dropped is None:
             return False
-        now = time.monotonic() if now is None else now
-        if now - self._last_used < self._idle_unload_s:
-            return False
-        with self._lock:
-            self._inner = None
+        del dropped
         gc.collect()  # release onnxruntime/CTranslate2 sessions -> GPU memory
         self._log(f"model unloaded after {self._idle_unload_s:.0f}s idle")
         return True

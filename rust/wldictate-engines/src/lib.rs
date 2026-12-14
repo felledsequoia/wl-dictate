@@ -6,5 +6,6 @@ pub mod cloud;
 pub mod gpus;
 pub mod hardware;
 pub mod http;
+pub mod model_holder;
 pub mod parakeet;
 pub mod parakeet_cpp;

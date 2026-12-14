@@ -17,6 +17,7 @@ mod handsfree;
 mod hardware;
 mod hypr;
 mod lexicon;
+mod model_holder;
 mod notify;
 mod parakeet;
 mod parakeet_cpp;
@@ -38,6 +39,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     cloud::register(m)?;
     addons::register(m)?;
     hardware::register(m)?;
+    model_holder::register(m)?;
     parakeet::register(m)?;
     parakeet_cpp::register(m)?;
     commands::register(m)?;
