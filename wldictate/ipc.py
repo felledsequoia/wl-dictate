@@ -23,22 +23,23 @@ libraries occasionally print to stdout, and that must never break the protocol.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from typing import Any
 
-VALID_COMMANDS = ("start", "stop", "quit", "wake_on", "wake_off")
-VALID_EVENTS = (
-    "ready",
-    "listening",
-    "stopped",
-    "commit",
-    "error",
-    "log",
-    "wake",
-    "voice_stop",
+from wldictate_native import (
+    IPC_VALID_COMMANDS,
+    IPC_VALID_EVENTS,
+    IPC_VALID_MODES,
+    ipc_format_command,
+    ipc_format_event,
+    ipc_parse_command,
+    ipc_parse_event,
 )
-VALID_MODES = ("standard", "contextual")
+
+# Rust: wldictate-core::ipc (JSON with Python json semantics in
+# wldictate-core::pyjson).
+VALID_COMMANDS = tuple(IPC_VALID_COMMANDS)
+VALID_EVENTS = tuple(IPC_VALID_EVENTS)
+VALID_MODES = tuple(IPC_VALID_MODES)
 
 
 @dataclass(frozen=True)
@@ -66,68 +67,20 @@ def format_command(
     device_name: str | None = None,
     mode: str | None = None,
 ) -> str:
-    payload: dict[str, Any] = {"cmd": cmd}
-    if device is not None:
-        payload["device"] = device
-    if device_name is not None:
-        payload["device_name"] = device_name
-    if mode is not None:
-        payload["mode"] = mode
-    return json.dumps(payload)
+    return ipc_format_command(cmd, device, device_name, mode)
 
 
 def parse_command(line: str) -> Command | None:
     """Parse a command line; returns None for junk/unknown input."""
-    obj = _parse_obj(line)
-    if obj is None:
-        return None
-    cmd = obj.get("cmd")
-    if cmd not in VALID_COMMANDS:
-        return None
-    device = obj.get("device")
-    if device is not None and not isinstance(device, int):
-        device = None
-    device_name = obj.get("device_name")
-    if device_name is not None and not isinstance(device_name, str):
-        device_name = None
-    mode = obj.get("mode")
-    if mode not in VALID_MODES:
-        mode = "standard"
-    return Command(cmd=cmd, device=device, device_name=device_name, mode=mode)
+    parsed = ipc_parse_command(line)
+    return None if parsed is None else Command(*parsed)
 
 
 def format_event(ev: str, *, text: str | None = None, msg: str | None = None) -> str:
-    payload: dict[str, Any] = {"ev": ev}
-    if text is not None:
-        payload["text"] = text
-    if msg is not None:
-        payload["msg"] = msg
-    return json.dumps(payload)
+    return ipc_format_event(ev, text, msg)
 
 
 def parse_event(line: str) -> Event | None:
     """Parse an event line; non-JSON/unknown lines return None (treat as log)."""
-    obj = _parse_obj(line)
-    if obj is None:
-        return None
-    ev = obj.get("ev")
-    if ev not in VALID_EVENTS:
-        return None
-    text = obj.get("text")
-    msg = obj.get("msg")
-    return Event(
-        ev=ev,
-        text=text if isinstance(text, str) else None,
-        msg=msg if isinstance(msg, str) else None,
-    )
-
-
-def _parse_obj(line: str) -> dict[str, Any] | None:
-    line = line.strip()
-    if not line.startswith("{"):
-        return None
-    try:
-        obj = json.loads(line)
-    except (json.JSONDecodeError, ValueError):
-        return None
-    return obj if isinstance(obj, dict) else None
+    parsed = ipc_parse_event(line)
+    return None if parsed is None else Event(*parsed)

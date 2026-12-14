@@ -17,6 +17,7 @@ mod gpus;
 mod handsfree;
 mod hardware;
 mod hypr;
+mod ipc;
 mod lexicon;
 mod model_holder;
 mod notify;
@@ -68,6 +69,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     streaming::register(m)?;
     textproc::register(m)?;
     wordfix::register(m)?;
+    ipc::register(m)?;
     single_instance::register(m)?;
     transform::register(m)?;
     transform_backend::register(m)?;
