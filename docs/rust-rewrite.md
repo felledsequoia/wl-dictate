@@ -131,7 +131,7 @@ Sizes are lines of code without blank lines and comments.
 | module | lines | does | in Rust |
 |---|---|---|---|
 | `parakeet.py` | 201 | Parakeet TDT via onnx-asr + ONNX Runtime | **Done** (8f1d0b8): `wldictate-engines::parakeet` on `ort`; text and timestamped words identical to onnx-asr on 194 clips (CUDA and CPU). onnx-asr kept for model download only. |
-| `parakeet_cpp.py` | 171 | Parakeet on parakeet.cpp + Vulkan | **Done** (HASH): `wldictate-engines::parakeet_cpp`; same words as ctypes on 194 clips, same WER on 320. |
+| `parakeet_cpp.py` | 171 | Parakeet on parakeet.cpp + Vulkan | **Done** (aa6796c): `wldictate-engines::parakeet_cpp`; same words as ctypes on 194 clips, same WER on 320. |
 | `transcriber.py` | 141 | faster-whisper backend | `whisper-rs`. Different engine (whisper.cpp vs CTranslate2): re-run the README accuracy table before switching. |
 | `cloud.py` | 113 | OpenAI-compatible `/audio/transcriptions` | **Done** (a8a4b85): `wldictate-engines::{cloud,http}`, `ureq` on rustls/ring + system CAs (+718 KB); requests and errors identical to urllib on a local server. |
 | `addons.py` | 254 | pinned downloads with sha256 | **Done** (9345440): `wldictate-engines::addons`, ureq + ring sha256 + zip/tar; resumes with Range; trees identical to Python. |
