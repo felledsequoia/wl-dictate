@@ -18,6 +18,8 @@ wldictate-core.workspace = true
 wldictate-io.workspace = true
 wldictate-engines.workspace = true
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "backend-winit-wayland", "renderer-software"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "backend-winit-wayland", "renderer-software", "renderer-femtovg"] }
 png = { version = "0.17", default-features = false }
 
+[build-dependencies]
+slint-build = "1.19"

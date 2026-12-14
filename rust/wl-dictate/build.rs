@@ -33,7 +33,14 @@ fn fnv(files: &[PathBuf]) -> u64 {
     h
 }
 
+/// The settings window and word-fix dialog (slint, dark style).
+fn compile_ui() {
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
+    slint_build::compile_with_config("ui/ui.slint", config).expect("slint ui");
+}
+
 fn main() {
+    compile_ui();
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=WLD_ORT_CAPI");
     let capi = env::var_os("WLD_ORT_CAPI")

@@ -1,0 +1,82 @@
+// Colours and small widgets shared by the settings window and the word-fix
+// dialog. Values are the ones of settings_widgets.STYLESHEET (Python).
+
+export global Theme {
+    out property <color> bg: #16181d;
+    out property <color> sidebar: #12141a;
+    out property <color> surface: #1e2128;
+    out property <color> surface-hi: #262a33;
+    out property <color> border: #2f3440;
+    out property <color> text: #e6e8ee;
+    out property <color> dim: #9aa1b1;
+    out property <color> accent: #8ab4ff;
+    out property <color> accent-dim: #5b7fc7;
+    out property <color> danger: #ff8a8a;
+    out property <color> on-accent: #0d1220;
+}
+
+// variant: "default" | "primary" | "flat"
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <string> variant: "default";
+    in property <bool> enabled: true;
+    callback clicked();
+    min-width: 36px;
+    height: 34px;
+    border-radius: 9px;
+    border-width: root.variant == "default" ? 1px : 0px;
+    border-color: ta.has-hover && root.enabled ? Theme.accent-dim : Theme.border;
+    background: root.variant == "primary" ? (!root.enabled ? Theme.accent-dim : ta.has-hover ? #a6c5ff : Theme.accent) : root.variant == "flat" ? transparent : (ta.pressed ? Theme.surface : Theme.surface-hi);
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            font-weight: root.variant == "primary" ? 600 : 400;
+            color: root.variant == "primary" ? (root.enabled ? Theme.on-accent : #26324a) : root.variant == "flat" ? (ta.has-hover ? Theme.text : Theme.dim) : Theme.text;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: 44px;
+    height: 26px;
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 40px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.checked ? Theme.accent : Theme.border;
+        animate background { duration: 140ms; }
+        Rectangle {
+            y: 3px;
+            x: root.checked ? 21px : 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? Theme.on-accent : Theme.text;
+            animate x { duration: 140ms; easing: ease-out; }
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}

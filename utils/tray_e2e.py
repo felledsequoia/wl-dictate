@@ -162,20 +162,32 @@ def main() -> int:
     try:
         item = f"org.kde.StatusNotifierItem-{tray.pid}-1"
         wait_for(
-            lambda: item in busctl(
-                "get-property",
-                "org.kde.StatusNotifierWatcher",
-                "/StatusNotifierWatcher",
-                "org.kde.StatusNotifierWatcher",
-                "RegisteredStatusNotifierItems",
+            lambda: (
+                item
+                in busctl(
+                    "get-property",
+                    "org.kde.StatusNotifierWatcher",
+                    "/StatusNotifierWatcher",
+                    "org.kde.StatusNotifierWatcher",
+                    "RegisteredStatusNotifierItems",
+                )
             ),
             "tray item on the StatusNotifierWatcher",
         )
         print(f"OK tray item registered: {item}")
         layout = json.loads(
             busctl(
-                "--json=short", "call", item, "/MenuBar",
-                "com.canonical.dbusmenu", "GetLayout", "iias", "0", "--", "-1", "0",
+                "--json=short",
+                "call",
+                item,
+                "/MenuBar",
+                "com.canonical.dbusmenu",
+                "GetLayout",
+                "iias",
+                "0",
+                "--",
+                "-1",
+                "0",
             )
         )
         menu = [x for x in labels(layout) if x]
@@ -210,7 +222,9 @@ def main() -> int:
         print("OK stop -> stopped")
 
         toggle("--hold-start")
-        wait_for(lambda: text().count("--- dictation started") > n_started + 1, "hold start")
+        wait_for(
+            lambda: text().count("--- dictation started") > n_started + 1, "hold start"
+        )
         toggle("--hold-stop")
         wait_for(lambda: text().count('"ev": "stopped"') >= 2, "hold stop")
         print("OK hold-start / hold-stop")
@@ -220,7 +234,11 @@ def main() -> int:
         ).stdout.split()
         os.kill(int(worker[0]), signal.SIGKILL)
         wait_for(lambda: "restarting in 1s" in text(), "restart message")
-        wait_for(lambda: text().count('"ev": "ready"') >= 2, "worker ready again", READY_TIMEOUT_S)
+        wait_for(
+            lambda: text().count('"ev": "ready"') >= 2,
+            "worker ready again",
+            READY_TIMEOUT_S,
+        )
         print("OK killed worker restarted")
         metrics["tray_rss_kb_after"] = rss_kb(tray.pid)
     finally:
