@@ -1,4 +1,5 @@
-# libwhisper.so for wl-dictate's Whisper add-on: whisper.cpp + wl_whisper.c.
+# libwlwhisper.so for wl-dictate's Whisper add-on: whisper.cpp + wl_whisper.c.
+# Build with utils/build_whisper_addon.sh (flags, arch list, packaging); manual:
 #   cmake -S . -B build -DWHISPER_SRC=/path/to/whisper.cpp -DGGML_CUDA=ON \
 #         -DCMAKE_CUDA_ARCHITECTURES="75;86;89" -DCMAKE_BUILD_TYPE=Release
 cmake_minimum_required(VERSION 3.18)

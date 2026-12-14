@@ -9,7 +9,7 @@ contextual mode against ``utils/llm_stub.py`` on that port (the stub must
 already be running); ``--idle-unload S`` sets ``model_idle_unload_s``.
 Default worker: ``python wl_dictate.py --worker``. Prints the commit events
 and the reconstructed screen text as JSON. Creates and removes a null sink
-named ``wld_e2e`` (silent: nothing reaches the speakers).
+named ``wld_e2e_<pid>`` (silent: nothing reaches the speakers).
 """
 
 from __future__ import annotations
@@ -29,7 +29,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-SINK = "wld_e2e"
+# One sink per process: two runs at once (other worktrees) must not mix audio.
+SINK = f"wld_e2e_{os.getpid()}"
 FIXTURE = ROOT / "tests" / "fixtures" / "replay" / "correcting_trim.npz"
 REWRITE = re.compile(r"^\[rewrite\] -(\d+) \+(.*)$")
 EMIT = re.compile(r"^\[emit\] (.*)$")
@@ -215,6 +216,7 @@ def main() -> int:
     ap.add_argument("--stub", type=int, default=None)
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--idle-unload", type=float, default=0.0)
+    ap.add_argument("--model", default=None, help="Whisper model (config 'model')")
     a = ap.parse_args()
     cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
     if len(cmd) == 1:
@@ -233,6 +235,8 @@ def main() -> int:
     ).stdout.strip()
     try:
         extra: dict = {"model_idle_unload_s": a.idle_unload}
+        if a.model:
+            extra["model"] = a.model
         start = "standard"
         if a.stub:
             extra.update(contextual_cfg(a.stub, not a.no_stream))

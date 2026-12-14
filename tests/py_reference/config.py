@@ -376,7 +376,7 @@ class Config:
     # OpenAI-compatible API (see ``cloud``), final decodes only.
     engine: str = "parakeet"
     parakeet_model: str = "nemo-parakeet-tdt-0.6b-v2"
-    model: str = "small.en"
+    model: str = "large-v3-turbo"
     # auto: NVIDIA -> ONNX Runtime + CUDA; AMD -> parakeet.cpp + Vulkan;
     # otherwise CPU. "vulkan" forces parakeet.cpp + Vulkan on any GPU
     # (Parakeet engines only; Whisper treats it as auto).

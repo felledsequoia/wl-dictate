@@ -191,15 +191,44 @@ fn fetch_blob(url: &str, blob: &Path) -> Result<(), String> {
 }
 
 /// `snapshots/<commit>/<file>` -> `../../blobs/<etag>` (relative, one
-/// `../` per directory level of `file`).
-fn link(storage: &Path, commit: &str, file: &str, etag: &str) -> Result<(), String> {
+/// `../` per directory level of `file`). Where the file system cannot
+/// hold symlinks (exFAT, FAT, some network shares) this does what
+/// `huggingface_hub` does: the pointer becomes a real file. A blob that
+/// was just downloaded is moved there (no second copy), one that was
+/// already in the cache is copied.
+fn link(storage: &Path, commit: &str, file: &str, etag: &str, fresh: bool) -> Result<(), String> {
     let pointer = storage.join("snapshots").join(commit).join(file);
     let depth = file.matches('/').count() + 2;
     let target = format!("{}blobs/{etag}", "../".repeat(depth));
     let parent = pointer.parent().unwrap_or(storage);
     fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let _ = fs::remove_file(&pointer);
-    std::os::unix::fs::symlink(target, &pointer).map_err(|e| format!("{}: {e}", pointer.display()))
+    let blob = storage.join("blobs").join(etag);
+    place(&blob, &pointer, &target, fresh).map_err(|e| format!("{}: {e}", pointer.display()))
+}
+
+fn place(blob: &Path, pointer: &Path, target: &str, fresh: bool) -> io::Result<()> {
+    place_with(os_symlink, blob, pointer, target, fresh)
+}
+
+fn os_symlink(target: &str, pointer: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, pointer)
+}
+
+fn place_with(
+    symlink: fn(&str, &Path) -> io::Result<()>,
+    blob: &Path,
+    pointer: &Path,
+    target: &str,
+    fresh: bool,
+) -> io::Result<()> {
+    if symlink(target, pointer).is_ok() {
+        return Ok(());
+    }
+    if fresh && fs::rename(blob, pointer).is_ok() {
+        return Ok(());
+    }
+    fs::copy(blob, pointer).map(|_| ())
 }
 
 /// Download every file of `repo@revision` matching `patterns` into the
@@ -226,10 +255,16 @@ pub fn download(
     {
         let (etag, url) = file_meta(&ep, repo, &commit, file)?;
         let blob = blobs.join(&etag);
-        if !blob.exists() {
+        let pointer = storage.join("snapshots").join(&commit).join(file);
+        // A real file at the pointer is a finished no-symlink download.
+        if pointer.exists() {
+            continue;
+        }
+        let fresh = !blob.exists();
+        if fresh {
             fetch_blob(&url, &blob)?;
         }
-        link(&storage, &commit, file, &etag)?;
+        link(&storage, &commit, file, &etag, fresh)?;
     }
     if revision != commit {
         let refs = storage.join("refs");
@@ -261,5 +296,39 @@ mod tests {
         assert_eq!(repo_folder("a/b-c"), "models--a--b-c");
         assert!(is_commit("109a6cdeeff6c99d6d0e487ae24cffdef58c3d84"));
         assert!(!is_commit("main"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wld-hf-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn place_symlinks_when_it_can() {
+        let d = scratch("sym");
+        fs::write(d.join("blob"), b"x").unwrap();
+        place(&d.join("blob"), &d.join("ptr"), "blob", true).unwrap();
+        assert!(d.join("ptr").is_symlink());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn no_symlinks(_: &str, _: &Path) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(1)) // EPERM, as on exFAT
+    }
+
+    #[test]
+    fn place_without_symlinks_moves_a_fresh_blob_and_copies_a_cached_one() {
+        let d = scratch("fallback");
+        fs::write(d.join("blob"), b"data").unwrap();
+        place_with(no_symlinks, &d.join("blob"), &d.join("a"), "blob", false).unwrap();
+        assert!(!d.join("a").is_symlink());
+        assert_eq!(fs::read(d.join("a")).unwrap(), b"data");
+        assert!(d.join("blob").exists(), "cached blob is copied, kept");
+        place_with(no_symlinks, &d.join("blob"), &d.join("b"), "blob", true).unwrap();
+        assert_eq!(fs::read(d.join("b")).unwrap(), b"data");
+        assert!(!d.join("blob").exists(), "fresh blob is moved");
+        let _ = fs::remove_dir_all(&d);
     }
 }
