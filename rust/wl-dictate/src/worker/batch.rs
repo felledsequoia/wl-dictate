@@ -14,14 +14,14 @@ use wldictate_io::audio::Capture;
 
 use super::emit::make_emitter;
 use super::live::{Vad, fixes, monotonic, typing};
-use super::model::Model;
+use super::managed::Managed;
 use super::{Mic, Out, lock, open_capture};
 use crate::cfg::{bool_at, f64_at, str_at};
 
 /// What a batch session thread is given.
 pub struct Spec {
     pub cfg: Map,
-    pub model: Arc<Mutex<Model>>,
+    pub model: Arc<Managed>,
     pub captures: Arc<Mutex<CaptureManager<Mic>>>,
     pub device: Option<i32>,
     pub device_name: Option<String>,
@@ -113,7 +113,7 @@ impl Host for Batch {
         self.vad.as_mut().ok_or("no VAD")?.prob(frame)
     }
     fn recognize(&mut self) -> Result<String, String> {
-        lock(&self.spec.model).recognize(&self.audio)
+        self.spec.model.recognize(&self.audio)
     }
     fn format(&mut self, raw: &str) -> Result<String, String> {
         Ok(format_transcript(raw, &self.spec.cfg))

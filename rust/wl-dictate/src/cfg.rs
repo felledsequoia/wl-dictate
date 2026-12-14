@@ -77,3 +77,8 @@ pub fn strs_at(m: &Map, path: &[&str]) -> Vec<String> {
         _ => vec![],
     }
 }
+
+/// The path of a `contextual.*` setting.
+pub fn ctx_key(k: &str) -> [&str; 2] {
+    ["contextual", k]
+}

@@ -4,19 +4,22 @@
 //! `wldictate-core::worker::run`; this module supplies the objects.
 //!
 //! Ported so far: startup (config, GPU pin, contextual profile pick, engine
-//! load + warmup, mic pre-open), the command loop and live (streaming)
-//! sessions in standard mode and parakeet-batch sessions. Not yet:
-//! contextual transforms, idle model unload and Whisper. Hands-free wake
-//! word and stop phrase are ported.
+//! load + warmup, mic pre-open), the command loop, live (streaming)
+//! sessions in standard and contextual mode, parakeet-batch sessions,
+//! hands-free wake word and stop phrase, and idle model unload.
 
 mod batch;
+mod coord;
 mod emit;
 mod handsfree;
 mod live;
+mod llm;
 mod load;
+mod managed;
 mod model;
 mod proc;
 mod render;
+mod transformer;
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -40,13 +43,14 @@ use wldictate_io::audio::{self, Capture};
 use wldictate_io::config_file::{legacy_paths, load as load_config};
 
 use crate::cfg::{bool_at, device_at, f64_at, str_at};
+use managed::Managed;
 use model::Model;
+use transformer::Transformer;
 
 pub const NOTIFY_TITLE: &str = "Dictation Tool";
 pub const NOTIFY_MS: u32 = 3000;
 /// `hardware._AUTOSELECT_ENV`: "1" turns the contextual profile pick off.
 const AUTOSELECT_ENV: &str = "WL_DICTATE_NO_AUTOSELECT";
-const CONTEXTUAL_NOT_PORTED: &str = "not available in the Rust worker yet";
 /// Poll step while joining a session thread.
 const JOIN_POLL: Duration = Duration::from_millis(10);
 
@@ -154,7 +158,9 @@ struct Run {
     cfg: Map,
     warnings: Vec<String>,
     out: Out,
-    model: Option<Arc<Mutex<Model>>>,
+    /// The model as loaded at boot, until `manage_model` wraps it.
+    loaded: Option<Model>,
+    model: Option<Arc<Managed>>,
     captures: Arc<Mutex<CaptureManager<Mic>>>,
     stop: Arc<AtomicBool>,
     session: Option<JoinHandle<()>>,
@@ -174,6 +180,7 @@ impl Run {
             cfg,
             warnings,
             out: Out::default(),
+            loaded: None,
             model: None,
             captures: Arc::new(Mutex::new(CaptureManager::new(persistent))),
             stop: Arc::default(),
@@ -257,18 +264,25 @@ impl Boot for Run {
     fn load_engine(&mut self) -> Result<Option<String>, String> {
         let out = self.out.clone();
         let (m, engine) = load::load_engine(&mut load::Host::new(&self.cfg, &out))?;
-        self.model = m.map(|m| Arc::new(Mutex::new(m)));
-        Ok(self.model.is_some().then_some(engine))
+        self.loaded = m;
+        Ok(self.loaded.is_some().then_some(engine))
     }
     fn set_engine(&mut self, engine: &str) -> Result<(), String> {
         self.set_str(&["engine"], engine);
         Ok(())
     }
-    fn manage_model(&mut self, _engine: &str, _idle_unload: bool) -> Result<(), String> {
-        if f64_at(&self.cfg, &["model_idle_unload_s"], 0.0) > 0.0 {
-            self.out
-                .log("model_idle_unload_s: idle unload is not available in the Rust worker yet");
-        }
+    fn manage_model(&mut self, engine: &str, idle_unload: bool) -> Result<(), String> {
+        let loaded = self.loaded.take().ok_or("no model loaded")?;
+        let (cfg, out, engine) = (self.cfg.clone(), self.out.clone(), engine.to_owned());
+        let loader = Box::new(move || load::load_named(&mut load::Host::new(&cfg, &out), &engine));
+        let idle_s = if idle_unload {
+            f64_at(&self.cfg, &["model_idle_unload_s"], 0.0)
+        } else {
+            0.0
+        };
+        let m = Managed::new(loader, idle_s, loaded.live_decodes(), self.out.clone());
+        m.adopt(loaded);
+        self.model = Some(Arc::new(m));
         Ok(())
     }
     fn emit_ready(&mut self) -> Result<(), String> {
@@ -313,7 +327,7 @@ impl Boot for Run {
 impl Worker for Run {
     type Err = String;
     type D = Option<i32>;
-    type T = ();
+    type T = Arc<Transformer>;
     fn transform_unavailable(&self, _e: &String) -> bool {
         true
     }
@@ -352,6 +366,9 @@ impl Worker for Run {
         Ok(self.session.as_ref().is_some_and(|t| !t.is_finished()))
     }
     fn idle(&mut self) -> Result<(), String> {
+        if let Some(m) = &self.model {
+            m.maybe_unload();
+        }
         if let Some(h) = self.handsfree.as_mut() {
             h.idle_tick();
         }
@@ -385,10 +402,13 @@ impl Worker for Run {
     }
     fn reap(&mut self) -> Result<(), String> {
         self.session = None;
+        if let Some(m) = &self.model {
+            m.touch(); // idle time counts from the end of dictation
+        }
         Ok(())
     }
-    fn make_transformer(&mut self) -> Result<(), String> {
-        Err(CONTEXTUAL_NOT_PORTED.into())
+    fn make_transformer(&mut self) -> Result<Arc<Transformer>, String> {
+        Transformer::new(&self.cfg).map(Arc::new)
     }
     fn resolve_by_name(
         &mut self,
@@ -412,7 +432,7 @@ impl Worker for Run {
             .as_mut()
             .is_some_and(handsfree::HandsFree::pause))
     }
-    fn start(&mut self, launch: Launch<Option<i32>, ()>) -> Result<(), String> {
+    fn start(&mut self, launch: Launch<Option<i32>, Arc<Transformer>>) -> Result<(), String> {
         let model = self.model.clone().ok_or("no model loaded")?;
         self.stop.store(false, Ordering::SeqCst);
         if launch.batch {
@@ -435,6 +455,7 @@ impl Worker for Run {
             device_name: launch.device_name,
             stop: self.stop.clone(),
             keep_buffer: launch.woke,
+            transformer: launch.transformer.filter(|_| launch.mode == "contextual"),
             out: self.out.clone(),
             spotter: self
                 .handsfree

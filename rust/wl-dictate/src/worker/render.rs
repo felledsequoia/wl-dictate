@@ -78,7 +78,13 @@ impl Render {
 
     /// Latest-wins screen sync; never blocks.
     pub fn publish(&self, desired: &str) {
-        self.thread.publish(desired, None);
+        self.publish_with(desired, None);
+    }
+
+    /// `publish(desired, max_backspaces=...)`: a streamed-transform apply
+    /// needs the full-replacement budget.
+    pub fn publish_with(&self, desired: &str, max_backspaces: Option<i64>) {
+        self.thread.publish(desired, max_backspaces);
     }
 
     /// Ordered async append (commit mode); errors go to the tray.
@@ -92,9 +98,19 @@ impl Render {
     }
 
     pub fn sync(&self, desired: &str) -> bool {
+        self.sync_with(desired, None, false)
+    }
+
+    /// `sync(desired, max_backspaces=..., bulk=...)`: a superseding barrier.
+    pub fn sync_with(&self, desired: &str, max_backspaces: Option<i64>, bulk: bool) -> bool {
         let d = desired.to_owned();
-        self.call(true, move |e| e.sync(&d, None, false))
+        self.call(true, move |e| e.sync(&d, max_backspaces, bulk))
             .unwrap_or(false)
+    }
+
+    /// `emitter.logical`: the text of the current utterance region.
+    pub fn logical(&self) -> String {
+        self.call(false, |e| e.logical()).unwrap_or_default()
     }
 
     pub fn press_key(&self, keysym: &str) -> bool {

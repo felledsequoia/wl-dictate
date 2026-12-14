@@ -24,13 +24,15 @@ use wldictate_io::audio::Capture;
 use wldictate_io::lexicon_live::{self as lexio, common_sets};
 use wldictate_io::vad::{Silero, init_runtime};
 
+use super::coord::{Coord, Settings as CoordSettings};
 use super::emit::{Typing, make_emitter};
 use super::handsfree::{PhraseSpotter, STOP_KEY};
-use super::model::Model;
+use super::managed::Managed;
 use super::render::Render;
+use super::transformer::Transformer;
 use super::{Mic, Out, open_capture};
 use crate::assets;
-use crate::cfg::{bool_at, f64_at, i64_at, str_at, strs_at};
+use crate::cfg::{bool_at, ctx_key, f64_at, i64_at, str_at, strs_at};
 use wldictate_io::kws::Stream;
 
 /// Process-wide monotonic clock (`time.monotonic`).
@@ -113,11 +115,11 @@ impl Vad {
 
 // ── Streaming engine host ───────────────────────────────────────────────────
 
-struct ModelDecoder(Arc<Mutex<Model>>);
+struct ModelDecoder(Arc<Managed>);
 
 impl Decoder for ModelDecoder {
     fn transcribe(&self, audio: &[f32], final_: bool, prompt: Option<&str>) -> DecodeResult {
-        lock(&self.0).transcribe(audio, final_, prompt)
+        self.0.transcribe(audio, final_, prompt)
     }
 }
 
@@ -201,7 +203,7 @@ fn never<T>(r: Result<T, Infallible>) -> T {
 /// What a session thread is given.
 pub struct Spec {
     pub cfg: Map,
-    pub model: Arc<Mutex<Model>>,
+    pub model: Arc<Managed>,
     pub captures: Arc<Mutex<CaptureManager<Mic>>>,
     pub device: Option<i32>,
     pub device_name: Option<String>,
@@ -210,6 +212,8 @@ pub struct Spec {
     pub out: Out,
     /// The hands-free spotter (stop phrase), when hands-free is on.
     pub spotter: Option<Arc<PhraseSpotter>>,
+    /// Contextual mode: the LLM transformer (None: standard dictation).
+    pub transformer: Option<Arc<Transformer>>,
 }
 
 struct LiveRun {
@@ -226,23 +230,33 @@ struct LiveRun {
     frame: Option<Vec<f32>>,
     stop_stream: Option<Stream>,
     result: Option<GateResult<Vec<f32>>>,
+    model: Arc<Managed>,
+    coord: Option<Coord>,
 }
 
-fn gate_config(cfg: &Map) -> GateConfig {
+/// `min_silence_ms`: contextual mode uses a longer pause threshold so
+/// thinking pauses don't fragment one message into separate transforms.
+fn min_silence_ms(cfg: &Map, contextual: bool, default: f64) -> f64 {
+    let v = f64_at(cfg, &["vad", "min_silence_ms"], default);
+    let c = f64_at(cfg, &["contextual", "min_silence_ms"], 800.0);
+    if contextual && c > 0.0 { v.max(c) } else { v }
+}
+
+fn gate_config(cfg: &Map, contextual: bool) -> GateConfig {
     let d = GateConfig::default();
     let v = |k: &str, def: f64| f64_at(cfg, &["vad", k], def);
     GateConfig {
         onset: v("onset", d.onset),
         offset: v("offset", d.offset),
         onset_frames: v("onset_frames", d.onset_frames),
-        min_silence_ms: v("min_silence_ms", d.min_silence_ms),
+        min_silence_ms: min_silence_ms(cfg, contextual, d.min_silence_ms),
         pre_roll_ms: v("pre_roll_ms", d.pre_roll_ms),
         max_utterance_s: v("max_utterance_s", d.max_utterance_s),
         speculative_silence_ms: v("speculative_silence_ms", d.speculative_silence_ms),
     }
 }
 
-fn options(cfg: &Map, live: bool, correcting: bool) -> Options {
+fn options(cfg: &Map, live: bool, correcting: bool, contextual: bool) -> Options {
     let s = |k: &str, def: f64| f64_at(cfg, &["streaming", k], def);
     let b = |k: &str| bool_at(cfg, &["streaming", k], true);
     Options {
@@ -256,7 +270,13 @@ fn options(cfg: &Map, live: bool, correcting: bool) -> Options {
         tail_confidence_min: s("tail_confidence_min", 0.3),
         verify_trims: b("verify_trims") && live,
         audio_context_s: if live { s("audio_context_s", 6.0) } else { 0.0 },
-        hold_period_s: s("hold_period_s", 3.0),
+        // Contextual mode rewrites each utterance with an LLM; a held full
+        // stop typed later would land outside the rewritten region.
+        hold_period_s: if contextual {
+            0.0
+        } else {
+            s("hold_period_s", 3.0)
+        },
     }
 }
 
@@ -276,7 +296,13 @@ pub(super) fn typing(cfg: &Map) -> Typing {
 impl LiveRun {
     fn new(s: &Spec) -> Result<Self, String> {
         let cfg = &s.cfg;
-        let typing = typing(cfg);
+        // Contextual mode replaces utterances in place, which REQUIRES the
+        // correcting emitter; force it regardless of typing.mode.
+        let contextual = s.transformer.is_some();
+        let mut typing = typing(cfg);
+        if contextual {
+            typing.mode = "correcting".into();
+        }
         let correcting = typing.mode == "correcting";
         let render = Arc::new(Render::new(make_emitter(&typing), s.out.clone()));
         // Fresh formatter per session: spacing context never leaks across
@@ -286,7 +312,7 @@ impl LiveRun {
             bool_at(cfg, &["typing", "capitalize_sentences"], true),
         );
         let vad = Vad::new(str_at(cfg, &["vad", "backend"]))?;
-        let live = lock(&s.model).live_decodes();
+        let live = s.model.live_decodes();
         let host = Host {
             fmt,
             render: render.clone(),
@@ -297,8 +323,16 @@ impl LiveRun {
             ThreadExecutor::new(),
             Arc::new(ModelDecoder(s.model.clone())),
             Arc::new(Clock),
-            &options(cfg, live, correcting),
+            &options(cfg, live, correcting, contextual),
         ));
+        let coord = s.transformer.as_ref().map(|tf| {
+            let settings = CoordSettings {
+                timeout_s: f64_at(cfg, &ctx_key("timeout_s"), 10.0),
+                notify: bool_at(cfg, &ctx_key("notify"), true),
+                stream: bool_at(cfg, &ctx_key("stream"), true),
+            };
+            Coord::new(tf.clone(), render.clone(), s.out.clone(), &settings)
+        });
         Ok(Self {
             out: s.out.clone(),
             captures: s.captures.clone(),
@@ -307,7 +341,7 @@ impl LiveRun {
             capture: None,
             stop: s.stop.clone(),
             vad,
-            gate: VadGate::new(&gate_config(cfg)),
+            gate: VadGate::new(&gate_config(cfg, contextual)),
             session,
             render,
             frame: None,
@@ -316,6 +350,8 @@ impl LiveRun {
                 _ => None,
             },
             result: None,
+            model: s.model.clone(),
+            coord,
         })
     }
 
@@ -357,10 +393,12 @@ impl Screen for LiveRun {
         Ok(())
     }
     fn has_coordinator(&self) -> bool {
-        false
+        self.coord.is_some()
     }
-    fn submit(&mut self, _text: &str, _merge_all: bool) -> Result<(), String> {
-        Err("no transform coordinator".into())
+    fn submit(&mut self, text: &str, merge_all: bool) -> Result<(), String> {
+        let c = self.coord.as_mut().ok_or("no transform coordinator")?;
+        c.submit(text, merge_all, &mut self.session.host.fmt);
+        Ok(())
     }
 }
 
@@ -395,7 +433,10 @@ impl Live for LiveRun {
         lock(&self.captures).invalidate()
     }
     fn ensure_model(&mut self) -> Result<(), String> {
-        Ok(())
+        if self.model.loaded() {
+            return Ok(());
+        }
+        self.model.ensure() // idle-unloaded: reload now
     }
     fn stopped(&mut self) -> Result<bool, String> {
         Ok(self.stop.load(Ordering::SeqCst))
@@ -476,18 +517,33 @@ impl Live for LiveRun {
         Ok(())
     }
     fn cancel_pending(&mut self) -> Result<(), String> {
+        if let Some(c) = self.coord.as_mut() {
+            c.cancel_pending(&mut self.session.host.fmt);
+        }
         Ok(())
     }
     fn prefetch(&mut self) -> Result<(), String> {
+        if let Some(c) = self.coord.as_mut() {
+            c.prefetch();
+        }
         Ok(())
     }
     fn poll(&mut self) -> Result<(), String> {
+        if let Some(c) = self.coord.as_mut() {
+            c.poll(&mut self.session.host.fmt);
+        }
         Ok(())
     }
     fn drain(&mut self) -> Result<(), String> {
+        if let Some(c) = self.coord.as_mut() {
+            c.drain(&mut self.session.host.fmt);
+        }
         Ok(())
     }
     fn coordinator_shutdown(&mut self) -> Result<(), String> {
+        if let Some(c) = self.coord.as_mut() {
+            c.shutdown();
+        }
         Ok(())
     }
     fn take_dropped(&mut self) -> Result<u64, String> {
@@ -523,9 +579,9 @@ mod tests {
         let mut v = Vad::new("energy").unwrap();
         assert_eq!(v.prob(&[0.0; 512]).unwrap(), 0.0);
         let cfg = wldictate_core::config::defaults::config();
-        let o = options(&cfg, false, true);
+        let o = options(&cfg, false, true, false);
         assert!(!o.streaming_enabled && o.audio_context_s == 0.0);
-        assert_eq!(gate_config(&cfg).min_silence_ms, 800.0);
+        assert_eq!(gate_config(&cfg, false).min_silence_ms, 800.0);
         assert_eq!(typing(&cfg).electron_classes.len(), 10);
     }
 }

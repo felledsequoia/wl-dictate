@@ -23,7 +23,7 @@ const VKBD_CONNECT_TIMEOUT_S: f64 = 3.0;
 /// The hyprctl fallback spawns at most once per this many seconds.
 const FOCUS_FALLBACK_TTL_S: f64 = 2.0;
 
-type Env = HashMap<String, String>;
+pub(super) type Env = HashMap<String, String>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -31,7 +31,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Fill WAYLAND_DISPLAY / XDG_RUNTIME_DIR from the runtime dir when unset
 /// (`_guess_wayland_env`).
-fn guess_wayland_env(env: &mut Env) {
+pub(super) fn guess_wayland_env(env: &mut Env) {
     let set = |k: &str, env: &Env| env.get(k).is_some_and(|v| !v.is_empty());
     if set("WAYLAND_DISPLAY", env) && set("XDG_RUNTIME_DIR", env) {
         return;
@@ -65,7 +65,7 @@ static TRACKER: OnceLock<Option<FocusTracker>> = OnceLock::new();
 static FALLBACK: Mutex<Option<(Instant, (String, String))>> = Mutex::new(None);
 
 /// (class, title) of the focused window; ("", "") if unknown / not Hyprland.
-fn focused_window(env: &Env) -> (String, String) {
+pub(super) fn focused_window(env: &Env) -> (String, String) {
     let tracker = TRACKER.get_or_init(|| {
         let d = instance_dir(env)?;
         Some(FocusTracker::new(
@@ -404,6 +404,14 @@ impl Emitter {
     pub fn reset_regions(&mut self) {
         if let Emitter::Correcting(_, r) = self {
             r.reset_regions();
+        }
+    }
+
+    /// The current utterance region's text (`emitter.logical`).
+    pub fn logical(&self) -> String {
+        match self {
+            Emitter::Correcting(_, r) => r.logical().to_owned(),
+            Emitter::Plain(_) => String::new(),
         }
     }
 

@@ -302,6 +302,11 @@ pub fn load_engine(h: &mut Host<'_>) -> Result<(Option<Model>, String), String> 
     core::load_engine(&mut Warming(h), &s)
 }
 
+/// `_load_named`: load and warm one engine (idle-unload reloads).
+pub fn load_named(h: &mut Host<'_>, engine: &str) -> Result<Model, String> {
+    core::load_named(&mut Warming(h), engine)
+}
+
 /// Delegates to [`Host`], warming each model as it is loaded so the
 /// reported warmup time is real.
 struct Warming<'h, 'a>(&'h mut Host<'a>);
