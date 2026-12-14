@@ -2,6 +2,7 @@
 //! the final `wl-dictate` binary uses it directly.
 
 pub mod audio;
+pub mod context;
 pub mod hypr;
 pub mod kws;
 pub mod notify;

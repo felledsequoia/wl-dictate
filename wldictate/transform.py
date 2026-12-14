@@ -26,7 +26,6 @@ from __future__ import annotations
 import os
 import subprocess
 import base64
-import json
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -38,10 +37,13 @@ from typing import Callable, Protocol
 from wldictate_native import (
     TRANSFORM_REVISE_MARKER,
     TRANSFORM_SYSTEM_PROMPT,
+    transform_capture_context,
+    transform_capture_screenshot,
     transform_clean_output,
     transform_clean_partial,
     transform_truncate,
     transform_user_prefix,
+    transform_wl_paste,
 )
 
 from . import httpclient
@@ -82,64 +84,34 @@ class ScreenContext:
     screenshot: bytes | None = dataclasses_field(default=None, repr=False)
 
 
+def _run(env: dict[str, str]):
+    """``run(argv, timeout, read)`` for the Rust capture code: the commands
+    run through ``subprocess.run`` (looked up at call time) with ``env``."""
+
+    def run(argv: list[str], timeout: float, read: str):
+        kwargs: dict = {"env": env, "timeout": timeout, "capture_output": True}
+        if read != "bytes":
+            kwargs["text"] = True
+        if read == "replace":
+            kwargs["errors"] = "replace"
+        result = subprocess.run(argv, **kwargs)
+        return result.returncode, result.stdout
+
+    return run
+
+
 def _wl_paste(args: list[str], env: dict[str, str]) -> str:
-    try:
-        result = subprocess.run(
-            ["wl-paste", *args, "--no-newline"],
-            env=env,
-            timeout=0.5,
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-    except Exception:
-        return ""
-    if result.returncode != 0:
-        return ""
-    text = result.stdout
-    if "\x00" in text:  # binary clipboard content (image, ...)
-        return ""
-    return text
+    return transform_wl_paste(args, {"run": _run(env)})
 
 
 def _truncate(text: str, max_chars: int) -> str:
     return transform_truncate(text, max_chars)
 
 
-#: Cap the screenshot's long edge (vision models resample anyway; smaller
-#: images prefill faster and cost fewer tokens).
-_SCREENSHOT_MAX_EDGE = 1120
-
-
 def capture_screenshot(env: dict[str, str]) -> bytes | None:
     """PNG of the focused window via grim (Hyprland geometry); None on any
     failure (grim missing, no focused window, X11, ...)."""
-    try:
-        result = subprocess.run(
-            ["hyprctl", "-j", "activewindow"],
-            env=env,
-            timeout=1.0,
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            return None
-        data = json.loads(result.stdout)
-        x, y = data["at"]
-        w, h = data["size"]
-        if w <= 0 or h <= 0:
-            return None
-        scale = min(1.0, _SCREENSHOT_MAX_EDGE / max(w, h))
-        cmd = ["grim"]
-        if scale < 1.0:
-            cmd += ["-s", f"{scale:.3f}"]
-        cmd += ["-g", f"{x},{y} {w}x{h}", "-"]
-        shot = subprocess.run(cmd, env=env, timeout=2.0, capture_output=True)
-        if shot.returncode != 0 or not shot.stdout:
-            return None
-        return shot.stdout
-    except Exception:
-        return None
+    return transform_capture_screenshot({"run": _run(env)})
 
 
 def capture_context(
@@ -150,21 +122,15 @@ def capture_context(
 ) -> ScreenContext:
     """Best-effort screen context; every source degrades to ""/None on
     failure. Runs on the transform worker thread; never the session loop.
-    """
+    Rust: ``wldictate-io::context``."""
     if env is None:
         env = os.environ.copy()
         _guess_wayland_env(env)
-    window_class, window_title = focused_window(env)
-    selection = _truncate(_wl_paste(["--primary"], env), max_chars)
-    clipboard = _truncate(_wl_paste([], env), max_chars)
-    screenshot = capture_screenshot(env) if include_screenshot else None
-    return ScreenContext(
-        window_class=window_class,
-        window_title=_truncate(window_title, 300),
-        selection=selection,
-        clipboard=clipboard,
-        screenshot=screenshot,
+    fns = {"run": _run(env), "focused_window": lambda: focused_window(env)}
+    cls, title, selection, clipboard, shot = transform_capture_context(
+        max_chars=max_chars, include_screenshot=include_screenshot, fns=fns
     )
+    return ScreenContext(cls, title, selection, clipboard, shot)
 
 
 # ── Prompt ───────────────────────────────────────────────────────────────────

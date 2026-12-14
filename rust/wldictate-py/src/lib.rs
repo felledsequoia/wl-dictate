@@ -28,6 +28,7 @@ mod streaming;
 mod streaming_host;
 mod textproc;
 mod transform;
+mod transform_context;
 mod vad;
 mod vkbd;
 mod wordfix;
@@ -63,6 +64,7 @@ fn wldictate_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     textproc::register(m)?;
     wordfix::register(m)?;
     transform::register(m)?;
+    transform_context::register(m)?;
     worker::register(m)?;
     worker_engine::register(m)?;
     worker_run::register(m)?;
