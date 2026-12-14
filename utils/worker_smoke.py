@@ -6,9 +6,8 @@ Never starts a session (no typing, no mic use beyond the persistent
 pre-open the worker does on boot).
 
 Usage:
-    uv run python utils/worker_smoke.py dist/wl-dictate
-    uv run python utils/worker_smoke.py rust/target/release/wl-dictate
-    uv run python utils/worker_smoke.py -- uv run --no-sync python wl_dictate.py
+    python3 utils/worker_smoke.py dist/wl-dictate
+    python3 utils/worker_smoke.py rust/target/release/wl-dictate
 """
 
 from __future__ import annotations

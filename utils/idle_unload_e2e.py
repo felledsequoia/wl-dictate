@@ -3,7 +3,7 @@ wait 5 s after ready (unload), then a live session (reload on start), then
 wait 5 s after it (unload again). Prints the model-related log lines with
 the reload time masked, for comparing the Python and Rust workers.
 
-    uv run python utils/idle_unload_e2e.py [worker-cmd...]
+    python3 utils/idle_unload_e2e.py [worker-cmd...]
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ MODEL_LINE = re.compile(r"model (unloaded|reloaded)|reloading model|model_idle")
 
 
 def main() -> int:
-    cmd = sys.argv[1:] or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
+    cmd = sys.argv[1:] or [str(ROOT / "dist" / "wl-dictate"), "--worker"]
     if len(cmd) == 1:
         cmd.append("--worker")
     mod = subprocess.run(

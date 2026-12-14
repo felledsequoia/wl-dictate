@@ -13,8 +13,8 @@ machine.
 ## Download
 
 Get the binary from [Releases](https://github.com/felledsequoia/wl-dictate/releases).
-It is one file (114 MB in v1.8.0, 82 MB in the next release) and runs on
-every machine.
+It is one Rust executable (about 57 MB, ONNX Runtime built in) with no
+Python or Qt runtime to install.
 
 ```sh
 sha256sum -c wl-dictate.sha256
@@ -69,7 +69,7 @@ Vulkan has not been tested on an AMD card yet.
 | engine | what it does |
 |---|---|
 | `parakeet` (default) | NVIDIA Parakeet TDT 0.6B v2. Types while you talk, adds punctuation and capitals itself. Falls back to Whisper if it fails to load. |
-| `whisper` | faster-whisper. Types while you talk. Supports vocabulary biasing (`contextual.vocabulary`). |
+| `whisper` | whisper.cpp. Types while you talk. Supports vocabulary biasing (`contextual.vocabulary`). |
 | `parakeet-batch` | Records until you stop, then transcribes once and types the result. No contextual mode. |
 | `cloud` | Sends each finished utterance to an OpenAI-compatible API (Groq by default). For machines that can't run Parakeet on a GPU. |
 
@@ -98,14 +98,12 @@ compositors, bind `wl-dictate --toggle` (or `--toggle-contextual`,
 `--hold-start` / `--hold-stop`) yourself.
 
 For instant key presses, bind `wl-dictate-toggle` instead (same flags, for
-example `wl-dictate-toggle --toggle`). It is a 0.3 MB native program that
-only sends the command to the running tray: about 1 ms, against 55 ms for
-`python wl_dictate.py --toggle` and 1.4 s for the one-file binary, which
-unpacks itself on every run. Build it with
-`cargo build --release --manifest-path rust/wl-dictate-toggle/Cargo.toml`.
-The tray uses it for the binds it adds when it finds it next to the
-`wl-dictate` binary, in `rust/wl-dictate-toggle/target/release/` or on
-`PATH`.
+example `wl-dictate-toggle --toggle`). It is a 0.3 MB program with no
+dependencies that only sends the command to the running tray, so it does not
+load the speech runtime. `utils/build_rust.sh` builds it into `dist/` and
+`utils/install_rust.sh` installs it next to `wl-dictate`. The tray uses it for
+the binds it adds when it finds it next to the `wl-dictate` binary, in
+`rust/wl-dictate-toggle/target/release/` or on `PATH`.
 
 While dictating, a small pill shows on screen. Drag it where you want it.
 
@@ -213,7 +211,7 @@ A missing or unreadable file is logged as a warning and skipped.
 Build that list from your own writing with:
 
 ```sh
-uv run python utils/mine_lexicon.py
+python3 utils/mine_lexicon.py
 ```
 
 It reads your messages in the Hermes chat history (`~/.hermes/state.db`), your
@@ -389,13 +387,13 @@ Useful for testing.
 - Linux with a Wayland compositor that supports the virtual keyboard protocol
   (Hyprland, Sway and other wlroots compositors). GNOME does not support it.
   The tray starts on X11, but it can't type there.
-- `portaudio` (microphone).
+- `portaudio` (microphone; loaded at run time).
 - Recommended: `wtype` (fallback typing), `wl-clipboard` (pasting long
   rewrites into Electron apps, reading the clipboard for contextual
   dictation), `libnotify` (notifications).
 - Optional: `grim` (screenshots for contextual dictation), an NVIDIA GPU with
   CUDA 13 and cuDNN 9, or an AMD GPU with the Vulkan loader.
-- Python 3.13 or newer if you run from source.
+- `cargo`, `curl` and `unzip` to build from source (see below).
 
 Arch Linux:
 
@@ -405,25 +403,40 @@ sudo pacman -S cuda cudnn            # NVIDIA only
 sudo pacman -S vulkan-icd-loader     # AMD only
 ```
 
-## Run from source
+## Build and install
 
 ```sh
-uv sync                                  # installs the pinned dependencies into .venv (builds rust/wldictate-io: needs cargo)
-uv run python wl_dictate.py              # tray
-uv run python wl_dictate.py --devices    # list microphones
-uv run python wl_dictate.py --toggle     # start/stop dictation (bind this to a key)
-uv run python wl_dictate.py --help
+utils/build_rust.sh      # -> dist/wl-dictate and dist/wl-dictate-toggle (+ .sha256), stripped release build
+utils/install_rust.sh    # -> ~/.local/bin (PREFIX=/other for another prefix, no sudo)
+wl-dictate               # tray; also --toggle, --devices, --check-models, --help
 ```
+
+The build embeds ONNX Runtime 1.32.0 (GPU build). If `WLD_ORT_CAPI` is not
+set, the script downloads the pinned `onnxruntime-gpu` wheel, verifies its
+sha256 and caches the two needed libraries under
+`~/.cache/wl-dictate/onnxruntime-gpu-1.32.0/` (about 240 MB download, once).
+It then checks the binary size (`WLD_MAX_MB`, default 90), that no build path
+leaked in, and runs `--help`, `--check-models --json` and `--devices`
+(`WLD_SKIP_SMOKE=1` skips them). The CUDA provider, the Vulkan engine, the
+Whisper engine and the wake word engine are not in the binary: they are
+downloaded on first use. The CUDA libraries (cuBLAS, cuDNN, ...) are never
+bundled: the GPU provider uses the system's CUDA and cuDNN.
 
 Only one tray runs at a time. Starting a second one prints
 "wl-dictate is already running." and exits.
 
+Tests and lints (in `rust/`): `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace`.
+
 ## Run as a service
 
 A systemd user service restarts the tray if it crashes and keeps running
-across compositor reloads. The unit is in
-[`systemd/wl-dictate.service`](systemd/wl-dictate.service). Edit `ExecStart`
-if you did not clone to `~/wl-dictate`, then:
+across compositor reloads. The unit is
+[`systemd/wl-dictate.service`](systemd/wl-dictate.service); it runs
+`~/.local/bin/wl-dictate` (where `utils/install_rust.sh` puts it). Override
+`ExecStart` with `systemctl --user edit wl-dictate.service` if you installed
+elsewhere.
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -445,39 +458,7 @@ bind = CTRL ALT, f, exec, wl-dictate-toggle --toggle
 Logs: `journalctl --user -u wl-dictate -f` and
 `~/.local/state/wl-dictate/worker.log`.
 
-## Rust build (preview)
-
-The Rust binary `wl-dictate` (`rust/wl-dictate`) is replacing the Python
-app. It needs only `cargo`, `curl` and `unzip`; no Python venv.
-
-```sh
-utils/build_rust.sh      # -> dist/wl-dictate (+ .sha256), stripped release build
-utils/install_rust.sh    # -> ~/.local/bin/wl-dictate (PREFIX=/other for another prefix, no sudo)
-wl-dictate               # tray; also --toggle, --devices, --check-models, ...
-```
-
-The build embeds ONNX Runtime 1.32.0 (GPU build). If `WLD_ORT_CAPI` is not
-set, the script downloads the pinned `onnxruntime-gpu` wheel, verifies its
-sha256 and caches the two needed libraries under
-`~/.cache/wl-dictate/onnxruntime-gpu-1.32.0/` (about 240 MB download, once).
-It then checks the binary size (`WLD_MAX_MB`, default 90), that no build path
-leaked in, and runs `--help`, `--check-models --json` and `--devices`
-(`WLD_SKIP_SMOKE=1` skips them). The CUDA provider is still downloaded on
-first use.
-
-To run it as the service, copy
-[`systemd/wl-dictate-rust.service`](systemd/wl-dictate-rust.service) over
-your installed unit, or change one line in
-`~/.config/systemd/user/wl-dictate.service`:
-
-```ini
-ExecStart=%h/.local/bin/wl-dictate
-```
-
-then `systemctl --user daemon-reload && systemctl --user restart wl-dictate.service`.
-The repo's `systemd/wl-dictate.service` still starts the Python app.
-
-### Faster development builds
+## Faster development builds
 
 Ship only the `release` profile (full LTO, one codegen unit: slowest to build).
 For tests, benches and e2e runs:
@@ -496,42 +477,28 @@ For tests, benches and e2e runs:
   `CARGO_*` environment, so keep it the same between builds: prefer `-j N` over
   `CARGO_BUILD_JOBS`.
 
-## Build the binary
-
-```sh
-./build-pyinstaller.sh        # dist/wl-dictate, and dist/wl-dictate-toggle if cargo is installed
-```
-
-What goes in the binary is set in `scripts/wl-dictate.spec`. The CUDA
-provider, the Vulkan engine, the Whisper engine and the wake word engine
-are left out and
-downloaded on first use (`wldictate/addons.py`, `wldictate/addon_setup.py`).
-The CUDA libraries (cuBLAS, cuDNN, ...) are never bundled: the GPU provider
-uses the system's CUDA and cuDNN. FFmpeg, SciPy and unused Qt plugins are left
-out too.
-
 ## Project layout
 
-- `wl_dictate.py`: entry point (tray, `--worker`, `--toggle`,
-  `--toggle-contextual`, `--hold-start` / `--hold-stop`, `--devices`,
-  `--check-models`)
-- `wldictate/`
-  - `tray.py`, `tray_menu.py`, `osd.py`: tray icon, menu, pill, worker lifecycle, toggle socket
-  - `hypr.py`: focused-window tracking on Hyprland
-  - `settings_ui.py`, `settings_widgets.py`, `settings_extras.py`: settings window, built from `settings_schema.py`
-  - `worker.py`, `model_holder.py`: the speech process (JSON commands in, JSON events out) and idle model unload
-  - `audio.py`, `vad.py`: capture and speech detection
-  - `streaming.py`, `trimcut.py`, `render.py`: live decoding and buffer trims
-  - `parakeet.py`, `parakeet_cpp.py`, `coverage.py`, `transcriber.py`, `batch.py`, `cloud.py`: speech engines
-  - `addons.py`, `addon_setup.py`, `gpus.py`, `hardware.py`: add-on downloads, GPU detection and choice
-  - `handsfree.py`: wake and stop phrase spotter
-  - `emitter.py`, `vkbd.py`, `textproc.py`, `commands.py`: typing, text cleanup and voice commands
-  - `wordfix.py`, `wordfix_dialog.py`, `wordfix_recent.py`: word fixes and the tray dialog
-  - `lexicon.py`, `lexicon_live.py`, `phonetic.py`, `data/common_words.txt`: personal lexicon
-  - `transform.py`: contextual dictation
-  - `config.py`, `ipc.py`, `notify.py`, `toggle.py`, `single_instance.py`
-- `rust/wl-dictate-toggle/`: native `--toggle` client (Rust, no dependencies)
-- `rust/`: Rust workspace (`wldictate-core`, `wldictate-io`, PyO3 bindings in `wldictate-py` → Python module `wldictate_native`). No cargo? `uv sync --no-group native`; Python falls back to `notify-send`
-- `tests/`: unit tests, no GPU or microphone needed (`uv run -m pytest -q`)
-- `utils/`: benchmarks, evaluation and the lexicon miner
-- `docs/`: notes on word fixes, the lexicon, word boosting and a Rust rewrite plan ([docs/rust-rewrite.md](docs/rust-rewrite.md))
+- `rust/`: Cargo workspace
+  - `wl-dictate/`: the binary. Tray (`src/tray/`), settings and word-fix windows
+    (`src/settings/`, Slint), the speech worker (`src/worker/`, run as
+    `wl-dictate --worker` by the tray), CLI (`src/main.rs`, `toggle.rs`,
+    `devices.rs`, `check_models.rs`), embedded assets (`assets/`)
+  - `wldictate-core/`: pure logic: config, text cleanup, voice commands, word
+    fixes, personal lexicon, streaming session, trims, coverage, VAD gate,
+    contextual (LLM) prompts and coordinator. Tests in `tests/`
+  - `wldictate-io/`: audio capture, virtual keyboard and wtype, Hyprland,
+    notifications, config files, single instance
+  - `wldictate-engines/`: Parakeet (ONNX Runtime, parakeet.cpp), whisper.cpp,
+    cloud engine, add-on downloads, GPU detection, hardware check
+  - `wl-dictate-toggle/`: tiny key-bind client (no dependencies)
+- `systemd/`: user service
+- `scripts/`: `llama-contextual.sh` and `llama.toml` for a local LLM endpoint
+- `utils/`: build and install scripts, end-to-end drivers for the built binary
+  (`worker_smoke.py`, `live_session_e2e.py`, `handsfree_e2e.py`,
+  `idle_unload_e2e.py`, `tray_e2e.py`, `llm_stub.py`), the lexicon miner and
+  data generators. Plain `python3` scripts (`numpy` for the e2e drivers)
+- `docs/`: notes on word fixes, the lexicon, word boosting, the Rust port
+  ([docs/rust-rewrite.md](docs/rust-rewrite.md),
+  [docs/rust-port-log.md](docs/rust-port-log.md)) and what was removed with
+  the Python program ([docs/python-removal.md](docs/python-removal.md))

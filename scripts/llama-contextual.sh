@@ -42,7 +42,8 @@ ALIAS="${ALIAS:-$TOML_ALIAS}"
 # model = "auto": let hardware detection pick the largest local GGUF that fits
 # this machine's VRAM/RAM (same tier logic as `wl-dictate --check-models`).
 if [ "$MODEL" = "auto" ]; then
-  PICKED="$(cd "$SCRIPT_DIR/.." && python3 -m wldictate.hardware --pick-model || true)"
+  WL_DICTATE="${WL_DICTATE:-$(command -v wl-dictate || echo "$SCRIPT_DIR/../dist/wl-dictate")}"
+  PICKED="$("$WL_DICTATE" --check-models --pick-model || true)"
   if [ -z "$PICKED" ]; then
     echo "llama-contextual: no local model fits this machine; use a cloud" \
          "contextual profile instead (wl-dictate --check-models)" >&2

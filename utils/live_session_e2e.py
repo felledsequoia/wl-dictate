@@ -2,12 +2,12 @@
 is played into a PipeWire null sink whose monitor is the worker's mic, and
 the worker types into the stdout device (``WL_DICTATE_EMIT=stdout``).
 
-    uv run python utils/live_session_e2e.py [worker-cmd...] [--mode correcting]
+    python3 utils/live_session_e2e.py [worker-cmd...] [--mode correcting]
 
 ``--engine parakeet-batch`` exercises batch sessions. ``--stub PORT`` runs
 contextual mode against ``utils/llm_stub.py`` on that port (the stub must
 already be running); ``--idle-unload S`` sets ``model_idle_unload_s``.
-Default worker: ``python wl_dictate.py --worker``. Prints the commit events
+Default worker: ``dist/wl-dictate --worker``. Prints the commit events
 and the reconstructed screen text as JSON. Creates and removes a null sink
 named ``wld_e2e_<pid>`` (silent: nothing reaches the speakers).
 """
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 ROOT = Path(__file__).resolve().parents[1]
 # One sink per process: two runs at once (other worktrees) must not mix audio.
 SINK = f"wld_e2e_{os.getpid()}"
-FIXTURE = ROOT / "tests" / "fixtures" / "replay" / "correcting_trim.npz"
+FIXTURE = ROOT / "rust/wldictate-core/tests/fixtures/replay/correcting_trim.pcm"
 REWRITE = re.compile(r"^\[rewrite\] -(\d+) \+(.*)$")
 EMIT = re.compile(r"^\[emit\] (.*)$")
 
@@ -102,7 +102,7 @@ def run(
     env_extra: dict[str, str] | None = None,
 ) -> dict:
     if pcm is None:
-        pcm = np.load(FIXTURE)["pcm"]
+        pcm = np.fromfile(FIXTURE, "<i2")
     if seconds:
         pcm = pcm[: int(seconds * 16000)]
     home = Path(tempfile.mkdtemp(prefix="wld-e2e-"))
@@ -275,7 +275,7 @@ def main() -> int:
     ap.add_argument("--gap", type=float, default=2.0, help="silence between --say")
     ap.add_argument("--shims", metavar="LOG", help="hyprctl/wl-paste/grim shims; log")
     a = ap.parse_args()
-    cmd = a.cmd or [sys.executable, str(ROOT / "wl_dictate.py"), "--worker"]
+    cmd = a.cmd or [str(ROOT / "dist" / "wl-dictate"), "--worker"]
     if len(cmd) == 1:
         cmd.append("--worker")
     mod = subprocess.run(

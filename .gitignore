@@ -2,20 +2,12 @@
 __pycache__/
 whisper.cpp/
 *.log
-.venv/
 config.json
 
 # Build artifacts — never commit these; build locally instead.
-# PyInstaller:
+# utils/build_rust.sh output (dist/wl-dictate, dist/wl-dictate-toggle):
 dist/
 build/
-*.spec
-# Nuitka:
-wl-dictate.dist/
-wl-dictate.build/
-wl-dictate.onefile-build/
-nuitka-crash-report.xml
-# The bundled binary itself (both build scripts emit dist/wl-dictate):
 /wl-dictate
 .nfs*
 bin/
@@ -23,6 +15,4 @@ bin/
 rust/*/target/
 rust/target/
 
-# Tracked build inputs
-!scripts/wl-dictate.spec
 rust/target-cranelift/

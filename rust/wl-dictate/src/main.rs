@@ -18,23 +18,19 @@ use std::process::ExitCode;
 
 use wldictate_core::pycompat::py_repr;
 
-/// `wl_dictate.py`'s docstring, printed by `--help` and after an unknown
-/// option.
-const HELP: &str = "Unified entry point for wl-dictate.
+/// Printed by `--help` and after an unknown option.
+const HELP: &str = "wl-dictate: realtime voice dictation for Wayland.
 
-Usage (source):
-    python wl_dictate.py              # tray app
-    python wl_dictate.py --worker     # dictation worker (spawned by the tray)
-    python wl_dictate.py --toggle     # toggle standard dictation via Unix socket
-    python wl_dictate.py --toggle-contextual  # toggle contextual (LLM) dictation
-    python wl_dictate.py --hold-start[-contextual] / --hold-stop  # push-to-talk
-    python wl_dictate.py --devices    # list input devices
-    python wl_dictate.py --check-models  # report which contextual models fit this machine
-
-    python wl_dictate.py --help       # this text
-
-Usage (compiled binary):
-    wl-dictate [--toggle|--toggle-contextual|--devices|--check-models|--help]";
+Usage:
+    wl-dictate                        # tray app
+    wl-dictate --worker               # dictation worker (spawned by the tray)
+    wl-dictate --toggle               # toggle standard dictation via Unix socket
+    wl-dictate --toggle-contextual    # toggle contextual (LLM) dictation
+    wl-dictate --hold-start[-contextual] / --hold-stop  # push-to-talk
+    wl-dictate --settings             # open the settings window
+    wl-dictate --devices              # list input devices
+    wl-dictate --check-models         # report which contextual models fit this machine
+    wl-dictate --help                 # this text";
 
 /// Exit code for a usage error (Python's `sys.exit(2)`).
 const USAGE_ERROR: u8 = 2;

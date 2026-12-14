@@ -1,24 +1,26 @@
-//! Embeds the ONNX Runtime shared library (the GPU build the Python app
-//! ships: `onnxruntime-gpu`'s `capi/`), like the PyInstaller binary bundles
-//! it. The CUDA provider stays a download (the `cuda` add-on).
+//! Embeds the ONNX Runtime shared library (the `capi/` directory of the
+//! pinned `onnxruntime-gpu` 1.32.0 wheel). The CUDA provider stays a
+//! download (the `cuda` add-on).
 //!
-//! `WLD_ORT_CAPI` points at a `capi/` dir; default: the repo's `.venv`.
+//! `WLD_ORT_CAPI` points at that `capi/` dir; default: the cache that
+//! `utils/build_rust.sh` fills (it downloads and sha256-checks the wheel).
 
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Must match the `cuda` add-on (`addons::pins::cuda`, "ort-1.32.0").
 const ORT_VERSION: &str = "1.32.0";
 const SHARED: &str = "libonnxruntime_providers_shared.so";
 
-fn default_capi(manifest: &Path) -> Option<PathBuf> {
-    let lib = manifest.join("../../.venv/lib");
-    let py = fs::read_dir(&lib)
-        .ok()?
-        .flatten()
-        .find(|e| e.file_name().to_string_lossy().starts_with("python3"))?;
-    Some(py.path().join("site-packages/onnxruntime/capi"))
+/// The `utils/build_rust.sh` cache:
+/// `${XDG_CACHE_HOME:-~/.cache}/wl-dictate/onnxruntime-gpu-<ver>/capi`.
+fn default_capi() -> Option<PathBuf> {
+    let cache = env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(cache.join(format!("wl-dictate/onnxruntime-gpu-{ORT_VERSION}/capi")))
 }
 
 /// FNV-1a over the embedded files: names the extraction dir, so a new
@@ -45,14 +47,17 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WLD_ORT_CAPI");
     let capi = env::var_os("WLD_ORT_CAPI")
         .map(PathBuf::from)
-        .or_else(|| default_capi(&manifest))
-        .expect("set WLD_ORT_CAPI to onnxruntime-gpu's capi/ directory");
+        .or_else(default_capi)
+        .expect(
+            "set WLD_ORT_CAPI to the onnxruntime-gpu capi/ directory (or run utils/build_rust.sh)",
+        );
     let lib = capi.join(format!("libonnxruntime.so.{ORT_VERSION}"));
     let shared = capi.join(SHARED);
     for f in [&lib, &shared] {
         assert!(
             f.is_file(),
-            "{} missing (onnxruntime-gpu {ORT_VERSION})",
+            "{} missing (onnxruntime-gpu {ORT_VERSION}): run utils/build_rust.sh once, \
+             or set WLD_ORT_CAPI",
             f.display()
         );
         println!("cargo:rerun-if-changed={}", f.display());
@@ -64,10 +69,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", p.display());
         hashed.push(p);
     }
-    for rel in [
-        "../../wldictate/assets/silero_vad_v6.onnx",
-        "../../wldictate/data/common_words.txt",
-    ] {
+    for rel in ["assets/silero_vad_v6.onnx", "assets/common_words.txt"] {
         let p = manifest.join(rel);
         println!("cargo:rerun-if-changed={}", p.display());
         hashed.push(p);

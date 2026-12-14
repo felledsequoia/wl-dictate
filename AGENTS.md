@@ -1,5 +1,7 @@
 # Global Engineering Rules (Windsurf) — `global_rules.md`
 
+> **Repo note:** the program is Rust (`rust/`); the Python app, its tests and its packaging were removed (see `docs/python-removal.md`). The `uv run …` / pytest / ruff / Python-layout rules below apply only to the few remaining `utils/*.py` scripts (plain `python3`, no project environment). Rust code: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` in `rust/`.
+
 > **Purpose**: One canonical, enforceable rulebook for how we build, fix, test, log, document, and communicate across this codebase. This file supersedes ad‑hoc conventions.
 
 ---

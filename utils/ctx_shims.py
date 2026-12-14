@@ -3,7 +3,7 @@
 environment) and answer deterministically, so two workers' capture code can
 be compared byte for byte without touching the real screen.
 
-    uv run python utils/ctx_shims.py DIR LOG     # create the shims in DIR
+    python3 utils/ctx_shims.py DIR LOG     # create the shims in DIR
 
 ``grim`` writes a fixed pseudo-PNG of ``SHIM_GRIM_BYTES`` bytes (default 3 MB,
 to exercise large-stdout handling); a nonzero ``SHIM_GRIM_FAIL`` makes it fail.

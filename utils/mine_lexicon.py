@@ -5,19 +5,20 @@ Sources (each optional; missing ones are skipped):
   * Obsidian vaults: *.md in folders holding a ``.obsidian`` directory
   * git commit subjects of repos directly under /mnt/nasirjones/py/*
 
-Words that are ordinary English (``wldictate/data/common_words.txt``), emails,
+Words that are ordinary English (``rust/wl-dictate/assets/common_words.txt``), emails,
 URLs, paths, hex, token-like strings and one-off typos (must occur 3+ times in
 2+ documents) are dropped. The result goes to ``$XDG_DATA_HOME/wl-dictate/
 lexicon.txt`` (default ``~/.local/share/wl-dictate``), never into the repo.
 
 PRIVACY: prints counts only, never the words.
 
-    .venv/bin/python utils/mine_lexicon.py [--out PATH] [--no-hermes] ...
+    python3 utils/mine_lexicon.py [--out PATH] [--no-hermes] ...
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sqlite3
 import subprocess
@@ -26,10 +27,23 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+COMMON_WORDS_FILE = ROOT / "rust" / "wl-dictate" / "assets" / "common_words.txt"
 
-from wldictate.lexicon import load_common  # noqa: E402
-from wldictate.lexicon_live import lexicon_path  # noqa: E402
+
+def load_common(limit: int) -> frozenset[str]:
+    """The ``limit`` most frequent English words (empty set if missing)."""
+    try:
+        lines = COMMON_WORDS_FILE.read_text(encoding="utf-8").split("\n", limit)[:limit]
+    except OSError:
+        return frozenset()
+    return frozenset(w for w in lines if w)
+
+
+def lexicon_path() -> Path:
+    """Where wl-dictate reads the mined list (``lexicon_live::lexicon_path``)."""
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data) / "wl-dictate" / "lexicon.txt"
 
 HERMES_DB = Path("~/.hermes/state.db").expanduser()
 VAULT_MARKER = ".obsidian"
