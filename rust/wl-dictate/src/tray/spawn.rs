@@ -1,6 +1,7 @@
 //! Small child processes the tray starts: sound cues, `xdg-open`, the
 //! service restart, and its own helper windows.
 
+use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -48,12 +49,53 @@ pub fn restart_service() {
     );
 }
 
-/// Run a helper window and report when it ends.
+/// Does this helper stdout line report a save (`{"event":"saved",..}`
+/// from `--settings`, `{"saved":true,..}` from `--wordfix-dialog`)?
+pub fn is_saved_line(line: &str) -> bool {
+    let Ok(serde_json::Value::Object(o)) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    o.get("event").and_then(|v| v.as_str()) == Some("saved")
+        || o.get("saved").and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// Run a helper window; each save it reports is announced as it happens
+/// ([`Msg::ChildSaved`], like Python's `saved` signal), and the end too.
 pub fn wait_for(cmd: &mut Command, kind: Child, tx: Sender<Msg>) -> std::io::Result<()> {
-    let mut child = cmd.stdin(Stdio::null()).spawn()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+    let out = child.stdout.take();
     thread::spawn(move || {
+        for line in out.map(BufReader::new).into_iter().flat_map(BufRead::lines) {
+            let Ok(line) = line else { break };
+            println!("{line}");
+            if is_saved_line(&line) {
+                let _ = tx.send(Msg::ChildSaved);
+            }
+        }
         let _ = child.wait();
         let _ = tx.send(Msg::ChildExited(kind));
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_saved_line;
+
+    #[test]
+    fn settings_and_wordfix_save_lines() {
+        assert!(is_saved_line(
+            r#"{"event":"saved","changed":["a"],"restart":true}"#
+        ));
+        assert!(is_saved_line(r#"{"saved":true,"heard":"x","wanted":"y"}"#));
+    }
+
+    #[test]
+    fn other_lines_are_not_saves() {
+        assert!(!is_saved_line(r#"{"saved":false,"heard":"","wanted":""}"#));
+        assert!(!is_saved_line(r#"{"event":"other"}"#));
+        assert!(!is_saved_line("saved"));
+        assert!(!is_saved_line("[1]"));
+        assert!(!is_saved_line(""));
+    }
 }
