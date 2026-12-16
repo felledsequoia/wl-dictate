@@ -1,8 +1,14 @@
-//! Turns a slint key event (text + modifiers) into a Hyprland key combo
-//! for the "Set…" capture of the Hotkeys rows. [IV][CMV]
+//! Turns a key press into a Hyprland key combo for the "Set…" capture of
+//! the Hotkeys rows. Two sources: a slint key event (text + modifiers), and
+//! a raw xkb keysym for keys slint drops because winit has no name for them
+//! (XF86NotificationCenter, XF86PickupPhone, ... on laptop hotkey rows).
+//! The keysym route is the xkb name itself, so it works on any Wayland
+//! compositor (and the XDG GlobalShortcuts portal accepts the same names).
+//! [IV][CMV]
 
 use slint::platform::Key;
 use wldictate_core::hotkey::Combo;
+use xkeysym::Keysym;
 
 /// What one key press means to the capture overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +148,41 @@ pub fn capture(text: &str, held: Held) -> Capture {
     let Some(key) = key_name(c, held.ctrl) else {
         return Capture::Ignore;
     };
+    combo_with(&key, held)
+}
+
+/// xkeysym's name prefix for core keysyms (`XK_F19` -> `F19`).
+const XK_PREFIX: &str = "XK_";
+/// xkeysym's name prefix for vendor keysyms; xkb (and Hyprland, and the
+/// portal) spell them `XF86…` (`XF86XK_NotificationCenter` ->
+/// `XF86NotificationCenter`).
+const XF86_PREFIX: &str = "XF86XK_";
+/// The xkb spelling of the vendor keysym prefix.
+const XF86_NAME: &str = "XF86";
+
+/// The xkb name of a raw keysym, as Hyprland binds and XDG triggers spell
+/// it; `None` for NoSymbol / VoidSymbol and keysyms without a name.
+pub fn keysym_name(raw: u32) -> Option<String> {
+    let sym = Keysym::new(raw);
+    if sym == Keysym::NoSymbol || sym == Keysym::VoidSymbol {
+        return None;
+    }
+    let name = sym.name()?;
+    if let Some(rest) = name.strip_prefix(XF86_PREFIX) {
+        return Some(format!("{XF86_NAME}{rest}"));
+    }
+    name.strip_prefix(XK_PREFIX).map(str::to_owned)
+}
+
+/// Interpret a press slint could not deliver: the raw xkb keysym winit
+/// reported (`Key::Unidentified(NativeKey::Xkb(..))`).
+pub fn capture_keysym(raw: u32, held: Held) -> Capture {
+    keysym_name(raw).map_or(Capture::Ignore, |key| combo_with(&key, held))
+}
+
+/// `key` with the held modifiers, in canonical form; `Ignore` when the
+/// result is not a valid combo.
+fn combo_with(key: &str, held: Held) -> Capture {
     let mut parts: Vec<&str> = Vec::new();
     for (on, name) in [
         (held.meta, "SUPER"),
@@ -153,7 +194,7 @@ pub fn capture(text: &str, held: Held) -> Capture {
             parts.push(name);
         }
     }
-    parts.push(&key);
+    parts.push(key);
     Combo::parse(&parts.join(" + ")).map_or(Capture::Ignore, |c| Capture::Combo(c.canonical()))
 }
 
@@ -208,6 +249,43 @@ mod tests {
                 }
             ),
             combo("SHIFT + minus")
+        );
+    }
+
+    #[test]
+    fn keysym_names_use_xkb_spelling() {
+        assert_eq!(
+            keysym_name(xkeysym::key::XF86_NotificationCenter).as_deref(),
+            Some("XF86NotificationCenter")
+        );
+        assert_eq!(
+            keysym_name(xkeysym::key::XF86_PickupPhone).as_deref(),
+            Some("XF86PickupPhone")
+        );
+        assert_eq!(keysym_name(xkeysym::key::F19).as_deref(), Some("F19"));
+        assert_eq!(keysym_name(xkeysym::key::NoSymbol), None);
+        assert_eq!(keysym_name(xkeysym::key::VoidSymbol), None);
+    }
+
+    #[test]
+    fn raw_keysym_presses() {
+        let none = Held::default();
+        assert_eq!(
+            capture_keysym(xkeysym::key::XF86_NotificationCenter, none),
+            combo("XF86NotificationCenter")
+        );
+        let h = Held {
+            meta: true,
+            shift: true,
+            ..none
+        };
+        assert_eq!(
+            capture_keysym(xkeysym::key::XF86_HangupPhone, h),
+            combo("SUPER + SHIFT + XF86HangupPhone")
+        );
+        assert_eq!(
+            capture_keysym(xkeysym::key::NoSymbol, none),
+            Capture::Ignore
         );
     }
 }

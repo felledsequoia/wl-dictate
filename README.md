@@ -93,6 +93,9 @@ Press **Set…** and then the new keys (for example just **Pause**), type a comb
 such as `CTRL + ALT + F`, or **Clear** to turn one off. Each key has a
 behaviour: **Toggle** (press to start, press to stop) or **Hold to talk**
 (dictate while held, release to stop). Default: Ctrl+Alt+F toggles dictation. Saving applies at once, no restart.
+Special keys work too, such as the call and notification keys on a laptop's
+function row: **Set…** records them by their xkb name (`XF86NotificationCenter`,
+`XF86PickupPhone`, ...) on any Wayland compositor.
 The tray tells you the active keys when it starts and when you change them,
 and each dictation notice says how to stop with the key you chose.
 

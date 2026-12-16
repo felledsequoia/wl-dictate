@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use wldictate_core::config::defaults;
 use wldictate_engines::gpus::{DRM, NVIDIA_INFO, list_gpus};
@@ -14,7 +15,7 @@ use wldictate_io::audio::list_inputs;
 use wldictate_io::config_file::{config_path, load_from, state_dir};
 
 use super::form::{Dynamic, Effect, Files, Form, SaveResult};
-use super::keymap::{Capture, Held, capture};
+use super::keymap::{Capture, Held, capture, capture_keysym};
 use super::view::{GroupView, PageView, RowView};
 
 slint::include_modules!();
@@ -100,10 +101,16 @@ fn end_capture(win: &SettingsWindow) {
 }
 
 fn on_key(win: &SettingsWindow, form: &Shared, text: &str, held: Held) {
+    finish_capture(win, form, || capture(text, held));
+}
+
+/// While the overlay is capturing, act on one interpreted press; `press`
+/// runs only then.
+fn finish_capture(win: &SettingsWindow, form: &Shared, press: impl FnOnce() -> Capture) {
     let Some(id) = CAPTURING.with(Cell::get) else {
         return;
     };
-    let combo = match capture(text, held) {
+    let combo = match press() {
         Capture::Ignore => return,
         Capture::Cancel => None,
         Capture::Off => Some(String::new()),
@@ -114,6 +121,52 @@ fn on_key(win: &SettingsWindow, form: &Shared, text: &str, held: Held) {
         let effect = form.borrow_mut().hotkey_captured(id, &combo);
         apply(win, form, effect);
     }
+}
+
+fn held_from(mods: winit::keyboard::ModifiersState) -> Held {
+    Held {
+        ctrl: mods.control_key(),
+        alt: mods.alt_key(),
+        shift: mods.shift_key(),
+        meta: mods.super_key(),
+    }
+}
+
+/// Keys winit has no name for (laptop hotkey rows: XF86NotificationCenter,
+/// XF86PickupPhone, ...) reach winit as `Key::Unidentified(Xkb(keysym))`
+/// with no text, and slint drops those before any callback runs. Read them
+/// from the raw winit event instead, so "Set…" can capture them on any
+/// compositor. Every event still propagates: slint ignores these anyway.
+/// [IV][CA]
+fn wire_raw_keys(win: &SettingsWindow, form: &Shared) {
+    use winit::event::{ElementState, KeyEvent, WindowEvent};
+    use winit::keyboard::{Key, ModifiersState, NativeKey};
+
+    let (w, f) = (win.as_weak(), form.clone());
+    let mods = Cell::new(ModifiersState::empty());
+    win.window().on_winit_window_event(move |_, event| {
+        match event {
+            WindowEvent::ModifiersChanged(m) => mods.set(m.state()),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key: Key::Unidentified(NativeKey::Xkb(sym)),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                is_synthetic: false,
+                ..
+            } => {
+                if let Some(win) = w.upgrade() {
+                    let held = held_from(mods.get());
+                    finish_capture(&win, &f, || capture_keysym(*sym, held));
+                }
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
 }
 
 fn render(win: &SettingsWindow, form: &Shared) {
@@ -338,6 +391,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     win.set_version(env!("CARGO_PKG_VERSION").into());
     wire_edits(&win, &form);
     wire_actions(&win, &form);
+    wire_raw_keys(&win, &form);
     render(&win, &form);
     refresh_status(&win, &form);
     first_frame_timer(&win, t0);
