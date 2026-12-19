@@ -326,7 +326,9 @@ impl ParakeetLoader for Host<'_> {
 
     fn load_onnx(&mut self, device: &str) -> Result<Model, String> {
         let env = wldictate_io::vad::init_runtime(&assets::ort_library()?)?;
-        let files = parakeet_models::resolve(&self.s(&["parakeet_model"]))?;
+        let precision = self.s(&["parakeet_precision"]);
+        let files = parakeet_models::resolve(&self.s(&["parakeet_model"]), &precision)?;
+        self.out.log(&format!("parakeet precision: {precision}"));
         let features = match &files.config {
             Some(c) => std::fs::read_to_string(c)
                 .ok()

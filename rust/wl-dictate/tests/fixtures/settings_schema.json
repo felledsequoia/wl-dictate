@@ -112,6 +112,30 @@
        "placeholder": ""
       },
       {
+       "path": "parakeet_precision",
+       "label": "Parakeet precision (CUDA / CPU)",
+       "kind": "choice",
+       "help": "fp16 holds ~1 GB less GPU memory with the same accuracy (measured). Downloads the model once.",
+       "choices": [
+        [
+         "fp32",
+         "fp32 (3.6 GB GPU memory)"
+        ],
+        [
+         "fp16",
+         "fp16 (2.6 GB, same accuracy)"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
        "path": "parakeet_model",
        "label": "Parakeet model",
        "kind": "str",
@@ -403,6 +427,10 @@
         [
          "correcting",
          "Live correcting (words fix themselves in place)"
+        ],
+        [
+         "settled",
+         "Settled words (only the newest words fix themselves)"
         ],
         [
          "commit",

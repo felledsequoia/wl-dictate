@@ -47,7 +47,12 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             } else {
                 self.commit_words(fresh)?;
             }
-            self.u.committed = words[..agree].to_vec();
+            if self.settled {
+                // Agreed words stay as first agreed; only new ones join.
+                self.u.committed.extend_from_slice(fresh);
+            } else {
+                self.u.committed = words[..agree].to_vec();
+            }
         }
         self.u.prev_norm = norm_new;
         if self.correcting {
@@ -77,7 +82,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         if !self.u.render_ok {
             return Ok(());
         }
-        let raw = format!("{}{}", self.u.trimmed_raw, join(words));
+        let raw = self.screen_raw(words);
         self.u.last_raw = raw.clone();
         let desired = if strip(&raw).is_empty() {
             String::new()
@@ -95,6 +100,23 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             self.error("emitter failed to sync tentative text")?;
         }
         Ok(())
+    }
+
+    /// The utterance's raw text for the screen. Settled mode keeps the
+    /// agreed words as they were first agreed, even when a later decode
+    /// revises them; only words past the agreed prefix come from `words`.
+    pub(super) fn screen_raw(&self, words: &[Word]) -> String {
+        if !self.settled {
+            return format!("{}{}", self.u.trimmed_raw, join(words));
+        }
+        let done = self.u.committed.len();
+        let tail = words.get(done..).unwrap_or_default();
+        format!(
+            "{}{}{}",
+            self.u.trimmed_raw,
+            join(&self.u.committed),
+            join(tail)
+        )
     }
 
     pub(super) fn commit_words(&mut self, words: &[Word]) -> Result<(), H::Err> {

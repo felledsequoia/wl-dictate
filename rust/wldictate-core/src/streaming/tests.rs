@@ -151,3 +151,50 @@ fn split_context_drops_context_and_echo() {
     assert_eq!(out[0].text, " two");
     assert_eq!(s.shared().verdict(), Some((7, Some(true))));
 }
+
+/// Live correcting rewrites an agreed word a later decode revises;
+/// settled mode keeps it and lets only the unconfirmed tail change.
+fn revised(settled: bool) -> (String, String) {
+    let a = vec![w(" I", 0.0, 0.2), w(" scream", 0.2, 0.6)];
+    let b = vec![
+        w(" I", 0.0, 0.2),
+        w(" scream", 0.2, 0.6),
+        w(" for", 0.6, 0.8),
+    ];
+    let c = vec![
+        w(" Ice", 0.0, 0.2),
+        w(" cream", 0.2, 0.6),
+        w(" four", 0.6, 0.8),
+        w(" you", 0.8, 1.0),
+    ];
+    let mut s = session(
+        [vec![a, b], vec![c; 8]].concat(),
+        Options {
+            infer_interval_s: 0.0,
+            min_new_audio_s: 0.0,
+            correcting: true,
+            settled,
+            tail_confidence_min: 0.0,
+            ..Options::default()
+        },
+    );
+    s.start_utterance(false).unwrap();
+    for _ in 0..4 {
+        s.feed_frame(&vec![0.1; 8000]);
+        s.tick().unwrap();
+        drain(&mut s);
+    }
+    let live = s.host.typed.clone();
+    s.finalize().unwrap();
+    (live, s.host.typed.clone())
+}
+
+#[test]
+fn settled_mode_never_rewrites_agreed_words() {
+    let (live, done) = revised(true);
+    assert_eq!(live, "I scream four you");
+    assert_eq!(done, "I scream four you");
+    let (live, done) = revised(false);
+    assert_eq!(live, "Ice cream four you");
+    assert_eq!(done, "Ice cream four you");
+}

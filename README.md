@@ -49,6 +49,9 @@ with a Vulkan driver) or CPU.
 
 - **Vulkan precision** picks the model weights: f16 (default, faster) or
   q8_0 (smaller).
+- **Parakeet precision (CUDA / CPU)**: fp32 (default) or fp16. fp16 holds
+  about 1 GB less GPU memory (2.5 GB instead of 3.6 GB) with the same
+  accuracy on our LibriSpeech test set.
 - **GPU** picks which graphics card runs the model on machines with more than
   one. The list is numbered like `nvidia-smi`. Automatic uses the first card.
   With a card picked and Compute device on Automatic, the card decides: NVIDIA
@@ -273,14 +276,15 @@ change:
 | `engine` | `parakeet` | see [Engines](#engines) |
 | `device` | `auto` | `auto`, `cuda`, `vulkan` or `cpu` (see [GPU choice](#gpu-choice)) |
 | `vulkan_precision` | `f16` | `f16` or `q8_0` |
+| `parakeet_precision` | `fp32` | `fp32` or `fp16` (CUDA and CPU) |
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
 | `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
-| `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. |
+| `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. Settings: a list of times, or type minutes (`45`, `2 h`). |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
 | `lexicon.use_mined` | `true` | also use the words file below |
 | `lexicon.mined_path` | `""` | the words file (`~` allowed). Empty = `~/.local/share/wl-dictate/lexicon.txt` |
-| `typing.mode` | `correcting` | `correcting` fixes words in place. `commit` only appends, about 1 s behind. |
+| `typing.mode` | `correcting` | `correcting` fixes words in place. `settled` never changes words two decodes agreed on; only the newest words fix themselves. `commit` only appends, about 1 s behind. |
 | `typing.backend` | `auto` | `vkbd` (built-in virtual keyboard), `wtype`, or `auto` (vkbd, then wtype if it fails) |
 | `typing.capitalize_sentences` | `true` | capital letter at the start of each sentence |
 | `typing.electron_workaround` | `true` | long rewrites in Electron apps (Discord, Slack, ...) are pasted, not typed |

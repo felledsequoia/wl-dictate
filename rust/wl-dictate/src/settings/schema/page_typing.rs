@@ -21,6 +21,10 @@ pub static PAGE: Page = Page {
                             "correcting",
                             "Live correcting (words fix themselves in place)",
                         ),
+                        (
+                            "settled",
+                            "Settled words (only the newest words fix themselves)",
+                        ),
                         ("commit", "Append only (never rewrites, ~1 s behind)"),
                     ],
                     ..DEFAULT

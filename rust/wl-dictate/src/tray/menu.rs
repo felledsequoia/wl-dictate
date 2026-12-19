@@ -15,8 +15,11 @@ pub const IDLE_UNLOAD_CHOICES: [(f64, &str); 6] = [
     (3600.0, "After 1 hour"),
     (7200.0, "After 2 hours"),
 ];
-pub const TYPING_CHOICES: [(&str, &str); 2] =
-    [("correcting", "Live correcting"), ("commit", "Append only")];
+pub const TYPING_CHOICES: [(&str, &str); 3] = [
+    ("correcting", "Live correcting"),
+    ("settled", "Settled words"),
+    ("commit", "Append only"),
+];
 pub const TOGGLES: [(&str, &str); 4] = [
     ("ui.osd", "Show dictating pill"),
     ("ui.sound_cues", "Start/stop sounds"),

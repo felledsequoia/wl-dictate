@@ -7,6 +7,8 @@ use super::raw::{Map, Raw, map};
 pub const ENGINES: &[&str] = &["parakeet", "whisper", "parakeet-batch", "cloud"];
 pub const DEVICES: &[&str] = &["auto", "cuda", "vulkan", "cpu"];
 pub const VULKAN_PRECISIONS: &[&str] = &["f16", "q8_0"];
+/// Parakeet ONNX exports (CUDA and CPU): `parakeet_models::PRECISIONS`.
+pub const PARAKEET_PRECISIONS: &[&str] = &["fp32", "fp16"];
 /// Sections with generic scalar (de)serialization (`Config._NESTED`).
 pub const NESTED: &[&str] = &[
     "streaming",
@@ -203,6 +205,7 @@ pub fn config() -> Map {
         ("model", s("large-v3-turbo")),
         ("device", s("auto")),
         ("vulkan_precision", s("f16")),
+        ("parakeet_precision", s("fp32")),
         ("gpu", s("")),
         ("word_fixes", Raw::Map(vec![])),
         ("compute_type", s("auto")),

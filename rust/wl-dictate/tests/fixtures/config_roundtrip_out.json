@@ -4,6 +4,7 @@
   "model": "distil-small.en",
   "device": "auto",
   "vulkan_precision": "f16",
+  "parakeet_precision": "fp32",
   "gpu": "",
   "word_fixes": {
     "wild dictate": "wl-dictate",

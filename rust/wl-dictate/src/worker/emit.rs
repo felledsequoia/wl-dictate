@@ -443,7 +443,7 @@ pub fn make_emitter(t: &Typing) -> Emitter {
     let over = strip(&over).to_lowercase();
     let choice = if !over.is_empty() {
         over.as_str()
-    } else if matches!(t.mode.as_str(), "commit" | "correcting") {
+    } else if matches!(t.mode.as_str(), "commit" | "correcting" | "settled") {
         "wtype"
     } else {
         t.mode.as_str()
@@ -471,7 +471,7 @@ pub fn make_emitter(t: &Typing) -> Emitter {
             }))
         }
     };
-    if t.mode == "correcting" {
+    if matches!(t.mode.as_str(), "correcting" | "settled") {
         Emitter::Correcting(device, Regions::default())
     } else {
         Emitter::Plain(device)

@@ -2,7 +2,7 @@
 
 use super::host::{Executor, Handle, Host};
 use super::text::{held_stop_start, tail_chars};
-use super::{FINAL_DECODE_TIMEOUT_S, PROMPT_TAIL_CHARS, Session, join};
+use super::{FINAL_DECODE_TIMEOUT_S, PROMPT_TAIL_CHARS, Session};
 use crate::pycompat::strip;
 use crate::word::Word;
 
@@ -96,7 +96,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     /// the synced final text, or None when the screen wasn't (or couldn't
     /// be) updated; callers must not build on unknown screen state.
     fn finalize_correcting(&mut self, words: &[Word]) -> Result<Option<String>, H::Err> {
-        let mut raw = format!("{}{}", self.u.trimmed_raw, join(words));
+        let mut raw = self.screen_raw(words);
         let mut held = false;
         if self.hold_period_s > 0.0
             && let Some(i) = held_stop_start(&raw).filter(|&i| !strip(&raw[..i]).is_empty())

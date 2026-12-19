@@ -19,11 +19,14 @@ pub const NAMED: [(&str, &str); 2] = [
 ];
 /// `config.json` `model_type` of a TDT export.
 const TDT_TYPE: &str = "nemo-conformer-tdt";
-const ROLES: [(&str, &str); 3] = [
-    ("encoder", "encoder-model.onnx"),
-    ("decoder_joint", "decoder_joint-model.onnx"),
-    ("vocab", "vocab.txt"),
-];
+const ENCODER: &str = "encoder-model";
+const DECODER_JOINT: &str = "decoder_joint-model";
+const VOCAB: &str = "vocab.txt";
+/// `parakeet_precision` values and the file-name tag of each export
+/// (`encoder-model.fp16.onnx`); fp32 is the untagged file. The repos'
+/// int8 export is left out: it decodes to empty text on CUDA and CPU
+/// (LibriSpeech 320 clips, 100 % WER, measured 2026-12-19).
+pub const PRECISIONS: [(&str, &str); 2] = [("fp32", ""), ("fp16", ".fp16")];
 const CONFIG: &str = "config.json";
 
 /// The resolved files (onnx-asr's dict without the preprocessor).
@@ -75,8 +78,26 @@ fn find(dir: &Path, name: &str) -> Result<PathBuf, String> {
     ))
 }
 
-fn files_in(dir: &Path) -> Result<Files, String> {
-    let [encoder, decoder_joint, vocab] = ROLES.map(|(_, n)| find(dir, n));
+/// The file-name tag of `precision` (unknown values read as fp32).
+fn tag(precision: &str) -> &'static str {
+    PRECISIONS
+        .iter()
+        .find(|(p, _)| *p == precision)
+        .map_or("", |(_, t)| t)
+}
+
+/// `[encoder, decoder_joint, vocab]` file names at `precision`.
+fn names(precision: &str) -> [String; 3] {
+    let t = tag(precision);
+    [
+        format!("{ENCODER}{t}.onnx"),
+        format!("{DECODER_JOINT}{t}.onnx"),
+        VOCAB.to_owned(),
+    ]
+}
+
+fn files_in(dir: &Path, precision: &str) -> Result<Files, String> {
+    let [encoder, decoder_joint, vocab] = names(precision).map(|n| find(dir, &n));
     let config = dir.join(CONFIG);
     Ok(Files {
         encoder: encoder?,
@@ -99,10 +120,10 @@ fn check_type(dir: &Path) -> Result<(), String> {
 }
 
 /// The files the downloader asks for (onnx-asr's `_download_model`).
-fn patterns() -> Vec<String> {
+fn patterns(precision: &str) -> Vec<String> {
     let mut p = vec![CONFIG.to_owned(), "config.yaml".to_owned()];
-    for (_, name) in ROLES {
-        p.push(name.to_owned());
+    for name in names(precision) {
+        p.push(name.clone());
         if let Some(stem) = name.strip_suffix(".onnx") {
             p.push(format!("{stem}.ort"));
             p.push(format!("{stem}.onnx?data"));
@@ -111,26 +132,27 @@ fn patterns() -> Vec<String> {
     p
 }
 
-/// Resolve `model`, downloading missing files unless offline.
-pub fn resolve(model: &str) -> Result<Files, String> {
+/// Resolve `model` at `precision` (`fp32`, `fp16`, `int8`: the exports
+/// onnx-asr publishes), downloading missing files unless offline.
+pub fn resolve(model: &str, precision: &str) -> Result<Files, String> {
     let repo = match source(model)? {
-        Source::Local(dir) => return files_in(&dir),
+        Source::Local(dir) => return files_in(&dir, precision),
         Source::Hub(repo) => repo,
     };
     let named = NAMED.iter().any(|(n, _)| *n == model);
     let cache = hf::cache_dir();
     let cached = hf::cached_snapshot(&cache, &repo, hf::DEFAULT_REVISION);
-    if let Some(Ok(files)) = cached.as_deref().map(files_in) {
+    if let Some(Ok(files)) = cached.as_deref().map(|d| files_in(d, precision)) {
         if !named {
             check_type(files.encoder.parent().unwrap_or(Path::new(".")))?;
         }
         return Ok(files);
     }
-    let snap = hf::download(&cache, &repo, hf::DEFAULT_REVISION, &patterns())?;
+    let snap = hf::download(&cache, &repo, hf::DEFAULT_REVISION, &patterns(precision))?;
     if !named {
         check_type(&snap)?;
     }
-    files_in(&snap)
+    files_in(&snap, precision)
 }
 
 #[cfg(test)]
@@ -149,17 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn precision_file_names() {
+        assert_eq!(names("fp32")[0], "encoder-model.onnx");
+        assert_eq!(names("fp16")[1], "decoder_joint-model.fp16.onnx");
+        assert_eq!(names("bogus")[0], "encoder-model.onnx");
+        let p = patterns("fp16");
+        assert!(p.contains(&"encoder-model.fp16.onnx?data".to_owned()));
+        assert!(!p.contains(&"encoder-model.onnx".to_owned()));
+    }
+
+    #[test]
     fn ort_twin_and_missing() {
         let d = std::env::temp_dir().join(format!("wld-pm-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         for f in ["encoder-model.ort", "decoder_joint-model.onnx", "vocab.txt"] {
             std::fs::write(d.join(f), "").unwrap();
         }
-        let got = files_in(&d).unwrap();
+        let got = files_in(&d, "fp32").unwrap();
         assert_eq!(got.encoder, d.join("encoder-model.ort"));
         assert_eq!(got.config, None);
+        assert!(files_in(&d, "fp16").is_err()); // no fp16 export here
         std::fs::remove_file(d.join("vocab.txt")).unwrap();
-        assert!(files_in(&d).is_err());
+        assert!(files_in(&d, "fp32").is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -297,6 +297,7 @@ fn options(s: &Value) -> Options {
         min_speech_s: f("min_speech_s"),
         streaming_enabled: b("streaming_enabled"),
         correcting: b("correcting"),
+        settled: false,
         tail_confidence_min: f("tail_confidence_min"),
         verify_trims: b("verify_trims"),
         audio_context_s: f("audio_context_s"),

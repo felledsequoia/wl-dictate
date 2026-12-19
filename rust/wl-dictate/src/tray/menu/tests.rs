@@ -75,7 +75,8 @@ fn quick_settings_radios_select_the_current_value() {
         },
         _ => panic!("sub"),
     };
-    assert_eq!((sel(0), sel(1), sel(2)), (Some(1), Some(1), Some(2)));
+    // typing "commit" is the third choice (after correcting, settled).
+    assert_eq!((sel(0), sel(1), sel(2)), (Some(1), Some(2), Some(2)));
     let checks: Vec<bool> = items
         .iter()
         .filter_map(|e| {

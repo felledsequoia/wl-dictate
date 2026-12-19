@@ -267,6 +267,7 @@ fn options(cfg: &Map, live: bool, correcting: bool, contextual: bool) -> Options
         min_speech_s: f64_at(cfg, &["vad", "min_speech_s"], 0.3),
         streaming_enabled: b("enabled") && live,
         correcting,
+        settled: false, // set by the caller from typing.mode
         tail_confidence_min: s("tail_confidence_min", 0.3),
         verify_trims: b("verify_trims") && live,
         audio_context_s: if live { s("audio_context_s", 6.0) } else { 0.0 },
@@ -303,7 +304,8 @@ impl LiveRun {
         if contextual {
             typing.mode = "correcting".into();
         }
-        let correcting = typing.mode == "correcting";
+        let correcting = matches!(typing.mode.as_str(), "correcting" | "settled");
+        let settled = typing.mode == "settled";
         let render = Arc::new(Render::new(make_emitter(&typing), s.out.clone()));
         // Fresh formatter per session: spacing context never leaks across
         // toggles (the cursor may have moved anywhere in between).
@@ -324,7 +326,10 @@ impl LiveRun {
             ThreadExecutor::new(),
             Arc::new(ModelDecoder(s.model.clone())),
             Arc::new(Clock),
-            &options(cfg, live, correcting, contextual),
+            &Options {
+                settled,
+                ..options(cfg, live, correcting, contextual)
+            },
         ));
         let coord = s.transformer.as_ref().map(|tf| {
             let settings = CoordSettings {

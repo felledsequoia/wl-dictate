@@ -3,7 +3,8 @@
 
 use super::contextual;
 use super::defaults::{
-    DEFAULT_CONTEXTUAL, DEFAULT_DICTATION, DEVICES, ENGINES, HOTKEY_MODES, VULKAN_PRECISIONS,
+    DEFAULT_CONTEXTUAL, DEFAULT_DICTATION, DEVICES, ENGINES, HOTKEY_MODES, PARAKEET_PRECISIONS,
+    VULKAN_PRECISIONS,
 };
 use super::raw::{self, Map, Raw, num, set, text};
 use crate::hotkey;
@@ -81,6 +82,15 @@ pub fn all(cfg: &mut Map, w: &mut Vec<String>) {
     );
     let msg = "invalid vulkan_precision '{}'; using 'f16'";
     check_choice(cfg, "vulkan_precision", VULKAN_PRECISIONS, "f16", msg, w);
+    let msg = "invalid parakeet_precision '{}'; using 'fp32'";
+    check_choice(
+        cfg,
+        "parakeet_precision",
+        PARAKEET_PRECISIONS,
+        "fp32",
+        msg,
+        w,
+    );
     gpu(cfg, w);
     let msg = "invalid compute_type '{}'; using 'auto'";
     check_choice(cfg, "compute_type", COMPUTE_TYPES, "auto", msg, w);
@@ -145,7 +155,7 @@ fn typing_and_vad(cfg: &mut Map, w: &mut Vec<String>) {
     check_choice(
         typing,
         "mode",
-        &["commit", "correcting"],
+        &["commit", "correcting", "settled"],
         "correcting",
         msg,
         w,

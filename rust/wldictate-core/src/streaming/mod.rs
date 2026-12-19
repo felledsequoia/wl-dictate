@@ -57,6 +57,10 @@ pub struct Options {
     pub min_speech_s: f64,
     pub streaming_enabled: bool,
     pub correcting: bool,
+    /// Correcting mode only: words two decodes agreed on are never
+    /// rewritten; only the unconfirmed tail fixes itself
+    /// (`typing.mode = "settled"`).
+    pub settled: bool,
     pub tail_confidence_min: f64,
     pub verify_trims: bool,
     pub audio_context_s: f64,
@@ -73,6 +77,7 @@ impl Default for Options {
             min_speech_s: 0.3,
             streaming_enabled: true,
             correcting: false,
+            settled: false,
             tail_confidence_min: 0.3,
             verify_trims: false,
             audio_context_s: 0.0,
@@ -136,6 +141,7 @@ pub struct Session<H: Host, E: Executor<Err = H::Err>> {
     min_speech: i64,
     streaming_enabled: bool,
     correcting: bool,
+    settled: bool,
     // Live-render confidence gate: trailing words below this probability
     // are held back until they survive a second decode. 0 disables.
     tail_confidence_min: f64,
@@ -178,6 +184,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             min_speech: samples(o.min_speech_s),
             streaming_enabled: o.streaming_enabled,
             correcting: o.correcting,
+            settled: o.correcting && o.settled,
             tail_confidence_min: o.tail_confidence_min,
             verify_trims: o.verify_trims,
             inflight: None,
