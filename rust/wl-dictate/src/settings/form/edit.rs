@@ -31,7 +31,12 @@ impl Form {
     pub fn text_edited(&mut self, id: i32, text: &str) {
         let Ok(id) = usize::try_from(id) else { return };
         if id < self.fields.len() {
-            self.fields[id].val = Val::Text(text.to_owned());
+            let f = &mut self.fields[id];
+            if f.s.kind == Kind::Duration {
+                f.edit_duration(text);
+            } else {
+                f.val = Val::Text(text.to_owned());
+            }
             return;
         }
         match id - self.fields.len() {
@@ -67,6 +72,10 @@ impl Form {
         let f = &mut self.fields[id];
         if f.s.kind == Kind::Hotkey {
             f.val = Val::Text(String::new()); // the row's Clear button: off
+            return Effect::Rebuild;
+        }
+        if f.s.kind == Kind::Duration {
+            f.pick_duration(i);
             return Effect::Rebuild;
         }
         let Some((value, label)) = f.choices.get(i).cloned() else {

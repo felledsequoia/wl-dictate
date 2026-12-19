@@ -6,6 +6,7 @@ use wldictate_core::config::raw::Raw;
 use wldictate_core::pycompat::strip;
 use wldictate_core::wordfix::{format_rules, parse_rules};
 
+use super::duration;
 use super::model::{format_map, map_pairs, parse_list, parse_map, str_map};
 use super::schema::{Kind, Setting};
 
@@ -52,7 +53,7 @@ impl Field {
     pub fn new(s: &'static Setting, choices: Option<Vec<Choice>>) -> Self {
         let val = match s.kind {
             Kind::Bool => Val::Bool(false),
-            Kind::Int | Kind::Float => Val::Num(s.minimum),
+            Kind::Int | Kind::Float | Kind::Duration => Val::Num(s.minimum),
             Kind::Choice | Kind::Device | Kind::Profile | Kind::Gpu => Val::Pick(0),
             _ => Val::Text(String::new()),
         };
@@ -74,6 +75,29 @@ impl Field {
         v.clamp(self.s.minimum, self.s.maximum)
     }
 
+    fn clamp(&self, v: f64) -> f64 {
+        v.clamp(self.s.minimum, self.s.maximum)
+    }
+
+    /// Duration kind: typed text sets the value when it parses (kept
+    /// otherwise, so half-typed text never wipes it).
+    pub fn edit_duration(&mut self, text: &str) {
+        if let Some(v) = duration::parse(text) {
+            self.val = Val::Num(self.clamp(v));
+        }
+    }
+
+    /// Duration kind: preset `i` picked.
+    pub fn pick_duration(&mut self, i: usize) {
+        let secs = self
+            .choices
+            .get(i)
+            .and_then(|(v, _)| v.as_deref()?.parse().ok());
+        if let Some(v) = secs {
+            self.val = Val::Num(self.clamp(v));
+        }
+    }
+
     /// `set_value`: the widget takes the config value (clamped like Qt).
     pub fn set(&mut self, raw: Option<&Raw>) {
         self.val = match self.s.kind {
@@ -81,6 +105,7 @@ impl Field {
             Kind::Int | Kind::Float => {
                 Val::Num(self.fit(raw.and_then(Raw::as_number).unwrap_or(0.0)))
             }
+            Kind::Duration => Val::Num(self.clamp(raw.and_then(Raw::as_number).unwrap_or(0.0))),
             Kind::Choice | Kind::Device | Kind::Profile | Kind::Gpu => Val::Pick(self.pick(raw)),
             Kind::Str | Kind::File | Kind::Combo | Kind::Text | Kind::Hotkey => {
                 Val::Text(raw.map_or("", Raw::as_str).into())
@@ -229,13 +254,13 @@ mod tests {
 
     #[test]
     fn numbers_clamp_round_and_special() {
-        let mut f = field("model_idle_unload_s");
-        f.set(Some(&Raw::Float(0.0)));
-        assert_eq!(f.shown(), "Never");
-        assert_eq!(f.step(1), "60 s");
-        assert_eq!(f.get(), Raw::Int(60));
-        assert_eq!(f.commit_number("999999"), "86400 s");
-        assert_eq!(f.commit_number("Never"), "Never");
+        let mut f = field("vad.speculative_silence_ms");
+        f.set(Some(&Raw::Int(0)));
+        assert_eq!(f.shown(), "Off");
+        assert_eq!(f.step(1), "50 ms");
+        assert_eq!(f.get(), Raw::Int(50));
+        assert_eq!(f.commit_number("999999"), "2000 ms");
+        assert_eq!(f.commit_number("Off"), "Off");
         let mut g = field("hands_free.wake_threshold");
         g.set(Some(&Raw::Float(0.15)));
         assert_eq!(g.step(-1), "0.14");
@@ -243,6 +268,22 @@ mod tests {
         assert_eq!(g.get(), Raw::Float(0.99));
         g.edit_number("abc"); // unparsable: value kept
         assert_eq!(g.get(), Raw::Float(0.99));
+    }
+
+    #[test]
+    fn duration_presets_and_typing() {
+        let mut f = field("model_idle_unload_s");
+        f.set(Some(&Raw::Float(0.0)));
+        assert_eq!(duration::format(f.num()), "Never");
+        f.pick_duration(4);
+        assert_eq!(f.get(), Raw::Float(3600.0));
+        f.edit_duration("45");
+        assert_eq!(f.get(), Raw::Float(2700.0));
+        f.edit_duration("4"); // mid-typing "45": still a value
+        f.edit_duration("4x");
+        assert_eq!(f.get(), Raw::Float(240.0));
+        f.edit_duration("100 hours");
+        assert_eq!(f.get(), Raw::Float(86400.0));
     }
 
     #[test]

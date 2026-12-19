@@ -38,6 +38,9 @@ pub enum Kind {
     File,
     /// A Hyprland key combo with Set… (capture) and Clear buttons.
     Hotkey,
+    /// Seconds, shown and typed as "Never" / "45 min" / "2 hours"; preset
+    /// `choices` are `(seconds, label)`.
+    Duration,
 }
 
 /// One editable value.
@@ -170,6 +173,7 @@ mod tests {
             Kind::Fixes => "fixes",
             Kind::File => "file",
             Kind::Hotkey => "hotkey",
+            Kind::Duration => "duration",
         }
     }
 

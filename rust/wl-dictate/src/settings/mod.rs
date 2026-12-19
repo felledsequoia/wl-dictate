@@ -6,6 +6,7 @@
 //! non-live path changed). Both processes edit and save the config file and
 //! exit 0; stdout carries one JSON line per result (see `docs/rust-port-log.md`).
 
+mod duration;
 mod extras;
 mod fields;
 mod form;

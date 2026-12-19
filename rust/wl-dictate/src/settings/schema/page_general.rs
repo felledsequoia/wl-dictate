@@ -119,12 +119,17 @@ pub static PAGE: Page = Page {
             settings: &[Setting {
                 path: "model_idle_unload_s",
                 label: "Unload model when idle",
-                kind: Kind::Int,
-                help: "Frees GPU memory (~3.6 GB for Parakeet). Reload takes ~4 s; your speech is buffered meanwhile.",
+                kind: Kind::Duration,
+                help: "Frees the GPU memory the model holds (~3.6 GB for Parakeet) after this long without dictation. Pick one or type minutes (45, 2 h). The next dictation reloads it in ~4 s; your speech is buffered meanwhile.",
+                choices: &[
+                    ("0", "Never"),
+                    ("300", "5 min"),
+                    ("900", "15 min"),
+                    ("1800", "30 min"),
+                    ("3600", "1 hour"),
+                    ("7200", "2 hours"),
+                ],
                 maximum: 86400.0,
-                step: 60.0,
-                suffix: " s",
-                special_zero: "Never",
                 ..DEFAULT
             }],
         },

@@ -7,12 +7,13 @@ use wldictate_core::config::raw::Raw;
 use super::core::Mode;
 use super::schema::ENGINE_CHOICES;
 
-pub const IDLE_UNLOAD_CHOICES: [(f64, &str); 5] = [
+pub const IDLE_UNLOAD_CHOICES: [(f64, &str); 6] = [
     (0.0, "Never"),
     (300.0, "After 5 minutes"),
     (900.0, "After 15 minutes"),
     (1800.0, "After 30 minutes"),
     (3600.0, "After 1 hour"),
+    (7200.0, "After 2 hours"),
 ];
 pub const TYPING_CHOICES: [(&str, &str); 2] =
     [("correcting", "Live correcting"), ("commit", "Append only")];

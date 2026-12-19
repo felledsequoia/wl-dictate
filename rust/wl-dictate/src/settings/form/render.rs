@@ -1,6 +1,7 @@
 //! Rendering: the form's state as `PageView`s for the slint side.
 
 use super::*;
+use crate::settings::duration;
 use crate::settings::schema::{setting_shown, shown_index};
 use crate::settings::view::{GroupView, PageView, RowView};
 
@@ -181,6 +182,12 @@ fn field_row(id: usize, f: &Field) -> RowView {
             let index = if let Val::Pick(i) = f.val { i } else { 0 };
             let mut row = row.choices(f.choices.iter().map(|c| c.1.clone()).collect(), index);
             row.kind = "choice";
+            row
+        }
+        Kind::Duration => {
+            let mut row = row.text(&duration::format(f.num())).placeholder("minutes");
+            row.choices = f.choices.iter().map(|c| c.1.clone()).collect();
+            row.kind = "combo";
             row
         }
         Kind::Combo => {
