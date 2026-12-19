@@ -393,6 +393,11 @@ pub struct TextFormatter {
     /// Held punctuation typed in front of the next utterance's first output
     /// (a full stop the streaming engine held back at a pause).
     lead: String,
+    /// `typing.final_full_stop`: false holds every trailing `.` until more
+    /// text follows, so a dictation never ends with a full stop.
+    final_stop: bool,
+    /// A trailing full stop held back (only when `final_stop` is false).
+    held_stop: bool,
 }
 
 impl TextFormatter {
@@ -403,7 +408,38 @@ impl TextFormatter {
             tail: String::new(),
             utterance_has_output: false,
             lead: String::new(),
+            final_stop: true,
+            held_stop: false,
         }
+    }
+
+    /// `false`: never type the full stop that ends a dictation. Each
+    /// trailing `.` is held and typed only in front of the next text, so
+    /// sentences in the middle keep theirs; `?`, `!` and `...` are kept.
+    #[must_use]
+    pub fn with_final_stop(mut self, on: bool) -> Self {
+        self.final_stop = on;
+        self
+    }
+
+    /// Strip one held-back trailing full stop from `text` (only when the
+    /// final stop is off); ellipses and `..` runs are left alone.
+    fn hold_trailing_stop(&mut self, text: String) -> String {
+        if self.final_stop || !text.ends_with('.') || text.ends_with("..") {
+            return text;
+        }
+        self.held_stop = true;
+        text[..text.len() - 1].to_owned()
+    }
+
+    /// The full stop held before this output (`held`), as text to type in
+    /// front of it.
+    fn take_held_stop_before(&mut self, held: bool) -> String {
+        if !held {
+            return String::new();
+        }
+        self.push_tail(".");
+        ".".into()
     }
 
     fn push_tail(&mut self, text: &str) {
@@ -429,6 +465,10 @@ impl TextFormatter {
         if self.tail_ends_in_space() {
             return String::new();
         }
+        if !self.final_stop && punct == "." {
+            self.held_stop = true;
+            return String::new();
+        }
         let space = if self.sentence_trailing_space {
             " "
         } else {
@@ -451,14 +491,13 @@ impl TextFormatter {
         let starts_new_word = raw.chars().next().is_some_and(is_space);
         let first_of_utterance = !self.utterance_has_output;
         let text = fix(clean_text(raw, first_of_utterance))?;
+        let held_before = std::mem::take(&mut self.held_stop);
+        let text = self.hold_trailing_stop(text);
         let Some(first) = text.chars().next() else {
+            self.held_stop |= held_before;
             return Ok(String::new());
         };
-        let mut lead = String::new();
-        if first_of_utterance && !self.lead.is_empty() && !self.tail.is_empty() {
-            lead = std::mem::take(&mut self.lead);
-            self.push_tail(&lead);
-        }
+        let lead = self.lead_text(held_before, first_of_utterance);
         let mut text = if self.needs_separator(starts_new_word, first_of_utterance, first) {
             format!(" {text}")
         } else {
@@ -474,6 +513,18 @@ impl TextFormatter {
         self.utterance_has_output = true;
         self.push_tail(&text);
         Ok(text)
+    }
+
+    /// Punctuation typed in front of this output: a held-back final full
+    /// stop, else (first output of an utterance) the streaming engine's lead.
+    fn lead_text(&mut self, held_before: bool, first_of_utterance: bool) -> String {
+        let held = self.take_held_stop_before(held_before);
+        if !held.is_empty() || !first_of_utterance || self.lead.is_empty() || self.tail.is_empty() {
+            return held;
+        }
+        let lead = std::mem::take(&mut self.lead);
+        self.push_tail(&lead);
+        lead
     }
 
     fn needs_separator(
@@ -580,5 +631,28 @@ mod tests {
         f.on_utterance_start();
         assert_eq!(f.peek(" Done.", Ok::<_, ()>).unwrap(), "Done.");
         assert_eq!(f.end_utterance(), "");
+    }
+
+    #[test]
+    fn final_full_stop_off_holds_only_the_last_stop() {
+        let mut f = TextFormatter::new(true, true).with_final_stop(false);
+        f.on_utterance_start();
+        assert_eq!(fmt(&mut f, " hello there."), "Hello there");
+        assert_eq!(f.end_utterance(), "");
+        f.on_utterance_start();
+        assert_eq!(fmt(&mut f, " next one."), ". Next one");
+        assert_eq!(fmt(&mut f, " really?"), ". Really?");
+        assert_eq!(f.end_utterance(), " ");
+        f.on_utterance_start();
+        assert_eq!(fmt(&mut f, " wait..."), "Wait...");
+        assert_eq!(f.terminal("."), "");
+    }
+
+    #[test]
+    fn final_full_stop_on_types_it() {
+        let mut f = TextFormatter::new(true, true);
+        f.on_utterance_start();
+        assert_eq!(fmt(&mut f, " hello there."), "Hello there.");
+        assert_eq!(f.end_utterance(), " ");
     }
 }

@@ -85,6 +85,13 @@ pub static PAGE: Page = Page {
                     kind: Kind::Bool,
                     ..DEFAULT
                 },
+                Setting {
+                    path: "typing.final_full_stop",
+                    label: "End with a full stop",
+                    help: "Off: the full stop at the very end of a dictation is not typed. Full stops between sentences, question marks and exclamation marks are kept.",
+                    kind: Kind::Bool,
+                    ..DEFAULT
+                },
             ],
         },
         Group {

@@ -47,6 +47,7 @@
       "slack"
     ],
     "sentence_trailing_space": true,
+    "final_full_stop": true,
     "capitalize_sentences": true
   },
   "audio": {

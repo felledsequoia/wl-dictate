@@ -512,6 +512,21 @@
        "special_zero": "",
        "live": false,
        "placeholder": ""
+      },
+      {
+       "path": "typing.final_full_stop",
+       "label": "End with a full stop",
+       "kind": "bool",
+       "help": "Off: the full stop at the very end of a dictation is not typed. Full stops between sentences, question marks and exclamation marks are kept.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
       }
      ]
     },
