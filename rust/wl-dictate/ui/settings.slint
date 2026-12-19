@@ -72,7 +72,6 @@ export component SettingsWindow inherits Window {
 
     keys := FocusScope {
         capture-key-pressed(e) => {
-            debug("key", e.text, e.modifiers.control, e.text.character-count);
             if e.text == Key.Escape {
                 root.close-window();
                 return accept;
