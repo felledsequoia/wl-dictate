@@ -180,6 +180,12 @@ pub fn capture_keysym(raw: u32, held: Held) -> Capture {
     keysym_name(raw).map_or(Capture::Ignore, |key| combo_with(&key, held))
 }
 
+/// Interpret a press by its xkb keycode (`code:NNN`, as `wev` shows it):
+/// the fallback for keys with no unambiguous keysym name.
+pub fn capture_code(keycode: u32, held: Held) -> Capture {
+    combo_with(&format!("code:{keycode}"), held)
+}
+
 /// `key` with the held modifiers, in canonical form; `Ignore` when the
 /// result is not a valid combo.
 fn combo_with(key: &str, held: Held) -> Capture {
@@ -265,6 +271,15 @@ mod tests {
         assert_eq!(keysym_name(xkeysym::key::F19).as_deref(), Some("F19"));
         assert_eq!(keysym_name(xkeysym::key::NoSymbol), None);
         assert_eq!(keysym_name(xkeysym::key::VoidSymbol), None);
+    }
+
+    #[test]
+    fn keycode_presses() {
+        let held = Held {
+            ctrl: true,
+            ..Held::default()
+        };
+        assert_eq!(capture_code(156, held), combo("CTRL + code:156"));
     }
 
     #[test]

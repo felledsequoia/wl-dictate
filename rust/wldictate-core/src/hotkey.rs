@@ -121,7 +121,12 @@ impl Combo {
     }
 
     /// XDG GlobalShortcuts trigger text: `"CTRL+ALT+F"`, Super as `LOGO`.
+    /// Empty for `code:NN` / `mouse:NNN` keys, which have no keysym name the
+    /// portal could parse (the desktop's dialog then asks for the key).
     pub fn to_xdg_trigger(&self) -> String {
+        if self.key.contains(':') {
+            return String::new();
+        }
         let mut parts: Vec<&str> = self
             .mods
             .iter()
@@ -148,6 +153,16 @@ pub fn normalize(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keycode_keys_have_no_xdg_trigger() {
+        let c = Combo::parse("SUPER + code:156").unwrap();
+        assert_eq!(c.to_xdg_trigger(), "");
+        assert_eq!(
+            Combo::parse("XF86AudioPlay").unwrap().to_xdg_trigger(),
+            "XF86AudioPlay"
+        );
+    }
 
     #[test]
     fn parses_and_canonicalises() {

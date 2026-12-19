@@ -185,10 +185,12 @@ fn create_session(
 fn spec(
     (id, description, trigger): (&'static str, String, String),
 ) -> (&'static str, HashMap<&'static str, Value<'static>>) {
-    let props = HashMap::from([
-        ("description", Value::from(description)),
-        ("preferred_trigger", Value::from(trigger)),
-    ]);
+    let mut props = HashMap::from([("description", Value::from(description))]);
+    // An empty trigger (a keycode-only key) leaves the choice to the
+    // desktop's dialog instead of sending text the portal cannot parse.
+    if !trigger.is_empty() {
+        props.insert("preferred_trigger", Value::from(trigger));
+    }
     (id, props)
 }
 

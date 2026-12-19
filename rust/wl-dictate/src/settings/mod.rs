@@ -13,6 +13,7 @@ mod keymap;
 mod links;
 mod model;
 pub(crate) mod portal;
+mod rawkeys;
 mod save;
 mod schema;
 pub(crate) mod ui;

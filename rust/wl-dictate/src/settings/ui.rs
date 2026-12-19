@@ -15,7 +15,8 @@ use wldictate_io::audio::list_inputs;
 use wldictate_io::config_file::{config_path, load_from, state_dir};
 
 use super::form::{Dynamic, Effect, Files, Form, SaveResult};
-use super::keymap::{Capture, Held, capture, capture_keysym};
+use super::keymap::{Capture, Held, capture};
+use super::rawkeys::capture_event;
 use super::view::{GroupView, PageView, RowView};
 
 slint::include_modules!();
@@ -132,15 +133,12 @@ fn held_from(mods: winit::keyboard::ModifiersState) -> Held {
     }
 }
 
-/// Keys winit has no name for (laptop hotkey rows: XF86NotificationCenter,
-/// XF86PickupPhone, ...) reach winit as `Key::Unidentified(Xkb(keysym))`
-/// with no text, and slint drops those before any callback runs. Read them
-/// from the raw winit event instead, so "Set…" can capture them on any
-/// compositor. Every event still propagates: slint ignores these anyway.
-/// [IV][CA]
+/// Keys slint drops (media, launcher and vendor keys on any keyboard) are
+/// read from the raw winit event instead, so "Set…" can capture them on
+/// any compositor (see `rawkeys`). Events still propagate.
 fn wire_raw_keys(win: &SettingsWindow, form: &Shared) {
-    use winit::event::{ElementState, KeyEvent, WindowEvent};
-    use winit::keyboard::{Key, ModifiersState, NativeKey};
+    use winit::event::WindowEvent;
+    use winit::keyboard::ModifiersState;
 
     let (w, f) = (win.as_weak(), form.clone());
     let mods = Cell::new(ModifiersState::empty());
@@ -148,19 +146,13 @@ fn wire_raw_keys(win: &SettingsWindow, form: &Shared) {
         match event {
             WindowEvent::ModifiersChanged(m) => mods.set(m.state()),
             WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        logical_key: Key::Unidentified(NativeKey::Xkb(sym)),
-                        state: ElementState::Pressed,
-                        repeat: false,
-                        ..
-                    },
+                event,
                 is_synthetic: false,
                 ..
             } => {
-                if let Some(win) = w.upgrade() {
-                    let held = held_from(mods.get());
-                    finish_capture(&win, &f, || capture_keysym(*sym, held));
+                let held = held_from(mods.get());
+                if let (Some(c), Some(win)) = (capture_event(event, held), w.upgrade()) {
+                    finish_capture(&win, &f, || c);
                 }
             }
             _ => {}
