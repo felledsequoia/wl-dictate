@@ -93,9 +93,11 @@ Press **Set…** and then the new keys (for example just **Pause**), type a comb
 such as `CTRL + ALT + F`, or **Clear** to turn one off. Each key has a
 behaviour: **Toggle** (press to start, press to stop) or **Hold to talk**
 (dictate while held, release to stop). Default: Ctrl+Alt+F toggles dictation. Saving applies at once, no restart.
-Special keys work too, such as the call and notification keys on a laptop's
-function row: **Set…** records them by their xkb name (`XF86NotificationCenter`,
-`XF86PickupPhone`, ...) on any Wayland compositor.
+Extra keys work too: media, launcher and vendor keys on any laptop or
+keyboard (ASUS, ThinkPad, Dell, HP, ...). **Set…** records them by their xkb
+name (`XF86AudioPlay`, `XF86Launch1`, `XF86NotificationCenter`, ...) on any
+Wayland compositor. A key with no single name is recorded by its keycode
+(`code:156`); on KDE and GNOME the desktop then asks you to press it.
 The tray tells you the active keys when it starts and when you change them,
 and each dictation notice says how to stop with the key you chose.
 
@@ -170,6 +172,8 @@ Hands-free, Typing, Speech detection, Streaming, Cloud and
 Interface. It is a native Wayland window. On Hyprland it opens floating and
 centred.
 
+- Typing > **End with a full stop**: turn off to drop the full stop at the
+  very end of a dictation (stops between sentences, `?` and `!` stay).
 - Ctrl+S saves, Esc closes, "Reset page" restores that page's defaults.
 - Bad values are refused and the window says why.
 - These apply at once: pill, sounds, auto-stop, wake word on/off,
