@@ -5740,7 +5740,7 @@ dependencies = [
 
 [[package]]
 name = "wl-dictate"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "ksni",
  "libc",
@@ -5759,7 +5759,7 @@ dependencies = [
 
 [[package]]
 name = "wldictate-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "fancy-regex",
  "ring",
@@ -5770,7 +5770,7 @@ dependencies = [
 
 [[package]]
 name = "wldictate-engines"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "bzip2",
  "fancy-regex",
@@ -5789,7 +5789,7 @@ dependencies = [
 
 [[package]]
 name = "wldictate-io"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "libloading 0.9.1",
  "notify-rust",
