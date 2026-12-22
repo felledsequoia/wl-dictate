@@ -380,6 +380,8 @@ across compositor reloads. The unit is
 `~/.local/bin/wl-dictate` (where `utils/install_rust.sh` puts it). Override
 `ExecStart` with `systemctl --user edit wl-dictate.service` if you installed
 elsewhere.
+Once the unit is installed, `utils/install_rust.sh` keeps it in step with the
+repo: it replaces an outdated copy (keeping a `.bak`) and re-enables it.
 
 ```sh
 mkdir -p ~/.config/systemd/user

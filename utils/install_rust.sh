@@ -4,7 +4,10 @@
 #   utils/install_rust.sh                 # -> ~/.local/bin/wl-dictate
 #   PREFIX=/opt/wl utils/install_rust.sh  # -> /opt/wl/bin/wl-dictate
 #
-# Does not touch systemd units. Service: see README "Run as a service".
+# If the systemd user unit is already installed, it is refreshed from
+# systemd/wl-dictate.service (old copy kept as .bak; drop-ins untouched) and
+# re-enabled so its WantedBy target follows the repo. The service is not
+# restarted. No unit installed: nothing to do (see README "Run as a service").
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,3 +32,31 @@ if [[ -x $TOGGLE ]]; then
     echo "installed $DEST/wl-dictate-toggle"
 fi
 case ":$PATH:" in *":$DEST:"*) ;; *) echo "note: $DEST is not on PATH" ;; esac
+
+# --- systemd user unit -------------------------------------------------------
+UNIT_SRC="$ROOT/systemd/wl-dictate.service"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$UNIT_DIR/wl-dictate.service"
+refresh_unit() {
+    [[ -f $UNIT && -f $UNIT_SRC ]] || return 0
+    if cmp -s "$UNIT_SRC" "$UNIT"; then
+        echo "service unit up to date"
+        return 0
+    fi
+    cp -f "$UNIT" "$UNIT.bak"
+    install -m 0644 "$UNIT_SRC" "$UNIT"
+    echo "refreshed $UNIT (old copy: $UNIT.bak)"
+    command -v systemctl >/dev/null && systemctl --user daemon-reload 2>/dev/null || {
+        echo "note: run 'systemctl --user daemon-reload'"
+        return 0
+    }
+    # Re-enable: moves the WantedBy link (old units used default.target, which
+    # starts before the compositor exists).
+    if systemctl --user is-enabled -q wl-dictate.service 2>/dev/null; then
+        systemctl --user reenable -q wl-dictate.service
+        echo "re-enabled wl-dictate.service"
+    fi
+    [[ $DEST == "$HOME/.local/bin" ]] \
+        || echo "note: the unit runs ~/.local/bin/wl-dictate; override ExecStart with 'systemctl --user edit wl-dictate.service'"
+}
+refresh_unit
