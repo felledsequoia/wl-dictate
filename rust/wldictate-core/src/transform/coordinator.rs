@@ -132,28 +132,26 @@ impl Coordinator {
         }
     }
 
-    /// The LLM side died: restore a partial replacement, report.
-    pub fn stream_error<H: Host>(&mut self, h: &mut H, msg: &str) -> Result<(), H::Err> {
+    /// The LLM side died: restore a partial replacement, report. `block`:
+    /// the session is tearing down (drain), see `restore_original`.
+    pub fn stream_error<H: Host>(
+        &mut self,
+        h: &mut H,
+        msg: &str,
+        block: bool,
+    ) -> Result<(), H::Err> {
         let Some(st) = self.stream.take() else {
             return Ok(());
         };
         if st.typed {
-            restore_original(h, &st, false)?;
+            restore_original(h, &st, block)?;
         }
         self.fail(h, msg)
     }
 
     /// Drain gave up waiting.
     pub fn stream_timeout<H: Host>(&mut self, h: &mut H) -> Result<(), H::Err> {
-        let Some(st) = self.stream.take() else {
-            return Ok(());
-        };
-        if st.typed {
-            // Blocking: the session is tearing down and close() would
-            // discard a pending publish before it was typed.
-            restore_original(h, &st, true)?;
-        }
-        self.fail(h, TIMED_OUT)
+        self.stream_error(h, TIMED_OUT, true)
     }
 
     /// Merge the previous region when this rewrite needs it.
@@ -204,15 +202,16 @@ impl Coordinator {
         Ok(())
     }
 
-    /// The stream ended: apply the cleaned final output.
-    pub fn stream_done<H: Host>(&mut self, h: &mut H) -> Result<(), H::Err> {
+    /// The stream ended: apply the cleaned final output. `block`: as in
+    /// `stream_error`.
+    pub fn stream_done<H: Host>(&mut self, h: &mut H, block: bool) -> Result<(), H::Err> {
         let Some(mut st) = self.stream.take() else {
             return Ok(());
         };
         let mut cleaned = clean_output(&st.raw);
         if cleaned.is_empty() {
             if st.typed {
-                restore_original(h, &st, false)?;
+                restore_original(h, &st, block)?;
             }
             return self.fail(h, EMPTY);
         }
@@ -323,6 +322,9 @@ fn finish_apply<H: Host>(h: &mut H, original: &str, reply: &str, body: &str) -> 
 }
 
 /// Put the user's full dictated text back after a partial replacement.
+/// `block`: a barrier sync instead of a publish. Needed at teardown: the
+/// render thread closes next, and close() discards a pending publish
+/// before it is typed (the partial rewrite would stay on screen).
 fn restore_original<H: Host>(h: &mut H, st: &Stream, block: bool) -> Result<(), H::Err> {
     let restore = match st.restore.as_deref() {
         Some(r) if !r.is_empty() => r,
@@ -345,6 +347,8 @@ mod tests {
         log: Vec<String>,
         history: Vec<(String, String)>,
         merged: bool,
+        /// Has a latest-wins publish (the render proxy).
+        publishes: bool,
     }
 
     impl Host for Fake {
@@ -357,7 +361,7 @@ mod tests {
             Ok(" prev. cmd.".into())
         }
         fn has_publish(&mut self) -> Result<bool, ()> {
-            Ok(false)
+            Ok(self.publishes)
         }
         fn publish(&mut self, t: &str) -> Result<(), ()> {
             self.log.push(format!("publish {t}"));
@@ -417,8 +421,42 @@ mod tests {
         c.stream_delta("Hi");
         c.stream_progress(&mut h).unwrap();
         c.stream_delta(" there!");
-        c.stream_done(&mut h).unwrap();
+        c.stream_done(&mut h, false).unwrap();
         assert_eq!(h.log, ["sync  Hi false", "sync  Hi there!  true"]);
         assert!(c.stream.is_none());
+    }
+
+    /// A stream that fails mid-rewrite puts the dictated text back: a
+    /// publish during the session, a barrier sync at teardown (a pending
+    /// publish would be discarded by close(), leaving the partial rewrite).
+    #[test]
+    fn failed_stream_restores_with_a_barrier_at_teardown() {
+        for (block, restore) in [(false, "publish  hi there"), (true, "sync  hi there false")] {
+            let mut c = Coordinator::new(false);
+            let mut h = Fake {
+                publishes: true,
+                ..Fake::default()
+            };
+            c.begin_stream(" hi there", false);
+            c.stream_delta("Hi");
+            c.stream_progress(&mut h).unwrap();
+            c.stream_error(&mut h, "boom", block).unwrap();
+            let want = [
+                "publish  Hi",
+                restore,
+                "error transform failed (keeping dictated text): boom",
+            ];
+            assert_eq!(h.log, want, "block={block}");
+        }
+        let mut c = Coordinator::new(false);
+        let mut h = Fake {
+            publishes: true,
+            ..Fake::default()
+        };
+        c.begin_stream(" hi there", false);
+        c.stream_delta("Hi");
+        c.stream_progress(&mut h).unwrap();
+        c.stream_timeout(&mut h).unwrap();
+        assert_eq!(h.log[1], "sync  hi there false");
     }
 }

@@ -31,6 +31,9 @@ use super::{NOTIFY_MS, NOTIFY_TITLE, Out};
 const HISTORY_LEN: usize = 4;
 /// One blocking wait of the drain loop.
 const DRAIN_STEP: Duration = Duration::from_millis(50);
+/// The transform job ended without a reply (it panicked, or the transform
+/// thread is gone so it never ran).
+const LOST: &str = "transform thread stopped without a reply";
 
 /// The core's host over this coordinator's parts (disjoint field borrows).
 macro_rules! host {
@@ -280,7 +283,7 @@ impl Coord {
         let res = match p.rx.try_recv() {
             Err(TryRecvError::Empty) => return,
             Ok(r) => r,
-            Err(TryRecvError::Disconnected) => Err(String::new()), // cancelled
+            Err(TryRecvError::Disconnected) => Err(LOST.into()),
         };
         let Some(p) = self.pending.take() else { return };
         if p.generation == self.core.generation {
@@ -308,7 +311,7 @@ impl Coord {
         match p.rx.recv_timeout(budget) {
             Ok(res) => self.finish(fmt, res, &p.original, p.merge_all),
             Err(RecvTimeoutError::Disconnected) => {
-                self.finish(fmt, Err(String::new()), &p.original, p.merge_all);
+                self.finish(fmt, Err(LOST.into()), &p.original, p.merge_all);
             }
             Err(RecvTimeoutError::Timeout) => {
                 let _ = self.core.fail(&mut host!(self, fmt), TIMED_OUT);
@@ -316,8 +319,9 @@ impl Coord {
         }
     }
 
-    /// Apply the streamed events that have arrived (`block`: wait a step
-    /// for the first one).
+    /// Apply the streamed events that have arrived. `block`: drain at
+    /// session stop; wait a step for the first one, and restore the
+    /// dictated text with a barrier (the render thread closes next).
     fn poll_stream(&mut self, fmt: &mut TextFormatter, block: bool) {
         if !self.streaming() || !self.core.stream_current() {
             return;
@@ -325,24 +329,32 @@ impl Coord {
         let mut progressed = false;
         loop {
             let Some(rx) = &self.events else { return };
+            // `Err(true)`: the job is gone without Done/Error (it panicked
+            // or never ran); nothing will arrive, and the drain loop would
+            // spin on the dead channel until its deadline.
             let ev = if block && !progressed {
-                rx.recv_timeout(DRAIN_STEP).map_err(|_| ())
+                rx.recv_timeout(DRAIN_STEP)
+                    .map_err(|e| e == RecvTimeoutError::Disconnected)
             } else {
-                rx.try_recv().map_err(|_| ())
+                rx.try_recv().map_err(|e| e == TryRecvError::Disconnected)
             };
             match ev {
-                Err(()) => break,
+                Err(false) => break,
+                Err(true) => {
+                    let _ = self.core.stream_error(&mut host!(self, fmt), LOST, block);
+                    return;
+                }
                 Ok(Ev::Delta(d)) => {
                     self.core.stream_delta(&d);
                     progressed = true;
                 }
                 Ok(Ev::Error(msg)) => {
                     // Restores a partial replacement (the LLM side died).
-                    let _ = self.core.stream_error(&mut host!(self, fmt), &msg);
+                    let _ = self.core.stream_error(&mut host!(self, fmt), &msg, block);
                     return;
                 }
                 Ok(Ev::Done) => {
-                    let _ = self.core.stream_done(&mut host!(self, fmt));
+                    let _ = self.core.stream_done(&mut host!(self, fmt), block);
                     return;
                 }
             }
@@ -368,5 +380,38 @@ impl Coord {
 
     pub fn shutdown(&mut self) {
         self.pool.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::emit::{Device, Emitter};
+    use super::*;
+    use wldictate_core::regions::Regions;
+
+    /// A stream whose job died (panicked, or the transform thread is gone)
+    /// ends at once with an error: the drain loop used to spin on the dead
+    /// channel until the deadline, then report a timeout.
+    #[test]
+    fn drain_ends_a_lost_stream_at_once() {
+        let tf = Transformer::new(&wldictate_core::config::defaults::config()).unwrap();
+        let emitter = Emitter::Correcting(Device::Null, Regions::default());
+        let render = Arc::new(Render::new(emitter, Out::default()));
+        let s = Settings {
+            timeout_s: 5.0,
+            notify: false,
+            stream: true,
+        };
+        let mut c = Coord::new(Arc::new(tf), render.clone(), Out::default(), &s);
+        let mut fmt = TextFormatter::new(true, true);
+        let (tx, rx) = channel::<Ev>();
+        drop(tx);
+        c.events = Some(rx);
+        c.core.begin_stream(" hello there", false);
+        let t = Instant::now();
+        c.drain(&mut fmt);
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert!(!c.streaming());
+        render.close();
     }
 }
