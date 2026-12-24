@@ -317,7 +317,10 @@ impl Backend {
         })
     }
 
-    /// `complete_stream`: each text delta goes to `sink`.
+    /// `complete_stream`: each text delta goes to `sink`. `sink` returns
+    /// false when nobody wants the rewrite any more (its utterance was
+    /// superseded): the stream stops there and dropping it closes the
+    /// connection, so the server stops generating too.
     pub fn complete_stream(
         &self,
         system: &str,
@@ -325,7 +328,7 @@ impl Backend {
         model: &str,
         max_tokens: i64,
         timeout_s: f64,
-        sink: &mut dyn FnMut(String),
+        sink: &mut dyn FnMut(String) -> bool,
     ) -> Result<(), TErr> {
         let body = self.body(system, messages, model, max_tokens, true);
         let (url, headers) = self.url_headers();
@@ -341,8 +344,10 @@ impl Backend {
                     anthropic.step(&mut Json, &ev, &data)?
                 }
             };
-            if let Some(Value::String(t)) = delta {
-                sink(t);
+            if let Some(Value::String(t)) = delta
+                && !sink(t)
+            {
+                return Ok(()); // abandoned: no finish checks for a cut reply
             }
         }
         match self {

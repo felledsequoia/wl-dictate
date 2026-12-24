@@ -175,13 +175,14 @@ impl Transformer {
         Ok(text)
     }
 
-    /// Raw output deltas as they generate (the caller cleans/applies).
+    /// Raw output deltas as they generate (the caller cleans/applies);
+    /// `sink` returns false to abandon the stream.
     pub fn transform_stream(
         &self,
         transcript: &str,
         given: Option<ScreenContext>,
         history: &[(String, String)],
-        sink: &mut dyn FnMut(String),
+        sink: &mut dyn FnMut(String) -> bool,
     ) -> Result<(), String> {
         let m = self.messages(history, &self.context(given), transcript);
         self.backend
@@ -282,7 +283,10 @@ mod tests {
             "hi",
             Some(ScreenContext::default()),
             &[],
-            &mut |d| got.push(d),
+            &mut |d| {
+                got.push(d);
+                true
+            },
         );
         assert_eq!(got, ["Hi", " you"]);
         assert_eq!(r.unwrap_err(), "output hit max_output_tokens mid-rewrite");

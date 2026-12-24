@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,6 +34,9 @@ const DRAIN_STEP: Duration = Duration::from_millis(50);
 /// The transform job ended without a reply (it panicked, or the transform
 /// thread is gone so it never ran).
 const LOST: &str = "transform thread stopped without a reply";
+/// [`Coord::live`] after shutdown: no generation is ever negative, so every
+/// job still queued or streaming is stale.
+const SHUT_DOWN: i64 = -1;
 
 /// The core's host over this coordinator's parts (disjoint field borrows).
 macro_rules! host {
@@ -50,6 +53,13 @@ macro_rules! host {
 type Job = Box<dyn FnOnce() + Send>;
 type History = VecDeque<(String, String)>;
 type Prefetched = Arc<Mutex<Option<(i64, ScreenContext)>>>;
+/// The current generation, as the transform thread sees it.
+type Live = Arc<AtomicI64>;
+
+/// The job's utterance is still the current one (not superseded).
+fn current(live: &AtomicI64, generation: i64) -> bool {
+    live.load(Ordering::SeqCst) == generation
+}
 
 /// `ThreadPoolExecutor(max_workers=1)`: jobs run in order; after shutdown
 /// the queued ones are dropped.
@@ -180,6 +190,11 @@ pub struct Coord {
     history: History,
     pool: Pool,
     prefetched: Prefetched,
+    /// `core.generation` for the jobs: one queued for a superseded
+    /// utterance is skipped and a superseded stream stops at its next
+    /// delta, so the single transform thread (and the LLM server) are free
+    /// for the new utterance's prefetch and rewrite at once.
+    live: Live,
     events: Option<Receiver<Ev>>,
     pending: Option<Pending>,
 }
@@ -193,8 +208,10 @@ fn prefetched_for(p: &Prefetched, generation: i64) -> Option<ScreenContext> {
 
 impl Coord {
     pub fn new(tf: Arc<Transformer>, render: Arc<Render>, out: Out, s: &Settings) -> Self {
+        let core = Coordinator::new(s.notify);
+        let live = Arc::new(AtomicI64::new(core.generation));
         Self {
-            core: Coordinator::new(s.notify),
+            core,
             tf,
             render,
             out,
@@ -203,6 +220,7 @@ impl Coord {
             history: History::new(),
             pool: Pool::new(),
             prefetched: Arc::default(),
+            live,
             events: None,
             pending: None,
         }
@@ -218,11 +236,16 @@ impl Coord {
     pub fn prefetch(&mut self) {
         let generation = self.core.generation;
         let history: Vec<_> = self.history.iter().cloned().collect();
-        let (tf, slot) = (self.tf.clone(), self.prefetched.clone());
+        let (tf, slot, live) = (self.tf.clone(), self.prefetched.clone(), self.live.clone());
         self.pool.submit(Box::new(move || {
+            if !current(&live, generation) {
+                return; // superseded while queued
+            }
             let context = tf.prefetch_context();
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, context.clone()));
-            tf.prewarm(&context, &history);
+            if current(&live, generation) {
+                tf.prewarm(&context, &history);
+            }
         }));
     }
 
@@ -235,14 +258,17 @@ impl Coord {
         let generation = self.core.generation;
         let transcript = strip(final_text).to_owned();
         let history: Vec<_> = self.history.iter().cloned().collect();
-        let (tf, pre) = (self.tf.clone(), self.prefetched.clone());
+        let (tf, pre, live) = (self.tf.clone(), self.prefetched.clone(), self.live.clone());
         if self.stream_enabled {
             let (tx, rx) = channel();
             self.pool.submit(Box::new(move || {
+                if !current(&live, generation) {
+                    return; // superseded while queued
+                }
                 let ctx = prefetched_for(&pre, generation);
-                let mut sink = |d: String| {
-                    let _ = tx.send(Ev::Delta(d));
-                };
+                // False stops the stream: the reply is no longer wanted.
+                let mut sink =
+                    |d: String| tx.send(Ev::Delta(d)).is_ok() && current(&live, generation);
                 let r = tf.transform_stream(&transcript, ctx, &history, &mut sink);
                 let _ = tx.send(r.map_or_else(Ev::Error, |()| Ev::Done));
             }));
@@ -251,6 +277,9 @@ impl Coord {
         } else {
             let (tx, rx) = channel();
             self.pool.submit(Box::new(move || {
+                if !current(&live, generation) {
+                    return; // superseded while queued
+                }
                 // Runs after any prefetch task (same single-worker pool).
                 let ctx = prefetched_for(&pre, generation);
                 let _ = tx.send(tf.transform(&transcript, ctx, &history));
@@ -271,6 +300,7 @@ impl Coord {
     pub fn cancel_pending(&mut self, fmt: &mut TextFormatter) {
         self.pending = None;
         let _ = self.core.cancel_pending(&mut host!(self, fmt));
+        self.live.store(self.core.generation, Ordering::SeqCst);
     }
 
     /// Apply completed/streaming transform work.
@@ -378,7 +408,9 @@ impl Coord {
         };
     }
 
+    /// After the drain: a stream it gave up on stops at its next delta.
     pub fn shutdown(&mut self) {
+        self.live.store(SHUT_DOWN, Ordering::SeqCst);
         self.pool.shutdown();
     }
 }
@@ -387,14 +419,26 @@ impl Coord {
 mod tests {
     use super::super::emit::{Device, Emitter};
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use wldictate_core::config::defaults;
+    use wldictate_core::config::raw::{Raw, section, set};
     use wldictate_core::regions::Regions;
 
-    /// A stream whose job died (panicked, or the transform thread is gone)
-    /// ends at once with an error: the drain loop used to spin on the dead
-    /// channel until the deadline, then report a timeout.
-    #[test]
-    fn drain_ends_a_lost_stream_at_once() {
-        let tf = Transformer::new(&wldictate_core::config::defaults::config()).unwrap();
+    /// How long the trickle server keeps a stream going at most.
+    const TRICKLE_FOR: Duration = Duration::from_secs(5);
+
+    fn coord(base_url: Option<&str>) -> (Coord, Arc<Render>) {
+        let mut cfg = defaults::config();
+        if let Some(url) = base_url {
+            let c = section(&mut cfg, "contextual");
+            set(
+                section(section(c, "profiles"), "local"),
+                "base_url",
+                Raw::str(url),
+            );
+        }
+        let tf = Transformer::new(&cfg).unwrap();
         let emitter = Emitter::Correcting(Device::Null, Regions::default());
         let render = Arc::new(Render::new(emitter, Out::default()));
         let s = Settings {
@@ -402,7 +446,106 @@ mod tests {
             notify: false,
             stream: true,
         };
-        let mut c = Coord::new(Arc::new(tf), render.clone(), Out::default(), &s);
+        let c = Coord::new(Arc::new(tf), render.clone(), Out::default(), &s);
+        (c, render)
+    }
+
+    /// Read one HTTP request (head and Content-Length body).
+    fn read_request(s: &mut TcpStream) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = s.read(&mut chunk).unwrap();
+            buf.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&buf);
+            let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                continue;
+            };
+            let len = head
+                .lines()
+                .find_map(|l| {
+                    l.to_lowercase()
+                        .strip_prefix("content-length: ")?
+                        .parse()
+                        .ok()
+                })
+                .unwrap_or(0);
+            if n == 0 || body.len() >= len {
+                return;
+            }
+        }
+    }
+
+    /// An SSE chat stream that sends one word every 50 ms until the client
+    /// hangs up (or TRICKLE_FOR passes); the thread returns how long the
+    /// server kept generating.
+    fn trickle() -> (String, std::thread::JoinHandle<Duration>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            read_request(&mut s);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                        Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            s.write_all(head.as_bytes()).unwrap();
+            let ev = "data: {\"choices\":[{\"delta\":{\"content\":\" word\"}}]}\n\n";
+            let chunk = format!("{:x}\r\n{ev}\r\n", ev.len());
+            let t0 = Instant::now();
+            while t0.elapsed() < TRICKLE_FOR {
+                if s.write_all(chunk.as_bytes())
+                    .and_then(|()| s.flush())
+                    .is_err()
+                {
+                    break; // the client closed the connection
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            t0.elapsed()
+        });
+        (url, t)
+    }
+
+    /// The next utterance starts while the last one's rewrite still
+    /// streams: that stream is stopped at once (its connection closed, so
+    /// the server stops generating), and the single transform thread is
+    /// free for the new utterance's prefetch and rewrite. It used to run
+    /// to the end of the old reply first.
+    #[test]
+    fn a_superseded_stream_stops_and_frees_the_thread() {
+        let (url, server) = trickle();
+        let (mut c, render) = coord(Some(&url));
+        let mut fmt = TextFormatter::new(true, true);
+        // Context as if prefetched: the job must not run the capture tools.
+        *c.prefetched.lock().unwrap() = Some((c.core.generation, ScreenContext::default()));
+        c.submit(" hello there", false, &mut fmt);
+        let first = c.events.as_ref().unwrap().recv_timeout(TRICKLE_FOR);
+        assert!(matches!(first, Ok(Ev::Delta(_))), "no delta arrived");
+        c.cancel_pending(&mut fmt); // a new utterance starts
+        let t = Instant::now();
+        let (tx, ran) = channel();
+        c.pool.submit(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        ran.recv_timeout(2 * TRICKLE_FOR).unwrap();
+        let waited = t.elapsed();
+        let generated = server.join().unwrap();
+        assert!(
+            waited < Duration::from_secs(1),
+            "next job waited {waited:?}"
+        );
+        assert!(
+            generated < Duration::from_secs(2),
+            "server ran {generated:?}"
+        );
+        render.close();
+    }
+
+    /// A stream whose job died (panicked, or the transform thread is gone)
+    /// ends at once with an error: the drain loop used to spin on the dead
+    /// channel until the deadline, then report a timeout.
+    #[test]
+    fn drain_ends_a_lost_stream_at_once() {
+        let (mut c, render) = coord(None);
         let mut fmt = TextFormatter::new(true, true);
         let (tx, rx) = channel::<Ev>();
         drop(tx);
