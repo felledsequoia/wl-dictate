@@ -18,7 +18,7 @@ use wldictate_io::kws::{ModelFiles, Spotter, Stream};
 
 use super::live::monotonic;
 use super::load::install;
-use super::{Mic, Out, lock, open_capture};
+use super::{Mic, Out, fresh_flag, lock, open_capture};
 use crate::cfg::{bool_at, f64_at, str_at};
 
 pub const WAKE_KEY: &str = "WAKE";
@@ -117,12 +117,8 @@ impl Listener {
         if self.running() || monotonic() - *lock(&self.failed_at) < LISTENER_RETRY_S {
             return;
         }
-        self.stop.store(false, Ordering::SeqCst);
-        let (stop, failed_at, woke_at) = (
-            self.stop.clone(),
-            self.failed_at.clone(),
-            self.woke_at.clone(),
-        );
+        let stop = fresh_flag(&mut self.stop);
+        let (failed_at, woke_at) = (self.failed_at.clone(), self.woke_at.clone());
         let report = out.clone();
         let t = std::thread::Builder::new()
             .name("wake-listener".into())

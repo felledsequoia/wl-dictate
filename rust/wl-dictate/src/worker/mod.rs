@@ -83,6 +83,16 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The stop flag for the next thread generation (session or wake
+/// listener), installed in `slot`. Always a NEW flag: a thread left running
+/// after a join timeout still holds the old one, and clearing that would
+/// revive it beside its successor (two readers splitting one mic's frames,
+/// text typed twice).
+pub(super) fn fresh_flag(slot: &mut Arc<AtomicBool>) -> Arc<AtomicBool> {
+    *slot = Arc::new(AtomicBool::new(false));
+    slot.clone()
+}
+
 impl CaptureT for Mic {
     type Err = String;
     type Device = Option<i64>;
@@ -469,7 +479,7 @@ impl Worker for Run {
     }
     fn start(&mut self, launch: Launch<Option<i64>, Arc<Transformer>>) -> Result<(), String> {
         let model = self.model.clone().ok_or("no model loaded")?;
-        self.stop.store(false, Ordering::SeqCst);
+        let stop = fresh_flag(&mut self.stop);
         if launch.batch {
             let spec = batch::Spec {
                 cfg: self.cfg.clone(),
@@ -477,7 +487,7 @@ impl Worker for Run {
                 captures: self.captures.clone(),
                 device: launch.device,
                 device_name: launch.device_name,
-                stop: self.stop.clone(),
+                stop,
                 out: self.out.clone(),
             };
             return self.spawn(move || batch::run(spec));
@@ -488,7 +498,7 @@ impl Worker for Run {
             captures: self.captures.clone(),
             device: launch.device,
             device_name: launch.device_name,
-            stop: self.stop.clone(),
+            stop,
             keep_buffer: launch.woke,
             transformer: launch.transformer.filter(|_| launch.mode == "contextual"),
             out: self.out.clone(),
@@ -566,5 +576,20 @@ mod device_tests {
         assert_eq!(big, "number too large to fit in target type");
         let small = c_int_device(i64::from(i32::MIN) - 1).unwrap_err();
         assert_eq!(small, "number too small to fit in target type");
+    }
+
+    /// A thread left running after a join timeout keeps its flag: the next
+    /// generation's flag must never clear it (it would resume beside its
+    /// successor and split the mic's frames with it).
+    #[test]
+    fn fresh_flag_keeps_detached_thread_stopped() {
+        let mut slot = Arc::new(AtomicBool::new(false));
+        let old = fresh_flag(&mut slot);
+        old.store(true, Ordering::SeqCst); // stop_and_join timed out: detached
+        let new = fresh_flag(&mut slot);
+        assert!(old.load(Ordering::SeqCst), "detached thread was revived");
+        assert!(!new.load(Ordering::SeqCst));
+        slot.store(true, Ordering::SeqCst); // stopping the new one reaches it
+        assert!(new.load(Ordering::SeqCst));
     }
 }
