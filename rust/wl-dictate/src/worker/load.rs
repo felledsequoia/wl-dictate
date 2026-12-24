@@ -287,8 +287,15 @@ impl ParakeetLoader for Host<'_> {
             lib.device_for_pci(&pci)
                 .ok_or_else(|| format!("the chosen GPU {pci} has no Vulkan device"))?
         };
-        // SAFETY: boot runs before any other thread of this process starts.
-        unsafe { std::env::set_var(DEVICE_ENV, &dev) };
+        // parakeet.cpp reads the device from the environment. set_var is
+        // sound only while no other thread reads it: true at boot, false on
+        // an idle-unload reload (session, capture and stdin threads run).
+        // The config is fixed for the worker's life, so a reload finds the
+        // value already in place and skips the write.
+        if std::env::var_os(DEVICE_ENV).is_none_or(|v| v != *dev) {
+            // SAFETY: first load, at boot, before the input threads start.
+            unsafe { std::env::set_var(DEVICE_ENV, &dev) };
+        }
         let name = lib
             .device(&dev)
             .ok_or_else(|| format!("no {dev} device (no Vulkan GPU or driver)"))?;
@@ -311,10 +318,7 @@ impl ParakeetLoader for Host<'_> {
         }
         let linked = self.install(&addons::cuda(), "GPU add-on").and_then(|dir| {
             assets::ort_library()?; // the folder ONNX Runtime loads from
-            let src = dir.join(assets::CUDA_PROVIDER);
-            std::os::unix::fs::symlink(&src, &target)
-                .or_else(|_| std::fs::copy(&src, &target).map(drop))
-                .map_err(|e| e.to_string())
+            link_provider(&dir.join(assets::CUDA_PROVIDER), &target).map_err(|e| e.to_string())
         });
         if let Err(e) = linked {
             self.out
@@ -346,6 +350,27 @@ impl ParakeetLoader for Host<'_> {
             config: files.config,
         };
         Parakeet::new(&env, &files, cuda).map(Model::Onnx)
+    }
+}
+
+/// Link the CUDA provider where ONNX Runtime loads it (a copy where
+/// symlinks fail). Reached only when `target` does not resolve: absent, or
+/// a dangling link left after the add-on folder was deleted. That link
+/// goes first: symlink() fails on it, and the copy would write through it
+/// onto the just-reinstalled `src` itself, truncating it to 0 bytes for
+/// good (the add-on still counts as installed).
+fn link_provider(src: &Path, target: &Path) -> std::io::Result<()> {
+    let is_link = |p: &Path| {
+        p.symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+    };
+    if is_link(target) {
+        std::fs::remove_file(target)?;
+    }
+    match std::os::unix::fs::symlink(src, target) {
+        Ok(()) => Ok(()),
+        Err(_) if is_link(target) => Ok(()), // another worker linked it meanwhile
+        Err(_) => std::fs::copy(src, target).map(drop),
     }
 }
 
@@ -424,5 +449,37 @@ impl Loader for Warming<'_, '_> {
     }
     fn device(&mut self, m: &Model) -> Result<String, String> {
         Ok(m.device())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The add-on folder was deleted and reinstalled: the runtime folder's
+    /// old link is dangling. Linking again must not copy through it onto
+    /// the provider itself (that truncated it to 0 bytes).
+    #[test]
+    fn relinks_a_dangling_provider_link() {
+        let dir = std::env::temp_dir().join(format!("wld-link-{}", std::process::id()));
+        let (addon, target) = (dir.join("addon"), dir.join("runtime-provider.so"));
+        let src = addon.join("provider.so");
+        std::fs::create_dir_all(&addon).unwrap();
+        std::fs::write(&src, [7u8; 4096]).unwrap();
+        link_provider(&src, &target).unwrap();
+        std::fs::remove_dir_all(&addon).unwrap();
+        assert!(!target.exists(), "dangling");
+        std::fs::create_dir_all(&addon).unwrap();
+        std::fs::write(&src, [7u8; 4096]).unwrap();
+        link_provider(&src, &target).unwrap();
+        assert_eq!(
+            std::fs::metadata(&src).unwrap().len(),
+            4096,
+            "provider truncated"
+        );
+        assert_eq!(std::fs::read_link(&target).unwrap(), src);
+        link_provider(&src, &target).unwrap(); // a valid link: replaced, intact
+        assert_eq!(std::fs::metadata(&target).unwrap().len(), 4096);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
