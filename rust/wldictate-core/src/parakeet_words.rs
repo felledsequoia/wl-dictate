@@ -12,8 +12,15 @@ use crate::word::{SAMPLE_RATE, Word};
 /// Live decodes are zero-padded up to a multiple of this (repeating input
 /// shapes keep onnxruntime's CUDA encoder fast).
 pub const PAD_BUCKET_S: f64 = 2.0;
-/// Bucket shapes warmed at load.
+/// Bucket shapes warmed at load (parakeet.cpp, ONNX on the CPU).
 pub const WARM_MAX_S: f64 = 24.0;
+/// Bucket shapes warmed at load for ONNX Runtime on CUDA. Its Conv kernel
+/// keeps an LRU of 8 cuDNN plans per node (`cached_conv_plans{8}` in
+/// onnxruntime 1.32 core/providers/cuda/nn/conv.h; no option sets it), and
+/// a shape without a plan costs ~85 ms more on an RTX 3090. More warmed
+/// shapes only evict the first ones: 12 (2-24 s) left every 2-16 s live
+/// bucket cold.
+pub const CUDA_WARM_MAX_S: f64 = PAD_BUCKET_S * 8.0;
 /// Full attention: long recordings are decoded in chunks.
 pub const MAX_CHUNK_S: f64 = 120.0;
 pub const SPLIT_SEARCH_S: f64 = 20.0;
@@ -246,11 +253,12 @@ pub fn recognize<E>(
     Ok(parts.join(" "))
 }
 
-/// Input lengths (samples) warmed at load: every bucket up to `WARM_MAX_S`.
-pub fn warmup_lengths() -> Vec<usize> {
+/// Input lengths (samples) warmed at load: every bucket up to `max_s`,
+/// smallest first.
+pub fn warmup_lengths(max_s: f64) -> Vec<usize> {
     let mut out = vec![];
     let mut s = PAD_BUCKET_S;
-    while s <= WARM_MAX_S {
+    while s <= max_s {
         out.push(samples(s));
         s += PAD_BUCKET_S;
     }
@@ -290,6 +298,13 @@ mod tests {
         let w = drop_trailing_stop(vec![Word::new(" so...", 0.0, 1.0, 1.0)]);
         assert_eq!(w[0].text, " so...");
         assert!(drop_trailing_stop(vec![Word::new(" .", 0.0, 1.0, 1.0)]).is_empty());
-        assert_eq!(warmup_lengths().len(), 12);
+        assert_eq!(warmup_lengths(WARM_MAX_S).len(), 12);
+    }
+
+    #[test]
+    fn cuda_warms_only_the_buckets_its_plan_cache_keeps() {
+        let bucket = samples(PAD_BUCKET_S);
+        let want: Vec<usize> = (1..=8).map(|k| k * bucket).collect();
+        assert_eq!(warmup_lengths(CUDA_WARM_MAX_S), want);
     }
 }

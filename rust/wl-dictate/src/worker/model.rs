@@ -156,7 +156,9 @@ impl Model {
         pw::transcribe(audio, final_, |a| self.words(a))
     }
 
-    /// Throwaway decodes at every live bucket size; seconds taken.
+    /// Throwaway decodes at the live bucket sizes; seconds taken. On CUDA
+    /// only as many as ONNX Runtime keeps conv plans for
+    /// (`pw::CUDA_WARM_MAX_S`).
     pub fn warmup(&mut self) -> Result<f64, String> {
         if let Model::Cloud(_) = self {
             return Ok(0.0); // a probe request would cost money
@@ -168,7 +170,11 @@ impl Model {
         }
         let t0 = Instant::now();
         let mut seed = 0x9e37_79b9_7f4a_7c15;
-        for n in pw::warmup_lengths() {
+        let max_s = match self {
+            Model::Onnx(p) if p.device() == "cuda" => pw::CUDA_WARM_MAX_S,
+            _ => pw::WARM_MAX_S,
+        };
+        for n in pw::warmup_lengths(max_s) {
             self.transcribe(&noise(n, &mut seed), false, None)?;
         }
         Ok(t0.elapsed().as_secs_f64())
