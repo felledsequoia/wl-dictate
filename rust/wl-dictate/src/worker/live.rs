@@ -461,7 +461,7 @@ impl Live for LiveRun {
         let (Some(stream), Some(frame)) = (&self.stop_stream, &self.frame) else {
             return Ok(false);
         };
-        Ok(stream.feed(frame).as_deref() == Some(STOP_KEY))
+        Ok(stream.feed(frame).is_some_and(|h| h.key == STOP_KEY))
     }
     fn gate(&mut self) -> Result<Gate, String> {
         let frame = self.frame.clone().expect("called from the sink");

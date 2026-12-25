@@ -149,6 +149,8 @@ pub struct Capture {
     device: Option<i32>,
     open: Mutex<Open>,
     framer: Mutex<Framer>,
+    /// Frames handed back with [`Capture::unread`], read first.
+    unread: Mutex<VecDeque<Vec<f32>>>,
     sample_rate_in: Mutex<u32>,
     device_name: Mutex<Option<String>>,
 }
@@ -164,6 +166,7 @@ impl Capture {
                 queue: Arc::new(Queue::new(queue_chunks(f64::from(SAMPLE_RATE)))),
             }),
             framer: Mutex::new(Framer::new(SAMPLE_RATE)),
+            unread: Mutex::default(),
             sample_rate_in: Mutex::new(SAMPLE_RATE),
             device_name: Mutex::new(None),
         }
@@ -218,6 +221,7 @@ impl Capture {
                     drop(open);
                     *lock(&self.sample_rate_in) = rate_in;
                     *lock(&self.framer) = Framer::new(rate_in);
+                    lock(&self.unread).clear();
                     *lock(&self.device_name) = input_device(self.device).ok().map(|i| i.name);
                     return Ok(());
                 }
@@ -242,14 +246,32 @@ impl Capture {
         let queue = Arc::clone(&lock(&self.open).queue);
         lock(&queue.chunks).clear();
         lock(&self.framer).clear();
+        lock(&self.unread).clear();
         queue.dropped.store(0, Ordering::Relaxed);
     }
 
-    /// Wait up to `timeout` for audio; return complete 512-sample frames.
+    /// Put frames already read back in front of the audio not read yet:
+    /// the next [`Capture::get_frames`] returns them first. The wake
+    /// listener hands back what it read past the wake phrase, so the
+    /// session gets the words said right after it.
+    pub fn unread(&self, frames: Vec<Vec<f32>>) {
+        let mut unread = lock(&self.unread);
+        for f in frames.into_iter().rev() {
+            unread.push_front(f);
+        }
+    }
+
+    /// Wait up to `timeout` for audio; return complete 512-sample frames
+    /// (no wait when frames were handed back).
     pub fn get_frames(&self, timeout: Duration) -> Vec<Vec<f32>> {
+        let mut frames: Vec<Vec<f32>> = lock(&self.unread).drain(..).collect();
+        let timeout = if frames.is_empty() {
+            timeout
+        } else {
+            Duration::ZERO
+        };
         let queue = Arc::clone(&lock(&self.open).queue);
         let chunks = queue.drain(timeout);
-        let mut frames = Vec::new();
         let mut framer = lock(&self.framer);
         for c in &chunks {
             framer.push(c, &mut frames);
@@ -290,6 +312,27 @@ mod tests {
         };
         assert_eq!(r, 0);
         assert_eq!(q.drain(Duration::ZERO), vec![data.to_vec()]);
+    }
+
+    /// Handed-back frames come first and at once; a flush drops them.
+    #[test]
+    fn unread_frames_come_first() {
+        let c = Capture::new(Some(0));
+        c.unread(vec![vec![3.0; 512], vec![4.0; 512]]);
+        c.unread(vec![vec![1.0; 512], vec![2.0; 512]]);
+        let t = Instant::now();
+        let got = c.get_frames(Duration::from_secs(5));
+        assert!(
+            t.elapsed() < Duration::from_secs(1),
+            "waited {:?}",
+            t.elapsed()
+        );
+        let firsts: Vec<f32> = got.iter().map(|f| f[0]).collect();
+        assert_eq!(firsts, [1.0, 2.0, 3.0, 4.0]);
+        assert!(c.get_frames(Duration::from_millis(5)).is_empty());
+        c.unread(vec![vec![1.0; 512]]);
+        c.flush();
+        assert!(c.get_frames(Duration::from_millis(5)).is_empty());
     }
 
     #[test]

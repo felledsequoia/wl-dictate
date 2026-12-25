@@ -3,6 +3,7 @@
 //! the model), the wake listener between sessions and the in-session
 //! stop-phrase stream.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -14,7 +15,8 @@ use wldictate_core::spm;
 use wldictate_core::worker::capture::CaptureManager;
 use wldictate_engines::addons;
 use wldictate_engines::kws_model::{self, BPE, TOKENS, model_files};
-use wldictate_io::kws::{ModelFiles, Spotter, Stream};
+use wldictate_io::audio::Capture;
+use wldictate_io::kws::{self, ModelFiles, Spotter, Stream};
 
 use super::live::monotonic;
 use super::load::install;
@@ -29,12 +31,18 @@ const LISTENER_RETRY_S: f64 = 5.0;
 const LISTENER_JOIN: Duration = Duration::from_secs(2);
 const JOIN_POLL: Duration = Duration::from_millis(10);
 const FRAME_WAIT: Duration = Duration::from_millis(100);
+/// The capture's frame size (samples at 16 kHz).
+const FRAME_LEN: usize = 512;
 /// A failed spotter build (offline, bad phrase) is retried this much later.
 const PREPARE_RETRY_S: f64 = 60.0;
 /// A session start this soon after a wake keeps the audio queued since the
 /// wake phrase (the user's first words).
 const WAKE_KEEP_AUDIO_S: f64 = 3.0;
 const NEVER: f64 = -1e9;
+/// The spotter fires 0.3-0.6 s after the wake phrase ends (measured), so
+/// the listener keeps the frames it read this far back and hands those
+/// past the phrase to the session: words said with no pause after it.
+const READ_KEEP_S: f64 = 2.0;
 
 /// Spots a fixed set of phrases (`PhraseSpotter`).
 pub struct PhraseSpotter {
@@ -99,8 +107,9 @@ type Captures = Arc<Mutex<CaptureManager<Mic>>>;
 type MicSel = Arc<Mutex<(Option<i64>, Option<String>)>>;
 
 /// The listener thread between sessions (`WakeListener`). It stops
-/// consuming audio the moment the phrase is spotted, so speech right after
-/// "hey dictate" stays queued in the capture for the session.
+/// consuming audio the moment the phrase is spotted and hands back what it
+/// read past the phrase, so speech right after "hey dictate" reaches the
+/// session.
 struct Listener {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -138,21 +147,9 @@ impl Listener {
                         return;
                     }
                 };
-                let stream = match spotter.new_stream() {
-                    Ok(s) => s,
-                    Err(e) => return out.emit("error", None, Some(&e)),
-                };
-                while !stop.load(Ordering::SeqCst) {
-                    for frame in capture.get_frames(FRAME_WAIT) {
-                        if stream.feed(&frame).as_deref() == Some(WAKE_KEY) {
-                            *lock(&woke_at) = monotonic();
-                            out.emit("wake", None, None);
-                            return;
-                        }
-                        if stop.load(Ordering::SeqCst) {
-                            return;
-                        }
-                    }
+                if listen(&spotter, &capture, &stop, &out) {
+                    *lock(&woke_at) = monotonic();
+                    out.emit("wake", None, None);
                 }
             });
         match t {
@@ -173,6 +170,66 @@ impl Listener {
             }
         }
     }
+}
+
+/// Feed the mic to the spotter until the wake phrase (true) or `stop`.
+/// On the wake, the audio read past the phrase goes back to `capture`.
+fn listen(spotter: &PhraseSpotter, capture: &Capture, stop: &AtomicBool, out: &Out) -> bool {
+    let stream = match spotter.new_stream() {
+        Ok(s) => s,
+        Err(e) => {
+            out.emit("error", None, Some(&e));
+            return false;
+        }
+    };
+    let keep = (READ_KEEP_S * f64::from(kws::SAMPLE_RATE) / FRAME_LEN as f64).ceil() as usize;
+    let mut read = VecDeque::with_capacity(keep);
+    let mut fed = 0;
+    while !stop.load(Ordering::SeqCst) {
+        let mut frames = capture.get_frames(FRAME_WAIT).into_iter();
+        while let Some(frame) = frames.next() {
+            let hit = stream.feed(&frame);
+            fed += frame.len();
+            if read.len() == keep {
+                read.pop_front();
+            }
+            read.push_back(frame);
+            if let Some(h) = hit.filter(|h| h.key == WAKE_KEY) {
+                let mut back = h.end_s.map_or_else(Vec::new, |end| past(&read, fed, end));
+                back.extend(frames); // read, not fed yet
+                capture.unread(back);
+                return true;
+            }
+            if stop.load(Ordering::SeqCst) {
+                return false;
+            }
+        }
+    }
+    false
+}
+
+/// The frames of `read` (the last frames fed, `fed` samples in all) past
+/// the phrase's end `end_s`, cut at the nearest frame boundary. The end
+/// runs up to 0.05 s late (measured), which keeps the phrase's last sound
+/// out; an end 0.08 s later cut short first words like "he" (e2e). None
+/// when the phrase would end outside `read`: no time to trust.
+fn past(read: &VecDeque<Vec<f32>>, fed: usize, end_s: f64) -> Vec<Vec<f32>> {
+    let rate = f64::from(kws::SAMPLE_RATE);
+    let kept = read.iter().map(Vec::len).sum::<usize>();
+    let oldest = fed.saturating_sub(kept);
+    let from = end_s * rate;
+    if !(oldest as f64..=fed as f64).contains(&from) {
+        return Vec::new();
+    }
+    let mut start = oldest;
+    let mut out = Vec::new();
+    for f in read {
+        if (start + f.len() / 2) as f64 >= from {
+            out.push(f.clone());
+        }
+        start += f.len();
+    }
+    out
 }
 
 /// Worker-side owner of the spotter and the listener (`HandsFreeController`).
@@ -288,5 +345,53 @@ impl HandsFree {
         if spawned.is_err() {
             self.preparing.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames 0.., `FRAME_LEN` samples each, valued by their index.
+    fn read(n: usize) -> VecDeque<Vec<f32>> {
+        (0..n).map(|i| vec![i as f32; FRAME_LEN]).collect()
+    }
+
+    fn ids(frames: &[Vec<f32>]) -> Vec<usize> {
+        frames.iter().map(|f| f[0] as usize).collect()
+    }
+
+    /// 20 frames fed (0.64 s), all kept: the phrase ends at 0.32 s, the
+    /// start of frame 10.
+    #[test]
+    fn hands_back_what_follows_the_phrase() {
+        let r = read(20);
+        assert_eq!(
+            ids(&past(&r, 20 * FRAME_LEN, 0.32)),
+            (10..20).collect::<Vec<_>>()
+        );
+    }
+
+    /// Only the last 5 frames kept (15..20 of 20 fed): the phrase ends at
+    /// 0.5 s = frame 15.6, the nearest boundary 16.
+    #[test]
+    fn counts_from_the_frames_kept() {
+        let mut r = read(20);
+        r.drain(..15);
+        assert_eq!(ids(&past(&r, 20 * FRAME_LEN, 0.5)), [16, 17, 18, 19]);
+    }
+
+    /// A phrase ending before the oldest frame kept (or a broken time)
+    /// hands back nothing rather than audio that may hold the phrase.
+    #[test]
+    fn an_end_before_the_frames_kept_hands_back_nothing() {
+        let mut r = read(20);
+        r.drain(..15);
+        assert!(past(&r, 20 * FRAME_LEN, 0.4).is_empty());
+    }
+
+    #[test]
+    fn a_phrase_ending_after_the_audio_hands_back_nothing() {
+        assert!(past(&read(20), 20 * FRAME_LEN, 0.7).is_empty());
     }
 }
