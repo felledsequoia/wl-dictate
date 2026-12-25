@@ -349,9 +349,21 @@ impl ParakeetLoader for Host<'_> {
             preprocessor: assets::preprocessor(features, cuda)?,
             config: files.config,
         };
-        Parakeet::new(&env, &files, cuda).map(Model::Onnx)
+        let p = Parakeet::new(&env, &files, cuda)?;
+        if let Some(why) = p.cuda_error() {
+            // Most often a GPU full from another program; it stays on the
+            // CPU (much slower) until the model reloads.
+            self.out
+                .log(&format!("WARNING: CUDA failed, using the CPU for {why}"));
+            self.notify(CUDA_FAILED)?;
+        }
+        Ok(Model::Onnx(p))
     }
 }
+
+/// The notification for [`Parakeet::cuda_error`].
+const CUDA_FAILED: &str = "Could not use the GPU, so dictation runs on the CPU (slower). \
+                           Details are in worker.log.";
 
 /// Link the CUDA provider where ONNX Runtime loads it (a copy where
 /// symlinks fail). Reached only when `target` does not resolve: absent, or

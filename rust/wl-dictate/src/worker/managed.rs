@@ -75,8 +75,10 @@ impl Managed {
         };
         let loaded = h.ensure(load, monotonic)?.1;
         if loaded {
+            let device = h.get().map_or_else(String::new, Model::device);
+            let secs = monotonic() - t0;
             self.out
-                .log(&format!("model reloaded in {:.2}s", monotonic() - t0));
+                .log(&format!("model reloaded on {device} in {secs:.2}s"));
         }
         f(h.get_mut().expect("loaded by ensure"))
     }

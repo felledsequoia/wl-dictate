@@ -68,6 +68,31 @@ pub struct Parakeet {
     /// Decoder LSTM state shape `(layers, 1, hidden)`.
     state_shape: [usize; 3],
     cuda: bool,
+    /// CUDA was asked for and a graph fell back to the CPU: which, and why.
+    cuda_error: Option<String>,
+}
+
+/// Longest onnxruntime error kept in a log line.
+const MAX_ERROR_CHARS: usize = 300;
+
+/// `s` cut to `max` characters, with `…` when cut.
+fn truncate(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_owned(),
+    }
+}
+
+/// onnxruntime's CUDA errors are a C++ signature dump around the status
+/// (`CUBLAS failure 3: the resource allocation failed ; GPU=0 ; ...`):
+/// keep the status text.
+fn short_cuda_error(e: &str) -> String {
+    let Some(at) = e.rfind(" failure ") else {
+        return truncate(e.trim(), MAX_ERROR_CHARS);
+    };
+    let start = e[..at].rfind([' ', '\n', '\t']).map_or(0, |i| i + 1);
+    let end = e[at..].find(" ;").map_or(e.len(), |i| at + i);
+    truncate(e[start..end].trim(), MAX_ERROR_CHARS)
 }
 
 /// `vocab.txt`: `token id` per line; U+2581 marks a word start (a space).
@@ -102,21 +127,33 @@ fn builder(env: &Environment) -> Result<SessionBuilder, String> {
 }
 
 /// A session on CUDA (falling back to the CPU when the provider cannot be
-/// registered, like onnxruntime's provider list) or on the CPU.
-fn session(env: &Environment, model: &Path, cuda: bool) -> Result<(Session, bool), String> {
+/// registered or set up, like onnxruntime's provider list: a full GPU
+/// fails cuBLAS init), or on the CPU. The second value: CUDA was asked for
+/// and not used, and why (it used to be dropped, so a reload on a busy
+/// GPU went to the CPU without a word).
+fn session(
+    env: &Environment,
+    model: &Path,
+    cuda: bool,
+) -> Result<(Session, Option<String>), String> {
+    let mut why = None;
     if cuda {
         let attempt = builder(env)?
             .with_execution_providers([ep::CUDA::default().build().error_on_failure()])
             .map_err(err)
             .and_then(|mut b| b.commit_from_file(model).map_err(err));
-        if let Ok(s) = attempt {
-            return Ok((s, true));
+        match attempt {
+            Ok(s) => return Ok((s, None)),
+            Err(e) => {
+                let name = model.file_name().unwrap_or_default().to_string_lossy();
+                why = Some(format!("{name} ({})", short_cuda_error(&e)));
+            }
         }
     }
     let s = builder(env)?
         .commit_from_file(model)
         .map_err(|e| format!("cannot load {}: {e}", model.display()))?;
-    Ok((s, false))
+    Ok((s, why))
 }
 
 /// Index of the first maximum (numpy `argmax`).
@@ -153,9 +190,10 @@ impl Parakeet {
             .iter()
             .position(|t| t == BLANK)
             .ok_or("vocab has no <blk> token")?;
-        let (encoder, on_cuda) = session(env, &files.encoder, cuda)?;
-        let (preprocessor, _) = session(env, &files.preprocessor, on_cuda)?;
-        let (decoder_joint, _) = session(env, &files.decoder_joint, on_cuda)?;
+        let (encoder, encoder_why) = session(env, &files.encoder, cuda)?;
+        let on_cuda = cuda && encoder_why.is_none();
+        let (preprocessor, pre_why) = session(env, &files.preprocessor, on_cuda)?;
+        let (decoder_joint, dec_why) = session(env, &files.decoder_joint, on_cuda)?;
         let state_shape = Self::state_shape(&decoder_joint)?;
         Ok(Self {
             preprocessor,
@@ -167,6 +205,7 @@ impl Parakeet {
             frame_s: WINDOW_STEP * subsampling as f64,
             state_shape,
             cuda: on_cuda,
+            cuda_error: encoder_why.or(pre_why).or(dec_why),
         })
     }
 
@@ -191,6 +230,11 @@ impl Parakeet {
 
     pub fn device(&self) -> &'static str {
         if self.cuda { "cuda" } else { "cpu" }
+    }
+
+    /// CUDA was asked for but a graph runs on the CPU: `file (reason)`.
+    pub fn cuda_error(&self) -> Option<&str> {
+        self.cuda_error.as_deref()
     }
 
     pub fn vocab(&self) -> &[String] {
@@ -345,5 +389,27 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(d.text(), "hi,");
+    }
+
+    #[test]
+    fn cuda_errors_keep_the_status() {
+        let sig = "std::conditional_t<THRW, void, onnxruntime::common::Status> \
+                   onnxruntime::CudaCall(ERRTYPE, const char*, const char*, SUCCTYPE, \
+                   const char*, const char*, int) [with ERRTYPE = cublasStatus_t; \
+                   bool THRW = true; SUCCTYPE = cublasStatus_t]";
+        let e = format!(
+            "Exception during initialization: /onnxruntime_src/cuda_call.cc:154 {sig} \
+             /onnxruntime_src/cuda_call.cc:146 {sig} CUBLAS failure 3: the resource \
+             allocation failed ; GPU=0 ; hostname=box ; file=cuda_execution_provider.cc \
+             ; line=266 ; expr=cublasCreate(&cublas_handle_); "
+        );
+        let want = "CUBLAS failure 3: the resource allocation failed";
+        assert_eq!(short_cuda_error(&e), want);
+        let lib = "Failed to load library libonnxruntime_providers_cuda.so";
+        assert_eq!(short_cuda_error(&format!(" {lib}\n")), lib);
+        let long = "é".repeat(MAX_ERROR_CHARS + 5);
+        let cut = short_cuda_error(&long);
+        assert_eq!(cut.chars().count(), MAX_ERROR_CHARS + 1);
+        assert!(cut.ends_with('…'));
     }
 }
