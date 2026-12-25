@@ -439,10 +439,9 @@ impl Live for LiveRun {
         lock(&self.captures).invalidate()
     }
     fn ensure_model(&mut self) -> Result<(), String> {
-        if self.model.loaded() {
-            return Ok(());
-        }
-        self.model.ensure() // idle-unloaded: reload now
+        // Idle-unloaded: reload now; a stop meanwhile ends the session at
+        // once (the reload goes on in the background).
+        self.model.ensure_unless(&self.stop)
     }
     fn stopped(&mut self) -> Result<bool, String> {
         Ok(self.stop.load(Ordering::SeqCst))
