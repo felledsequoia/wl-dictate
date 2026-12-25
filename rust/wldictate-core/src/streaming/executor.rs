@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use super::host::{DecodeResult, Executor, Handle, Job};
 
+/// What a job queued at shutdown reports.
+const CANCELLED: &str = "cancelled: the decode pool shut down";
+
 #[derive(Default)]
 struct Slot {
     result: Mutex<Option<DecodeResult>>,
@@ -28,7 +31,8 @@ impl Slot {
 pub struct ThreadHandle(Arc<Slot>);
 
 impl ThreadHandle {
-    /// Blocking wait (see [`Handle::result`]); "" on timeout.
+    /// Blocking wait (see [`Handle::result`]). A timeout says so: Python's
+    /// `TimeoutError()` printed as "", so the log read "decode failed: ".
     pub fn wait(&self, timeout: f64) -> DecodeResult {
         let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
         let mut guard = self.0.result.lock().unwrap_or_else(|e| e.into_inner());
@@ -38,7 +42,7 @@ impl ThreadHandle {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(String::new());
+                return Err(format!("timed out after {timeout} s"));
             }
             guard = self
                 .0
@@ -85,7 +89,7 @@ impl ThreadExecutor {
             .spawn(move || {
                 for (job, slot) in rx {
                     if stop.load(Ordering::SeqCst) {
-                        slot.set(Err(String::new())); // cancelled
+                        slot.set(Err(CANCELLED.into()));
                     } else {
                         slot.set(job());
                     }
@@ -169,12 +173,31 @@ mod tests {
         }));
         let queued = ex.submit_job(Box::new(|| Err("ran".into())));
         assert!(!first.is_done());
-        assert_eq!(first.wait(0.01), Err(String::new())); // timeout
+        assert_eq!(first.wait(0.01), Err("timed out after 0.01 s".into()));
         drop(held);
         assert_eq!(first.wait(5.0), Ok(vec![]));
         assert_eq!(queued.wait(5.0), Err("ran".into()));
         ex.close(true);
         let late = ex.submit_job(Box::new(|| Ok(vec![])));
         assert!(late.wait(0.0).unwrap_err().contains("after shutdown"));
+    }
+
+    #[test]
+    fn a_job_queued_at_shutdown_says_it_was_cancelled() {
+        let mut ex = ThreadExecutor::new();
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let (g, (started_tx, started)) = (gate.clone(), channel());
+        let running = ex.submit_job(Box::new(move || {
+            let _ = started_tx.send(());
+            drop(g.lock().unwrap());
+            Ok(vec![])
+        }));
+        let queued = ex.submit_job(Box::new(|| Ok(vec![])));
+        started.recv().unwrap();
+        ex.close(false);
+        drop(held);
+        assert_eq!(queued.wait(5.0), Err(CANCELLED.into()));
+        assert_eq!(running.wait(5.0), Ok(vec![]));
     }
 }
