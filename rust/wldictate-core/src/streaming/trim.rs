@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use super::host::{Executor, Handle, Host};
-use super::text::normalize;
+use super::hypothesis::{end_in, texts};
+use super::text::{aligned_end, normalize};
 use super::{
     FINAL_DECODE_TIMEOUT_S, SENTENCE_END, Session, TRIM_CONTEXT_SAMPLES, TRIM_RETRY_SAMPLES, join,
 };
@@ -13,7 +14,8 @@ use crate::word::{SAMPLE_RATE, Word};
 
 impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     /// `words` is the hypothesis just applied; `committed` is its agreed
-    /// prefix (same indices).
+    /// prefix (same letters; the word count may differ, see
+    /// `committed_end`).
     pub(super) fn maybe_trim(&mut self, words: &[Word]) -> Result<(), H::Err> {
         if self.buffer_len() <= self.max_buffer || self.u.committed.is_empty() {
             return Ok(());
@@ -29,12 +31,18 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         Ok(())
     }
 
+    /// The hypothesis word after committed word `i`.
+    fn next_word<'w>(&self, i: usize, words: &'w [Word]) -> Option<&'w Word> {
+        words.get(end_in(&self.u.committed[..=i], words))
+    }
+
     /// (committed index, cut sample) of the best usable cut, or None.
     fn pick_cut(&mut self, words: &[Word]) -> Result<Option<(usize, usize)>, H::Err> {
         let texts: Vec<&str> = self.u.committed.iter().map(|w| w.text.as_str()).collect();
         let mut cuts = Vec::new();
         for i in trimcut::candidate_indices(&texts, &SENTENCE_END) {
-            let cut = trimcut::gap_cut(&self.u.buffer, &self.u.committed[i], words.get(i + 1));
+            let next = self.next_word(i, words);
+            let cut = trimcut::gap_cut(&self.u.buffer, &self.u.committed[i], next);
             if cut > 0 {
                 cuts.push((i, cut));
             }
@@ -54,7 +62,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
 
     fn cut_verified(&mut self, cut: usize, i: usize, words: &[Word]) -> Result<bool, H::Err> {
         let left = normalize(&self.u.committed[i].text);
-        let right = words.get(i + 1).map(|w| normalize(&w.text));
+        let right = self.next_word(i, words).map(|w| normalize(&w.text));
         // Looked up at submit time, as Python's pool.submit(transcriber...).
         let decoder = self.shared.decoder();
         let buffer = std::mem::take(&mut self.u.buffer);
@@ -107,8 +115,10 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         );
         self.u.trimmed_raw.push_str(&join(&trimmed));
         // prev_norm must stay index-aligned with what the *next* decode of
-        // the trimmed buffer will produce: the trimmed words vanish from it.
-        let n = trimmed.len().min(self.u.prev_norm.len());
+        // the trimmed buffer will produce: the trimmed words vanish from it
+        // (as many hypothesis words as spell them, see `committed_end`).
+        let norm = self.u.prev_norm.iter().map(String::as_str);
+        let n = aligned_end(texts(&trimmed), norm).min(self.u.prev_norm.len());
         self.u.prev_norm.drain(..n);
         let last = normalize(&trimmed[trimmed.len() - 1].text);
         let expected = self.u.prev_norm.first();

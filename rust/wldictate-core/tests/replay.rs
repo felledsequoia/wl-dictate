@@ -3,7 +3,10 @@
 //! the session's inputs (calls, clock/timer readings, decoder answers, the
 //! decode pool's `done()` answers) and the exact edit stream it produced
 //! under the Python implementation; the replay must reproduce it byte for
-//! byte. Ported from the removed `tests/test_replay.py` and
+//! byte. Where the Rust engine deliberately differs, the fixture holds its
+//! output: punctuation a later decode adds after a committed word is typed
+//! (and kept in the decode prompts). Ported from the removed
+//! `tests/test_replay.py` and
 //! `tests/replay_harness.py`; PCM was converted from `.npz` to raw
 //! little-endian i16. `*.windows.json` holds the Python `coverage` /
 //! `trimcut` results for every decode window of the recording. [REH][PA]

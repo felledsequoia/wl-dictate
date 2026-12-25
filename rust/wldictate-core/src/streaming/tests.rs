@@ -198,3 +198,192 @@ fn settled_mode_never_rewrites_agreed_words() {
     assert_eq!(live, "Ice cream four you");
     assert_eq!(done, "Ice cream four you");
 }
+
+/// Words 0.3 s apart.
+fn words(texts: &str) -> Vec<Word> {
+    let at = |i: usize| i as f64 * 0.3;
+    texts
+        .split(' ')
+        .enumerate()
+        .map(|(i, t)| w(&format!(" {t}"), at(i), at(i + 1)))
+        .collect()
+}
+
+/// Run the scripted decodes in order and return what was typed. The last
+/// entry is the final decode; finalize drops the in-flight interim before
+/// it. `settled`: the settled correcting mode, else commit mode.
+fn typed(script: &[&str], settled: bool) -> String {
+    let mut s = session(
+        script.iter().map(|t| words(t)).collect(),
+        Options {
+            infer_interval_s: 0.0,
+            min_new_audio_s: 0.0,
+            correcting: settled,
+            settled,
+            tail_confidence_min: 0.0,
+            ..Options::default()
+        },
+    );
+    s.start_utterance(false).unwrap();
+    s.feed_frame(&vec![0.1; 8000]);
+    s.tick().unwrap(); // submits the first decode
+    for _ in 0..script.len() - 2 {
+        s.feed_frame(&[0.1; 160]);
+        drain(&mut s); // applies one decode, submits the next
+    }
+    s.finalize().unwrap(); // drops the in-flight interim, then the final decode
+    assert!(s.host.errors.is_empty(), "{:?}", s.host.errors);
+    s.host.typed.clone()
+}
+
+/// A later decode splits committed words differently ("well-established",
+/// then "well established"). The commit point follows the letters, so no
+/// word is typed twice.
+#[test]
+fn a_split_committed_word_is_typed_once() {
+    let script = [
+        "the first well-established",
+        "the first well-established seat",
+        "the first well established seat of",
+        "the first well established seat of the",
+        "the first well established seat of the",
+        "the first well established seat of the church",
+    ];
+    assert_eq!(
+        typed(&script, false),
+        "the first well-established seat of the church"
+    );
+}
+
+/// The reverse: committed "cock robin", later decodes join "cockrobin".
+/// Indexing by word count skipped the word after them.
+#[test]
+fn a_joined_committed_word_skips_nothing() {
+    let script = [
+        "a cock robin is",
+        "a cock robin is to",
+        "a cockrobin is to be",
+        "a cockrobin is to be red",
+        "a cockrobin is to be red",
+        "a cockrobin is to be red",
+    ];
+    assert_eq!(typed(&script, false), "a cock robin is to be red");
+}
+
+/// Only the final decode respells: its tail starts after the letters.
+#[test]
+fn the_final_tail_starts_after_the_committed_letters() {
+    let script = [
+        "to the latter-day saint a temple",
+        "to the latter-day saint a temple is",
+        "to the latter-day saint a temple is",
+        "to the latter day saint a temple is",
+    ];
+    assert_eq!(typed(&script, false), "to the latter-day saint a temple is");
+}
+
+/// Settled mode keeps the first spelling on screen, without the echo.
+#[test]
+fn settled_mode_shows_a_split_word_once() {
+    let script = [
+        "the first well-established",
+        "the first well-established seat",
+        "the first well established seat of",
+        "the first well established seat of the",
+        "the first well established seat of the church",
+    ];
+    assert_eq!(
+        typed(&script, true),
+        "the first well-established seat of the church"
+    );
+}
+
+/// A later decode splits a committed word and revises the next one: the
+/// words are counted on from the last word end both decodes spell alike.
+/// Indexing by count typed the revised word too ("were was").
+#[test]
+fn a_split_then_revised_committed_word_is_typed_once() {
+    let script = [
+        "the latter-day saints were",
+        "the latter-day saints were here",
+        "the latter day saints was here now",
+        "the latter day saints was here now and",
+        "the latter day saints was here now and",
+        "the latter day saints was here now and then",
+    ];
+    assert_eq!(
+        typed(&script, false),
+        "the latter-day saints were here now and then"
+    );
+}
+
+/// A committed symbol word ("&") revised to a word ("and") counts as one.
+#[test]
+fn a_revised_committed_symbol_keeps_its_place() {
+    let script = [
+        "rock & roll",
+        "rock & roll is",
+        "rock and roll is here",
+        "rock and roll is here",
+        "rock and roll is here",
+        "rock and roll is here now",
+    ];
+    assert_eq!(typed(&script, false), "rock & roll is here now");
+}
+
+/// Interim decodes drop a trailing full stop, so a word agreed at a pause
+/// lacks the stop that later decodes show once words follow it. The late
+/// stop is typed (it was lost: "assembly soon thousands").
+const LATE_STOP: [&str; 6] = [
+    "the religious assembly",
+    "the religious assembly",
+    "the religious assembly. Soon",
+    "the religious assembly. Soon thousands",
+    "the religious assembly. Soon thousands",
+    "the religious assembly. Soon thousands came",
+];
+
+#[test]
+fn a_late_full_stop_is_typed() {
+    let want = "the religious assembly. Soon thousands came";
+    assert_eq!(typed(&LATE_STOP, false), want);
+    assert_eq!(typed(&LATE_STOP, true), want);
+}
+
+/// The final decode's stop after a word committed at the pause.
+#[test]
+fn a_late_final_stop_is_typed() {
+    let script = ["it is done", "it is done", "it is done", "it is done."];
+    assert_eq!(typed(&script, false), "it is done. ");
+    assert_eq!(typed(&script, true), "it is done. ");
+}
+
+/// A comma that a later decode adds is typed once, before the next words.
+#[test]
+fn a_late_comma_is_typed_once() {
+    let script = [
+        "with pearl grey",
+        "with pearl grey",
+        "with pearl grey, gloves",
+        "with pearl grey, gloves and",
+        "with pearl grey, gloves and",
+        "with pearl grey, gloves and boots",
+    ];
+    assert_eq!(typed(&script, false), "with pearl grey, gloves and boots");
+}
+
+/// A revised committed word (other letters) keeps indexing by count.
+#[test]
+fn a_revised_committed_word_keeps_its_place() {
+    let script = [
+        "other two",
+        "other two vehemently",
+        "asked zarathustra vehemently what",
+        "asked zarathustra vehemently what doest",
+        "asked zarathustra vehemently what doest thou",
+    ];
+    assert_eq!(
+        typed(&script, false),
+        "other two vehemently what doest thou"
+    );
+}

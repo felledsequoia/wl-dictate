@@ -53,6 +53,79 @@ pub fn ends_sentence(text: &str) -> bool {
     rstrip(text).ends_with(super::SENTENCE_END_CHARS)
 }
 
+/// A word's letters and digits, case-folded: the same however a decode
+/// splits or joins it ("well-established", "well established").
+fn letters(text: &str) -> String {
+    normalize(text)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Each word's letters, concatenated, and where each word ends in them
+/// (`ends[k]`: after `k` words).
+fn spelled<'a>(texts: impl IntoIterator<Item = &'a str>) -> (String, Vec<usize>) {
+    let mut all = String::new();
+    let mut ends = vec![0];
+    for text in texts {
+        all.push_str(&letters(text));
+        ends.push(all.len());
+    }
+    (all, ends)
+}
+
+/// Index in `texts` (a newer hypothesis of the same audio) just past the
+/// words of `done`. A decode may split or join words differently
+/// ("well-established" / "well established", "cock robin" / "cockrobin"),
+/// so the letters say where `done` ends. Past the last word end both spell
+/// alike, words count one for one: a revised word ("were" / "was") or a
+/// letter-less word ("&" / "and"). With no letters alike, that is `done`'s
+/// word count.
+pub fn aligned_end<'a, 'b>(
+    done: impl IntoIterator<Item = &'a str>,
+    texts: impl IntoIterator<Item = &'b str>,
+) -> usize {
+    let (want, done_ends) = spelled(done);
+    let (have, ends) = spelled(texts);
+    let common = want
+        .bytes()
+        .zip(have.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let alike = |e: &&usize| **e <= common && ends.binary_search(e).is_ok();
+    let sync = done_ends.iter().rev().find(alike).copied().unwrap_or(0);
+    let words_before = |ends: &[usize]| ends.partition_point(|&e| e < sync);
+    words_before(&ends) + (done_ends.len() - 1 - words_before(&done_ends))
+}
+
+/// Punctuation after a word's last letter or digit ("." of "end.").
+fn trailing_punct(text: &str) -> &str {
+    let body = text.trim_end_matches(is_space);
+    let cut = body
+        .char_indices()
+        .rfind(|(_, c)| c.is_alphanumeric())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    &body[cut..]
+}
+
+/// Punctuation that `texts` (a newer hypothesis, up to the end of the
+/// committed words) puts after `done`, whose last word was committed
+/// without any. An interim decode drops a trailing full stop, so a word
+/// agreed while it ended the hypothesis lacks the stop that later decodes,
+/// with words after it, show. "" when the letters differ.
+pub fn late_punct<'a>(done: &[&str], texts: &[&'a str]) -> &'a str {
+    let (Some(last), Some(now)) = (done.last(), texts.last()) else {
+        return "";
+    };
+    if letters(last).is_empty() || !trailing_punct(last).is_empty() {
+        return "";
+    }
+    if spelled(done.iter().copied()).0 != spelled(texts.iter().copied()).0 {
+        return "";
+    }
+    trailing_punct(now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +158,49 @@ mod tests {
         assert_eq!(tail_chars("abcdé", 2), "dé");
         assert_eq!(tail_chars("ab", 5), "ab");
         assert_eq!(tail_chars("ab", 0), "");
+    }
+
+    #[test]
+    fn aligned_end_follows_the_letters() {
+        let end = |done: &str, texts: &str| aligned_end(done.split(' '), texts.split(' '));
+        assert_eq!(end("the first", "the first well"), 2);
+        assert_eq!(end("well-established", "well established seat"), 2);
+        assert_eq!(end("cock robin is", "cockrobin is to"), 2);
+        assert_eq!(end("Latter-day Saints,", "latter day saints with"), 3);
+        // Letter-less words count one for one past the letters.
+        assert_eq!(end("a - b", "a - b c"), 3);
+        assert_eq!(end("rock &", "rock & roll"), 2);
+        assert_eq!(end("rock &", "rock and roll"), 2);
+        assert_eq!(end("rock & roll", "rock and roll is"), 3);
+        assert_eq!(end("rock and roll", "rock & roll is"), 3);
+        assert_eq!(end("rock & roll", "rock & rolls is"), 3);
+        assert_eq!(end("hello", "hello , world"), 1);
+        assert_eq!(end("fishes the style", "fishes . The style and"), 4);
+        assert_eq!(end("...", "... a"), 1);
+        // Revised letters: count on from the last end both spell alike.
+        let grey = end("sky, with pearl grey", "sky , with pear gray gloves");
+        assert_eq!(grey, 5);
+        let were = end("latter-day saints were", "latter day saints was here");
+        assert_eq!(were, 4);
+        assert_eq!(end("other two", "asked zarathustra vehemently"), 2);
+        assert_eq!(end("well", "well-established seat"), 1);
+        assert_eq!(end("the first", "the"), 2);
+    }
+
+    #[test]
+    fn late_punct_is_what_a_newer_decode_adds() {
+        let late = |done: &str, texts: &str| {
+            let done: Vec<&str> = done.split(' ').collect();
+            let texts: Vec<&str> = texts.split(' ').collect();
+            late_punct(&done, &texts).to_owned()
+        };
+        assert_eq!(late("religious assembly", "religious assembly."), ".");
+        assert_eq!(late("pearl grey", "pearl grey,"), ",");
+        assert_eq!(late("cock robin", "cockrobin?\""), "?\"");
+        assert_eq!(late("religious assembly", "religious assembly"), "");
+        // Committed with its own punctuation, revised, or letter-less.
+        assert_eq!(late("religious assembly,", "religious assembly."), "");
+        assert_eq!(late("pearl grey", "pear gray."), "");
+        assert_eq!(late("it -", "it -."), "");
     }
 }

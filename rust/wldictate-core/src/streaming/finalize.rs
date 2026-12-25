@@ -79,9 +79,10 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     }
 
     fn finalize_commit(&mut self, words: &[Word]) -> Result<(), H::Err> {
-        let tail = words.get(self.u.committed.len()..).unwrap_or_default();
-        if !tail.is_empty() {
-            self.commit_words(tail)?;
+        let late = self.take_late_punct(words);
+        let tail = words.get(self.committed_end(words)..).unwrap_or_default();
+        if !late.is_empty() || !tail.is_empty() {
+            self.commit_words(&late, tail)?;
         }
         let committed = self.u.committed_text.clone();
         self.remember(&committed);
@@ -96,6 +97,8 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     /// the synced final text, or None when the screen wasn't (or couldn't
     /// be) updated; callers must not build on unknown screen state.
     fn finalize_correcting(&mut self, words: &[Word]) -> Result<Option<String>, H::Err> {
+        // Settled mode shows the committed words: give the last its stop.
+        self.take_late_punct(words);
         let mut raw = self.screen_raw(words);
         let mut held = false;
         if self.hold_period_s > 0.0

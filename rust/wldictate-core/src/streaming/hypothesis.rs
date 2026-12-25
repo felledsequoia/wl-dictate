@@ -1,10 +1,20 @@
 //! Applying decode results: agreement, commit, live render.
 
 use super::host::{Executor, Handle, Host};
-use super::text::normalize;
+use super::text::{aligned_end, late_punct, normalize};
 use super::{FINAL_DECODE_TIMEOUT_S, Session, join};
 use crate::pycompat::strip;
 use crate::word::Word;
+
+/// The words' texts, for [`aligned_end`].
+pub(super) fn texts(words: &[Word]) -> impl Iterator<Item = &str> {
+    words.iter().map(|w| w.text.as_str())
+}
+
+/// Index in `words` just past the words of `done` (see [`aligned_end`]).
+pub(super) fn end_in(done: &[Word], words: &[Word]) -> usize {
+    aligned_end(texts(done), texts(words))
+}
 
 impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     pub(super) fn drain_inflight(&mut self, block: bool) -> Result<(), H::Err> {
@@ -38,15 +48,19 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             .zip(&norm_new)
             .take_while(|(a, b)| a == b && !a.is_empty())
             .count();
-        let done = self.u.committed.len();
-        if agree > done {
-            let fresh = &words[done..agree];
+        let late = self.take_late_punct(&words);
+        let done = self.committed_end(&words);
+        let fresh = words.get(done..agree).unwrap_or_default();
+        if !late.is_empty() || !fresh.is_empty() {
             if self.correcting {
                 // Bookkeeping only (prompt context); rendering happens below.
+                self.u.committed_text.push_str(&late);
                 self.u.committed_text.push_str(&join(fresh));
             } else {
-                self.commit_words(fresh)?;
+                self.commit_words(&late, fresh)?;
             }
+        }
+        if !fresh.is_empty() {
             if self.settled {
                 // Agreed words stay as first agreed; only new ones join.
                 self.u.committed.extend_from_slice(fresh);
@@ -62,6 +76,30 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         self.maybe_trim(&words)
     }
 
+    /// Punctuation a newer decode puts after the last committed word,
+    /// which was committed without any (see [`late_punct`]). It joins that
+    /// word, so it shows (settled mode) and is returned once, for the
+    /// caller to type (commit mode).
+    pub(super) fn take_late_punct(&mut self, words: &[Word]) -> String {
+        let done = self.committed_end(words).min(words.len());
+        let committed: Vec<&str> = texts(&self.u.committed).collect();
+        let now: Vec<&str> = texts(&words[..done]).collect();
+        let late = late_punct(&committed, &now).to_owned();
+        if let Some(w) = self.u.committed.last_mut() {
+            w.text.push_str(&late);
+        }
+        late
+    }
+
+    /// Index in `words` just past the committed words. Usually their
+    /// count, but a newer decode may split or join committed words
+    /// differently ("well-established" / "well established", "cock robin" /
+    /// "cockrobin"): indexing by count then types a word twice or skips
+    /// one. Their letters say where they end.
+    pub(super) fn committed_end(&self, words: &[Word]) -> usize {
+        end_in(&self.u.committed, words)
+    }
+
     /// Length of `words` without trailing low-confidence words that no
     /// second decode has confirmed yet (index >= the agreed prefix). Only
     /// a contiguous tail is trimmed; the final decode renders everything.
@@ -69,7 +107,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         if self.tail_confidence_min <= 0.0 {
             return words.len();
         }
-        let stable = agree.max(self.u.committed.len());
+        let stable = agree.max(self.committed_end(words));
         let mut end = words.len();
         while end > stable && words[end - 1].prob < self.tail_confidence_min {
             end -= 1;
@@ -109,7 +147,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         if !self.settled {
             return format!("{}{}", self.u.trimmed_raw, join(words));
         }
-        let done = self.u.committed.len();
+        let done = self.committed_end(words);
         let tail = words.get(done..).unwrap_or_default();
         format!(
             "{}{}{}",
@@ -119,8 +157,10 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         )
     }
 
-    pub(super) fn commit_words(&mut self, words: &[Word]) -> Result<(), H::Err> {
-        let raw = join(words);
+    /// Commit mode: type `lead` (late punctuation, see
+    /// [`Self::take_late_punct`]) and `words`.
+    pub(super) fn commit_words(&mut self, lead: &str, words: &[Word]) -> Result<(), H::Err> {
+        let raw = format!("{lead}{}", join(words));
         self.u.committed_text.push_str(&raw);
         let text = self.host.fmt_format_delta(&raw)?;
         if text.is_empty() {
