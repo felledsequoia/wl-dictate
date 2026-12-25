@@ -34,7 +34,9 @@ download once, only when they are needed, and go to
 | Wake word engine + model | ~19 MB + 18 MB | first time you turn on hands-free |
 
 Every part is pinned to a fixed version and checked against a sha256 before
-use. Without a GPU, Parakeet runs on the CPU.
+use. A download that was cut off (the app quit or was killed meanwhile)
+leaves a hidden `.<part>-XXXXXXXX` folder there; the next install of any
+part removes it. Without a GPU, Parakeet runs on the CPU.
 
 ### GPU choice
 
