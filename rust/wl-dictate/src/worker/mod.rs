@@ -413,6 +413,7 @@ impl Worker for Run {
     fn idle(&mut self) -> Result<(), String> {
         if let Some(m) = &self.model {
             m.maybe_unload();
+            m.release_after_load();
         }
         if let Some(h) = self.handsfree.as_mut() {
             h.idle_tick();

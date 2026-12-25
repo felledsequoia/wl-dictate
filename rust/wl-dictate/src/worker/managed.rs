@@ -19,12 +19,51 @@ type Loader = Box<dyn Fn() -> Result<Model, String> + Send + Sync>;
 /// How often a session waiting for a reload looks at its stop flag.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
+/// Give freed heap memory back to the OS. glibc keeps it in its arenas,
+/// one per thread, and each reload runs on a new thread: measured with
+/// Parakeet fp16 on CUDA, a load leaves 0.5-1.7 GB of freed scratch and
+/// an unloaded model ~0.4 GB more, so an idle-unloading worker grew by
+/// ~1.4 GB per reload (6.3 GB, all swapped out, after 5 reloads). A trim
+/// takes 40-200 ms, so it runs between sessions only.
+fn release_freed_heap() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: malloc_trim takes the allocator's own locks; any thread may
+    // call it at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// This process's anonymous memory in RAM and in swap, MiB.
+fn process_memory_mib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kib = |key: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+    };
+    Some((kib("RssAnon:")? + kib("VmSwap:").unwrap_or(0)) / 1024)
+}
+
+/// [`release_freed_heap`], as `before -> after MiB` for the log.
+fn release_and_measure() -> String {
+    let before = process_memory_mib();
+    release_freed_heap();
+    match (before, process_memory_mib()) {
+        (Some(b), Some(a)) => format!("{b} -> {a} MiB"),
+        _ => "trimmed".into(),
+    }
+}
+
 pub struct Managed {
     holder: Mutex<Holder<Model>>,
     loader: Loader,
     live: bool,
     idle_unload_s: f64,
     out: Out,
+    /// A load finished since the last [`Managed::release_after_load`].
+    trim_due: AtomicBool,
 }
 
 impl Managed {
@@ -35,6 +74,7 @@ impl Managed {
             live,
             idle_unload_s,
             out,
+            trim_due: AtomicBool::new(false),
         }
     }
 
@@ -55,6 +95,7 @@ impl Managed {
     /// `adopt`: install the model loaded at worker start-up.
     pub fn adopt(&self, m: Model) {
         self.state().adopt(m, monotonic());
+        self.trim_due.store(true, Ordering::SeqCst);
     }
 
     /// The engine may stream interim decodes (a property of the engine,
@@ -75,6 +116,7 @@ impl Managed {
         };
         let loaded = h.ensure(load, monotonic)?.1;
         if loaded {
+            self.trim_due.store(true, Ordering::SeqCst);
             let device = h.get().map_or_else(String::new, Model::device);
             let secs = monotonic() - t0;
             self.out
@@ -140,10 +182,24 @@ impl Managed {
             return false;
         };
         drop(model); // frees the ORT / GGML sessions -> GPU memory
+        self.trim_due.store(false, Ordering::SeqCst);
+        let memory = release_and_measure(); // and the host memory
         self.out.log(&format!(
-            "model unloaded after {:.0}s idle",
+            "model unloaded after {:.0}s idle (memory {memory})",
             self.idle_unload_s
         ));
+        true
+    }
+
+    /// Between sessions, once after each load: give the memory the load
+    /// freed back to the OS. Whether it ran.
+    pub fn release_after_load(&self) -> bool {
+        if !self.trim_due.swap(false, Ordering::SeqCst) {
+            return false;
+        }
+        let memory = release_and_measure();
+        self.out
+            .log(&format!("memory freed after the model load: {memory}"));
         true
     }
 
@@ -230,5 +286,23 @@ mod tests {
             Err("no GPU".into())
         );
         assert!(m.try_state().is_some_and(|h| h.get().is_none()));
+        assert!(!m.release_after_load(), "a failed load freed nothing");
+    }
+
+    /// The heap is trimmed once after each load (start-up and reloads),
+    /// and by the unload itself, never again while nothing was loaded.
+    #[test]
+    fn freed_memory_is_released_once_per_load() {
+        let m = Managed::new(Box::new(|| Ok(model())), 0.05, true, Out::default());
+        assert!(!m.release_after_load(), "nothing loaded yet");
+        m.adopt(model());
+        assert!(m.release_after_load());
+        assert!(!m.release_after_load());
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(m.maybe_unload());
+        assert!(!m.release_after_load(), "the unload trimmed already");
+        m.ensure().unwrap(); // the idle-unload reload
+        assert!(m.release_after_load());
+        assert!(!m.release_after_load());
     }
 }
