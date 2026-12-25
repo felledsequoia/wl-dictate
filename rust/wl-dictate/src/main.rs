@@ -45,6 +45,10 @@ fn quiet_sigpipe() {
 }
 
 fn main() -> ExitCode {
+    // Every mode, before anything can load ONNX Runtime; the worker and
+    // other children inherit the switch. [SFT]
+    // SAFETY: first statement of `main`; no other thread exists yet.
+    unsafe { wldictate_io::vad::opt_out_of_ort_telemetry() };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(first) = args.first() else {
         return tray::main();

@@ -307,6 +307,13 @@ are reported and ignored.
 `WL_DICTATE_EMIT=stdout` prints text instead of typing it (`null` drops it).
 Useful for testing.
 
+The bundled ONNX Runtime (Microsoft's official 1.32 build) collects usage
+telemetry and sends it to Microsoft by default. wl-dictate turns this off:
+it sets `ORT_DISABLE_TELEMETRY=1` for itself and the worker, unless you set
+the variable yourself (`0` keeps Microsoft's default). Earlier versions did
+not do this. They left a device id and an event queue in
+`~/.cache/Microsoft/DeveloperTools/.onnxruntime`. You can delete that folder.
+
 ## How live dictation works
 
 1. Audio is captured at 16 kHz mono.

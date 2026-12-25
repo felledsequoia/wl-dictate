@@ -6,6 +6,7 @@
 //! same `libonnxruntime.so` the rest of the app uses, so the process holds
 //! one runtime and the numbers match it exactly.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -17,6 +18,33 @@ use ort::value::Tensor;
 use wldictate_core::vad::{CONTEXT_SAMPLES, FRAME_SAMPLES};
 
 const STATE: usize = 128;
+
+/// ONNX Runtime's telemetry switch. The official build embedded here
+/// (1.32.0) runs Microsoft's 1DS telemetry client by default: a device id
+/// and an event queue in `~/.cache/Microsoft/DeveloperTools/.onnxruntime`,
+/// uploaded to mobile.events.data.microsoft.com. A true value (1, true,
+/// yes, on or y, any case) read when the runtime initializes turns all of
+/// it off for the process lifetime (onnxruntime `docs/Privacy.md`).
+pub const ORT_TELEMETRY_SWITCH: &str = "ORT_DISABLE_TELEMETRY";
+
+/// Opt this process, and the children it starts, out of ONNX Runtime
+/// telemetry, unless the user set the switch (`0` keeps telemetry on).
+///
+/// # Safety
+/// Edits the process environment: no other thread may exist yet (call it
+/// first thing in `main`).
+pub unsafe fn opt_out_of_ort_telemetry() {
+    if switch_unset(std::env::var_os(ORT_TELEMETRY_SWITCH).as_deref()) {
+        // SAFETY: the caller guarantees no other thread exists.
+        unsafe { std::env::set_var(ORT_TELEMETRY_SWITCH, "1") };
+    }
+}
+
+/// An empty value counts as unset (`ORT_DISABLE_TELEMETRY=` clears the
+/// switch), although ONNX Runtime alone would read it as telemetry on.
+fn switch_unset(value: Option<&OsStr>) -> bool {
+    value.is_none_or(OsStr::is_empty)
+}
 
 /// Load ONNX Runtime from `lib` and build its environment (once per
 /// process; later calls return the first outcome).
@@ -106,5 +134,18 @@ impl Silero {
         (self.h, self.c) = (h, c);
         self.context = frame[FRAME_SAMPLES - CONTEXT_SAMPLES..].to_vec();
         Ok(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_telemetry_switch_the_user_set_is_kept() {
+        assert!(switch_unset(None));
+        assert!(switch_unset(Some(OsStr::new(""))));
+        assert!(!switch_unset(Some(OsStr::new("0"))));
+        assert!(!switch_unset(Some(OsStr::new("1"))));
     }
 }
