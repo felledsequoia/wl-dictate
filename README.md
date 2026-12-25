@@ -281,7 +281,7 @@ change:
 | `parakeet_precision` | `fp32` | `fp32` or `fp16` (CUDA and CPU) |
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
 | `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
-| `model_idle_unload_s` | `0` | free GPU memory after this many idle seconds. 0 = never. Settings: a list of times, or type minutes (`45`, `2 h`). |
+| `model_idle_unload_s` | `0` | unload the model after this many idle seconds: frees its GPU memory and RAM. The next dictation reloads it (a few seconds). 0 = never. Settings: a list of times, or type minutes (`45`, `2 h`). |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
 | `lexicon.use_mined` | `true` | also use the words file below |
