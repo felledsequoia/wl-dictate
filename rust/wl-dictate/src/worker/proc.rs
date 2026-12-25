@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -64,13 +64,14 @@ fn non_utf8_process_env() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-/// Run `argv` with `env` (replacing the environment), `input` on stdin.
-pub fn run(
+/// Start `argv` with `env` (replacing the environment), `input` written to
+/// stdin; `output` makes its stdout and stderr.
+fn spawn(
     argv: &[String],
     input: Option<&str>,
     env: &HashMap<String, String>,
-    timeout_s: f64,
-) -> Result<Done, Fail> {
+    output: fn() -> Stdio,
+) -> Result<Child, Fail> {
     let (prog, args) = argv.split_first().expect("non-empty argv");
     let spawned = Command::new(prog)
         .args(args)
@@ -82,8 +83,8 @@ pub fn run(
         } else {
             Stdio::null()
         })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(output())
+        .stderr(output())
         .spawn();
     let mut child = match spawned {
         Ok(c) => c,
@@ -102,16 +103,17 @@ pub fn run(
             let _ = stdin.write_all(text.as_bytes()); // closes on drop
         });
     }
-    let out = reader(child.stdout.take().expect("piped"));
-    let err = reader(child.stderr.take().expect("piped"));
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
-    let timed_out = || {
-        Fail::Timeout(format!(
-            "Command '{}' timed out after {} seconds",
-            argv_repr(argv),
-            fmt_g(timeout_s)
-        ))
-    };
+    Ok(child)
+}
+
+/// Wait for `child` to exit, killing it at `deadline`: its exit code, or
+/// minus the signal that ended it.
+fn wait(
+    child: &mut Child,
+    argv: &[String],
+    timeout_s: f64,
+    deadline: Instant,
+) -> Result<i64, Fail> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -119,29 +121,66 @@ pub fn run(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(timed_out());
+                return Err(Fail::Timeout(format!(
+                    "Command '{}' timed out after {} seconds",
+                    argv_repr(argv),
+                    fmt_g(timeout_s)
+                )));
             }
             Err(e) => return Err(Fail::Os(py_oserror(&e))),
         }
     };
-    // A daemonizing child (wl-copy) may keep the pipes open: never wait
-    // past the deadline for them.
-    let left = || deadline.saturating_duration_since(Instant::now()).max(POLL);
-    let stdout = out.recv_timeout(left()).unwrap_or_default();
-    let stderr = err.recv_timeout(left()).unwrap_or_default();
-    let code = status.code().map_or_else(
+    Ok(status.code().map_or_else(
         || {
             use std::os::unix::process::ExitStatusExt;
             -i64::from(status.signal().unwrap_or(0))
         },
         i64::from,
-    );
+    ))
+}
+
+fn deadline_after(timeout_s: f64) -> Instant {
+    Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0))
+}
+
+/// Run `argv` with `env` (replacing the environment), `input` on stdin.
+pub fn run(
+    argv: &[String],
+    input: Option<&str>,
+    env: &HashMap<String, String>,
+    timeout_s: f64,
+) -> Result<Done, Fail> {
+    let mut child = spawn(argv, input, env, Stdio::piped)?;
+    let out = reader(child.stdout.take().expect("piped"));
+    let err = reader(child.stderr.take().expect("piped"));
+    let deadline = deadline_after(timeout_s);
+    let code = wait(&mut child, argv, timeout_s, deadline)?;
+    // A daemonizing child may keep the pipes open: never wait past the
+    // deadline for them (and run such commands with `run_status`).
+    let left = || deadline.saturating_duration_since(Instant::now()).max(POLL);
+    let stdout = out.recv_timeout(left()).unwrap_or_default();
+    let stderr = err.recv_timeout(left()).unwrap_or_default();
     Ok(Done {
         code,
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stdout_raw: stdout,
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+/// Run a command that daemonizes (wl-copy) for its exit code alone, its
+/// output discarded. wl-copy's forked server points only stdin and stdout
+/// at /dev/null: a captured stderr stays open, and `run` then waits out
+/// the whole timeout on every call.
+pub fn run_status(
+    argv: &[String],
+    input: Option<&str>,
+    env: &HashMap<String, String>,
+    timeout_s: f64,
+) -> Result<i64, Fail> {
+    let deadline = deadline_after(timeout_s);
+    let mut child = spawn(argv, input, env, Stdio::null)?;
+    wait(&mut child, argv, timeout_s, deadline)
 }
 
 #[cfg(test)]
@@ -170,5 +209,21 @@ mod tests {
             ),
             _ => panic!("expected NotFound"),
         }
+    }
+
+    #[test]
+    fn status_run_does_not_wait_for_a_server_left_holding_stderr() {
+        // As wl-copy: the parent exits, a forked server keeps stderr.
+        let argv = ["sh", "-c", "sleep 3 </dev/null >/dev/null & exit 0"].map(String::from);
+        let t = Instant::now();
+        assert_eq!(run_status(&argv, Some("text"), &env(), 5.0).unwrap(), 0);
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        let argv = ["sh", "-c", "exit 3"].map(String::from);
+        assert_eq!(run_status(&argv, None, &env(), 5.0).unwrap(), 3);
+        let argv = ["sleep".to_owned(), "5".to_owned()];
+        assert!(matches!(
+            run_status(&argv, None, &env(), 0.05),
+            Err(Fail::Timeout(_))
+        ));
     }
 }

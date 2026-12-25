@@ -74,7 +74,7 @@ struct H {
     runs: Vec<(Vec<String>, Option<String>)>,
     exit: i64,
     focused: String,
-    clip: Option<String>,
+    clip: Clipboard,
     log: Vec<String>,
     restored: Vec<String>,
 }
@@ -100,11 +100,11 @@ impl Host for H {
     fn focused_class(&mut self) -> Result<String, Infallible> {
         Ok(self.focused.clone())
     }
-    fn read_clipboard(&mut self) -> Result<Option<String>, Infallible> {
+    fn read_clipboard(&mut self) -> Result<Clipboard, Infallible> {
         Ok(self.clip.clone())
     }
     fn write_clipboard(&mut self, t: &str) -> Result<bool, Infallible> {
-        self.clip = Some(t.to_string());
+        self.clip = Clipboard::Text(t.to_string());
         Ok(true)
     }
     fn restore_clipboard_later(&mut self, p: String) -> Result<(), Infallible> {
@@ -202,7 +202,7 @@ fn bulk_paste() {
     let mut h = H {
         kb: Some(KbH::default()),
         focused: "Vesktop".into(),
-        clip: Some("old".into()),
+        clip: Clipboard::Text("old".into()),
         ..H::default()
     };
     assert_eq!(
@@ -216,4 +216,59 @@ fn bulk_paste() {
     rewrite_bulk(&mut h, &cfg(0, 0), 0, &long).unwrap();
     assert_eq!(h.runs.last().unwrap().1.as_deref(), Some(long.as_str()));
     assert!(press_key(&mut h, &cfg(0, 0), "Return").unwrap());
+}
+
+#[test]
+fn bulk_paste_leaves_a_clipboard_it_cannot_restore() {
+    let long = "x".repeat(200);
+    let mut h = H {
+        kb: Some(KbH::default()),
+        focused: "Vesktop".into(),
+        clip: Clipboard::Keep,
+        ..H::default()
+    };
+    assert_eq!(
+        rewrite_bulk(&mut h, &cfg(0, 0), 3, &long).unwrap(),
+        Some(long.clone())
+    );
+    let typed = format!("text {long}");
+    assert_eq!(h.kb.as_ref().unwrap().ops(), ["bs 3", typed.as_str()]);
+    assert_eq!((h.clip.clone(), h.restored.len()), (Clipboard::Keep, 0));
+    // Nothing copied: paste, nothing to put back.
+    h.clip = Clipboard::Empty;
+    h.kb = Some(KbH::default());
+    rewrite_bulk(&mut h, &cfg(0, 0), 0, &long).unwrap();
+    assert_eq!(h.kb.as_ref().unwrap().ops(), ["bs 0", "ctrl v"]);
+    assert!(h.restored.is_empty());
+}
+
+#[test]
+fn text_restorable_clipboards() {
+    let wl_copy = [
+        "text/plain",
+        "text/plain;charset=utf-8",
+        "TEXT",
+        "STRING",
+        "UTF8_STRING",
+    ];
+    assert!(text_restorable(&wl_copy));
+    assert!(text_restorable(&[
+        "text/html",
+        "text/plain",
+        "chromium/x-source-url"
+    ]));
+    assert!(!text_restorable(&["image/png"])); // a screenshot
+    assert!(!text_restorable(&["image/png", "text/html"])); // a browser image copy
+    let files = [
+        "x-special/gnome-copied-files",
+        "text/uri-list",
+        "text/plain",
+    ];
+    assert!(!text_restorable(&files));
+    assert!(!text_restorable(&[
+        "text/plain",
+        "x-kde-passwordManagerHint"
+    ]));
+    assert!(!text_restorable(&["application/pdf"]));
+    assert!(!text_restorable::<&str>(&[]));
 }

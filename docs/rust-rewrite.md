@@ -147,7 +147,7 @@ Sizes are lines of code without blank lines and comments.
 | module | lines | does | in Rust |
 |---|---|---|---|
 | `vkbd.py` | 416 | Wayland virtual keyboard over a raw socket | **Done** (e903712): `wldictate-io::vkbd`, same hand-written wire protocol on `rustix` (memfd + SCM_RIGHTS); no xkbcommon needed. Wire bytes identical to Python; rewrite 1.99 → 0.70 ms. |
-| `emitter.py` | 477 | backspace/retype diffs, wtype fallback, clipboard paste for Electron | **Done** (b213a67): diff in `wldictate-core::regions`, device logic in `wldictate-io::wtype` behind a host trait; `wl-copy`/`wl-paste`/`wtype` stay external commands. Side effects identical to Python under fault injection. |
+| `emitter.py` | 477 | backspace/retype diffs, wtype fallback, clipboard paste for Electron | **Done** (b213a67): diff in `wldictate-core::regions`, device logic in `wldictate-io::wtype` behind a host trait; `wl-copy`/`wl-paste`/`wtype` stay external commands. Side effects identical to Python under fault injection. Later fix leaves Python parity on purpose: the bulk paste no longer copies over a clipboard it cannot put back (image, files, password-manager entry: `wl-paste --list-types`; the text is keystroked instead), a paste during a pending restore keeps the user's clipboard instead of re-saving our own text, and `wl-copy` waits for its exit only (its forked server holds stderr: each copy took the full 1 s timeout, now 3 ms). |
 | `hypr.py` | 158 | focused window from Hyprland's event socket | **Done** (17a8f2e): `wldictate-io::hypr`, `UnixStream` reader thread, `serde_json` for the socket1 reply. |
 
 ### Contextual mode

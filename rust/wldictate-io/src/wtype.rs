@@ -52,6 +52,43 @@ impl<E> RunError<E> {
     }
 }
 
+/// What the clipboard held before a bulk paste replaces it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Clipboard {
+    /// Nothing copied: paste, nothing to put back.
+    #[default]
+    Empty,
+    /// Plain text: paste, then put it back.
+    Text(String),
+    /// Content that a text copy would destroy or leak (an image, copied
+    /// files, a password-manager entry), or that could not be read: never
+    /// paste over it.
+    Keep,
+}
+
+/// MIME types whose clipboard content a plain-text copy would lose: the
+/// bytes (media), the file list, or the password-manager hint that keeps
+/// a secret out of clipboard history (wl-clipboard's `--sensitive`).
+const NOT_TEXT_RESTORABLE: [&str; 6] = [
+    "image/",
+    "audio/",
+    "video/",
+    "x-special/",
+    "text/uri-list",
+    "x-kde-passwordManagerHint",
+];
+
+/// Whether a clipboard offering these MIME types survives being read as
+/// text and copied back: it offers text (wl-clipboard's own test) and
+/// nothing [`NOT_TEXT_RESTORABLE`]. Rich-text variants (text/html) still
+/// come back as plain text only.
+pub fn text_restorable<S: AsRef<str>>(types: &[S]) -> bool {
+    let textual =
+        |t: &str| t.starts_with("text/") || matches!(t, "TEXT" | "STRING" | "UTF8_STRING");
+    let lossy = |t: &str| NOT_TEXT_RESTORABLE.iter().any(|p| t.starts_with(p));
+    types.iter().any(|t| textual(t.as_ref())) && !types.iter().any(|t| lossy(t.as_ref()))
+}
+
 /// The shared virtual keyboard. Errors carry the failure text.
 pub trait Keyboard<E> {
     fn keys_sent(&mut self) -> Result<u64, E>;
@@ -75,7 +112,11 @@ pub trait Host {
         input: Option<&str>,
     ) -> Result<RunOutcome<Self::Err>, Self::Err>;
     fn focused_class(&mut self) -> Result<String, Self::Err>;
-    fn read_clipboard(&mut self) -> Result<Option<String>, Self::Err>;
+    /// The clipboard a bulk paste is about to replace.
+    fn read_clipboard(&mut self) -> Result<Clipboard, Self::Err>;
+    /// Put a bulk paste's text on the clipboard. After a successful write,
+    /// `restore_clipboard_later` always follows when `read_clipboard` gave
+    /// [`Clipboard::Text`].
     fn write_clipboard(&mut self, text: &str) -> Result<bool, Self::Err>;
     /// Write `previous` back to the clipboard after the restore delay.
     fn restore_clipboard_later(&mut self, previous: String) -> Result<(), Self::Err>;
@@ -205,7 +246,9 @@ pub fn rewrite<H: Host>(
 /// Only for Electron/Chromium apps (slowest to keystroke into AND reliably
 /// Ctrl+V-pasteable). Terminals/editors keep plain keystroking: Ctrl+V is
 /// not paste there. The previous clipboard is restored shortly after the
-/// paste lands. Falls back to plain rewrite on any failure.
+/// paste lands; a clipboard that would not survive that ([`Clipboard::Keep`])
+/// is left alone and the text is keystroked. Falls back to plain rewrite
+/// on any failure.
 pub fn rewrite_bulk<H: Host>(
     host: &mut H,
     cfg: &Config,
@@ -219,7 +262,11 @@ pub fn rewrite_bulk<H: Host>(
     if focused.is_empty() || !cfg.electron_classes.iter().any(|c| focused.contains(c)) {
         return rewrite(host, cfg, backspaces, text);
     }
-    let previous = host.read_clipboard()?;
+    let previous = match host.read_clipboard()? {
+        Clipboard::Keep => return rewrite(host, cfg, backspaces, text),
+        Clipboard::Empty => None,
+        Clipboard::Text(t) => Some(t),
+    };
     if !host.write_clipboard(text)? {
         return rewrite(host, cfg, backspaces, text);
     }

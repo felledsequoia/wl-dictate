@@ -12,13 +12,15 @@ use wldictate_core::pycompat::{py_repr, strip};
 use wldictate_core::regions::{self, MAX_BACKSPACES, Regions};
 use wldictate_io::hypr::{FocusTracker, instance_dir, parse_activewindow_reply};
 use wldictate_io::vkbd::{self, Connection, is_display_name, socket_path};
-use wldictate_io::wtype::{self as io, Config, Keyboard, RunError, RunOutcome};
+use wldictate_io::wtype::{self as io, Clipboard, Config, Keyboard, RunError, RunOutcome};
 
 use super::proc::{self, Fail};
 
 /// `WL_DICTATE_EMIT`: device override (wtype | stdout | null).
 const EMIT_ENV: &str = "WL_DICTATE_EMIT";
 const CLIPBOARD_TIMEOUT_S: f64 = 1.0;
+/// wl-paste's complaint (exit 1) when the clipboard is empty.
+const NOTHING_COPIED: &str = "Nothing is copied";
 const VKBD_CONNECT_TIMEOUT_S: f64 = 3.0;
 /// The hyprctl fallback spawns at most once per this many seconds.
 const FOCUS_FALLBACK_TTL_S: f64 = 2.0;
@@ -178,6 +180,88 @@ impl Keyboard<Infallible> for Kb {
     }
 }
 
+// ── Clipboard ───────────────────────────────────────────────────────────────
+
+/// Put `text` on the clipboard. wl-copy forks a server that keeps our
+/// stderr open, so only its exit status is awaited.
+fn copy_to_clipboard(env: &Env, text: &str) -> bool {
+    let argv = ["wl-copy".to_owned()];
+    proc::run_status(&argv, Some(text), env, CLIPBOARD_TIMEOUT_S).is_ok_and(|code| code == 0)
+}
+
+/// What the clipboard holds now, for a bulk paste to put back.
+fn snapshot_clipboard(env: &Env) -> Clipboard {
+    let paste = |arg: &str| {
+        let argv = ["wl-paste", arg].map(String::from);
+        proc::run(&argv, None, env, CLIPBOARD_TIMEOUT_S)
+    };
+    let types = match paste("--list-types") {
+        Ok(d) if d.code == 0 => d.stdout,
+        Ok(d) if d.stderr.contains(NOTHING_COPIED) => return Clipboard::Empty,
+        _ => return Clipboard::Keep, // unreadable: never paste over it
+    };
+    let types: Vec<&str> = types.lines().filter(|t| !t.is_empty()).collect();
+    if !io::text_restorable(&types) {
+        return Clipboard::Keep;
+    }
+    match paste("--no-newline") {
+        Ok(d) if d.code == 0 => Clipboard::Text(d.stdout),
+        _ => Clipboard::Keep,
+    }
+}
+
+/// The user's clipboard while bulk pastes hold it, put back
+/// [`io::CLIPBOARD_RESTORE_DELAY_S`] after the LAST paste. A paste that
+/// starts while a restore is pending takes it over: a fresh snapshot would
+/// capture our own pasted text, and the older timer would swap the
+/// clipboard under the newer paste.
+struct Restore {
+    /// Bumped by each paste write and each schedule: a timer restores only
+    /// if nothing replaced the clipboard since it was set.
+    generation: u64,
+    previous: Option<String>,
+}
+
+static RESTORE: Mutex<Restore> = Mutex::new(Restore {
+    generation: 0,
+    previous: None,
+});
+
+impl Restore {
+    /// Replace the clipboard for a paste (`write`). A pending timer is
+    /// held off; if the write failed, it stands.
+    fn replace(&mut self, write: impl FnOnce() -> bool) -> bool {
+        self.generation += 1;
+        let ok = write();
+        if !ok {
+            self.generation -= 1;
+        }
+        ok
+    }
+
+    /// Put `previous` back after the delay; the timer's generation.
+    fn schedule(&mut self, previous: String) -> u64 {
+        self.generation += 1;
+        self.previous = Some(previous);
+        self.generation
+    }
+
+    /// The text to put back when the timer of `generation` fires.
+    fn due(&mut self, generation: u64) -> Option<String> {
+        if self.generation == generation {
+            self.previous.take()
+        } else {
+            None
+        }
+    }
+
+    /// An explicit copy replaced the clipboard: nothing to put back.
+    fn cancel(&mut self) {
+        self.generation += 1;
+        self.previous = None;
+    }
+}
+
 // ── Devices ─────────────────────────────────────────────────────────────────
 
 /// `WtypeEmitter`: the virtual keyboard, else the wtype subprocess.
@@ -186,13 +270,6 @@ pub struct Wtype {
     cfg: Config,
     backend: String,
     env: Arc<Env>,
-}
-
-impl Wtype {
-    fn write_clipboard(env: &Env, text: &str) -> bool {
-        let argv = ["wl-copy".to_owned()];
-        proc::run(&argv, Some(text), env, CLIPBOARD_TIMEOUT_S).is_ok_and(|d| d.code == 0)
-    }
 }
 
 impl io::Host for Wtype {
@@ -224,23 +301,27 @@ impl io::Host for Wtype {
     fn focused_class(&mut self) -> Result<String, Infallible> {
         Ok(focused_window(&self.env).0)
     }
-    fn read_clipboard(&mut self) -> Result<Option<String>, Infallible> {
-        let argv = ["wl-paste", "--no-newline"].map(String::from);
-        Ok(
-            match proc::run(&argv, None, &self.env, CLIPBOARD_TIMEOUT_S) {
-                Ok(d) if d.code == 0 => Some(d.stdout),
-                _ => None,
-            },
-        )
+    fn read_clipboard(&mut self) -> Result<Clipboard, Infallible> {
+        // A restore pending: the clipboard holds our own pasted text, and
+        // the user's is the one waiting to go back.
+        if let Some(p) = lock(&RESTORE).previous.clone() {
+            return Ok(Clipboard::Text(p));
+        }
+        Ok(snapshot_clipboard(&self.env))
     }
     fn write_clipboard(&mut self, text: &str) -> Result<bool, Infallible> {
-        Ok(Self::write_clipboard(&self.env, text))
+        let env = &self.env;
+        Ok(lock(&RESTORE).replace(|| copy_to_clipboard(env, text)))
     }
     fn restore_clipboard_later(&mut self, previous: String) -> Result<(), Infallible> {
+        let generation = lock(&RESTORE).schedule(previous);
         let env = self.env.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs_f64(io::CLIPBOARD_RESTORE_DELAY_S));
-            Self::write_clipboard(&env, &previous);
+            let mut r = lock(&RESTORE);
+            if let Some(p) = r.due(generation) {
+                copy_to_clipboard(&env, &p); // under the lock: a new paste waits
+            }
         });
         Ok(())
     }
@@ -313,7 +394,10 @@ impl Device {
 
     fn set_clipboard(&mut self, text: &str) -> bool {
         match self {
-            Device::Wtype(w) => Wtype::write_clipboard(&w.env, text),
+            Device::Wtype(w) => {
+                lock(&RESTORE).cancel(); // the explicit copy outlives a pending restore
+                copy_to_clipboard(&w.env, text)
+            }
             _ => false,
         }
     }
@@ -495,6 +579,29 @@ mod tests {
         assert_eq!(e.previous_logical(), "hello world");
         assert!(e.emit(" again"));
         assert!(e.merge_previous());
+    }
+
+    #[test]
+    fn a_newer_paste_takes_over_the_pending_restore() {
+        let mut r = Restore {
+            generation: 0,
+            previous: None,
+        };
+        let first = r.schedule("mine".into()); // paste 1 landed
+        assert!(r.replace(|| true)); // paste 2 replaces the clipboard
+        assert_eq!(r.due(first), None); // paste 1's timer must not fire under it
+        assert_eq!(r.previous.as_deref(), Some("mine")); // not paste 1's text
+        let second = r.schedule("mine".into());
+        assert_eq!(r.due(second).as_deref(), Some("mine"));
+        assert_eq!(r.due(second), None);
+        // A failed write leaves the pending restore standing.
+        let g = r.schedule("mine".into());
+        assert!(!r.replace(|| false));
+        assert_eq!(r.due(g).as_deref(), Some("mine"));
+        // An explicit copy cancels it.
+        let g = r.schedule("mine".into());
+        r.cancel();
+        assert_eq!((r.due(g), r.previous), (None, None));
     }
 
     #[test]
