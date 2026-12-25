@@ -438,3 +438,20 @@ fn a_revision_with_fewer_words_skips_nothing() {
     let want = "two out of the nearest and two at the end";
     assert_eq!(typed(&script, false), want);
 }
+
+/// The same revision when the word after it was not committed yet: half
+/// the revised letters change ("out of the" / "at the"), and taking that
+/// as "the spelling says nothing" skipped "nearest".
+#[test]
+fn a_revision_with_half_its_letters_changed_skips_nothing() {
+    let script = [
+        "four sixes two out of the nearest",
+        "four sixes two out of the near",
+        "four sixes two at the nearest and two",
+        "four sixes two at the nearest and two at",
+        "four sixes two at the nearest and two at",
+        "four sixes two at the nearest and two at the end",
+    ];
+    let want = "four sixes two out of the nearest and two at the end";
+    assert_eq!(typed(&script, false), want);
+}

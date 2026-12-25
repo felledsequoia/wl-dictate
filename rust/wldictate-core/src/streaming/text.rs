@@ -137,7 +137,7 @@ fn closest_end(want: &[u8], have: &[u8], ends: &[usize], count: usize) -> usize 
         .take_while(|&k| ends[k] <= have.len())
         .min_by_key(|&k| (2 * row[ends[k]] + k.abs_diff(count), k))
         .unwrap_or(0);
-    if 2 * row[ends[best]] >= want.len() {
+    if 2 * row[ends[best]] > want.len() {
         return count;
     }
     best
@@ -235,6 +235,8 @@ mod tests {
         assert_eq!(end("with pearl grey", "with pearl-gray gloves"), 2);
         let nearest = end("two out of the nearest", "two at the nearest and two");
         assert_eq!(nearest, 4);
+        // Exactly half the letters change: still the closest spelling.
+        assert_eq!(end("two out of the", "two at the nearest and two"), 3);
         let azure = end(
             "with pear gray gloves of",
             "with pearl-gray gloves of azure",
