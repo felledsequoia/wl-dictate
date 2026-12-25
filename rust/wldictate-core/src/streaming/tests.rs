@@ -299,8 +299,9 @@ fn settled_mode_shows_a_split_word_once() {
 }
 
 /// A later decode splits a committed word and revises the next one: the
-/// words are counted on from the last word end both decodes spell alike.
-/// Indexing by count typed the revised word too ("were was").
+/// commit point follows the letters to the last word end both decodes
+/// spell alike, then the closest spelling. Indexing by count typed the
+/// revised word too ("were was").
 #[test]
 fn a_split_then_revised_committed_word_is_typed_once() {
     let script = [
@@ -386,4 +387,54 @@ fn a_revised_committed_word_keeps_its_place() {
         typed(&script, false),
         "other two vehemently what doest thou"
     );
+}
+
+/// A later decode revises committed words and joins them ("pearl grey",
+/// then "pearl-gray"). Counting on from the last word end both spell
+/// alike skipped the next word ("pearl grey and boots").
+#[test]
+fn a_revised_and_joined_committed_word_skips_nothing() {
+    let script = [
+        "with pearl grey",
+        "with pearl grey gloves",
+        "with pearl-gray gloves",
+        "with pearl-gray gloves and boots",
+        "with pearl-gray gloves and boots and",
+        "with pearl-gray gloves and boots and",
+        "with pearl-gray gloves and boots and parasol",
+    ];
+    let want = "with pearl grey gloves and boots and parasol";
+    assert_eq!(typed(&script, false), want);
+}
+
+/// The reverse: committed "pear gray", later "pearl-gray" ("made of
+/// butterflies" skipped "azure").
+#[test]
+fn a_revised_and_split_committed_word_skips_nothing() {
+    let script = [
+        "pear gray gloves made of",
+        "pear gray gloves made of azure",
+        "pearl-gray gloves made of azure butterfly",
+        "pearl-gray gloves made of azure butterflies",
+        "pearl-gray gloves made of azure butterflies",
+        "pearl-gray gloves made of azure butterflies",
+        "pearl-gray gloves made of azure butterflies",
+    ];
+    let want = "pear gray gloves made of azure butterflies";
+    assert_eq!(typed(&script, false), want);
+}
+
+/// A revision with fewer words ("out of" / "at") skipped "and".
+#[test]
+fn a_revision_with_fewer_words_skips_nothing() {
+    let script = [
+        "two out of the nearest",
+        "two out of the nearest",
+        "two at the nearest and two",
+        "two at the nearest and two at",
+        "two at the nearest and two at",
+        "two at the nearest and two at the end",
+    ];
+    let want = "two out of the nearest and two at the end";
+    assert_eq!(typed(&script, false), want);
 }

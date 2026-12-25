@@ -78,9 +78,9 @@ fn spelled<'a>(texts: impl IntoIterator<Item = &'a str>) -> (String, Vec<usize>)
 /// words of `done`. A decode may split or join words differently
 /// ("well-established" / "well established", "cock robin" / "cockrobin"),
 /// so the letters say where `done` ends. Past the last word end both spell
-/// alike, words count one for one: a revised word ("were" / "was") or a
-/// letter-less word ("&" / "and"). With no letters alike, that is `done`'s
-/// word count.
+/// alike, the words a decode revised end where the spelling is closest
+/// ("pearl grey" / "pearl-gray", see [`closest_end`]); letter-less words
+/// after the last letters count one for one ("&" / "and").
 pub fn aligned_end<'a, 'b>(
     done: impl IntoIterator<Item = &'a str>,
     texts: impl IntoIterator<Item = &'b str>,
@@ -95,7 +95,52 @@ pub fn aligned_end<'a, 'b>(
     let alike = |e: &&usize| **e <= common && ends.binary_search(e).is_ok();
     let sync = done_ends.iter().rev().find(alike).copied().unwrap_or(0);
     let words_before = |ends: &[usize]| ends.partition_point(|&e| e < sync);
-    words_before(&ends) + (done_ends.len() - 1 - words_before(&done_ends))
+    let (at, from) = (words_before(&ends), words_before(&done_ends));
+    let words = done_ends.len() - 1;
+    // Index after the last done word with letters.
+    let lettered = (from..words)
+        .rev()
+        .find(|&k| done_ends[k + 1] > done_ends[k])
+        .map_or(from, |k| k + 1);
+    let mut end = at;
+    if lettered > from {
+        let rel: Vec<usize> = ends[at..].iter().map(|e| e - sync).collect();
+        let revised = &want.as_bytes()[sync..done_ends[lettered]];
+        end += closest_end(revised, &have.as_bytes()[sync..], &rel, lettered - from);
+    }
+    end + (words - lettered)
+}
+
+/// How many words of `have` (word `k` ends at `ends[k]`; `ends[0]` = 0)
+/// spell `want`, the letters of `count` revised words, most alike: fewest
+/// letter edits, then the closest word count, then the fewest words. When
+/// over half of `want` must change, the spelling says nothing: `count`.
+fn closest_end(want: &[u8], have: &[u8], ends: &[usize], count: usize) -> usize {
+    // Matching more letters than this costs more than matching none.
+    let limit = 2 * want.len() + count;
+    let cols = ends.iter().copied().take_while(|&e| e <= limit).last();
+    let have = &have[..cols.unwrap_or(0)];
+    // Edit distance from `want` to each prefix of `have`.
+    let mut row: Vec<usize> = (0..=have.len()).collect();
+    for (i, &a) in want.iter().enumerate() {
+        let mut diag = row[0];
+        row[0] = i + 1;
+        for (j, &b) in have.iter().enumerate() {
+            let next = (diag + usize::from(a != b))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            diag = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    let best = (0..ends.len())
+        .take_while(|&k| ends[k] <= have.len())
+        .min_by_key(|&k| (2 * row[ends[k]] + k.abs_diff(count), k))
+        .unwrap_or(0);
+    if 2 * row[ends[best]] >= want.len() {
+        return count;
+    }
+    best
 }
 
 /// Punctuation after a word's last letter or digit ("." of "end.").
@@ -185,6 +230,17 @@ mod tests {
         assert_eq!(end("other two", "asked zarathustra vehemently"), 2);
         assert_eq!(end("well", "well-established seat"), 1);
         assert_eq!(end("the first", "the"), 2);
+        // Revised with other word counts: the closest spelling. Counting
+        // on skipped a word ("gloves", "and", "azure").
+        assert_eq!(end("with pearl grey", "with pearl-gray gloves"), 2);
+        let nearest = end("two out of the nearest", "two at the nearest and two");
+        assert_eq!(nearest, 4);
+        let azure = end(
+            "with pear gray gloves of",
+            "with pearl-gray gloves of azure",
+        );
+        assert_eq!(azure, 4);
+        assert_eq!(end("boot", "boots and"), 1);
     }
 
     #[test]
