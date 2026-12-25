@@ -16,6 +16,10 @@ use libloading::Library;
 
 pub const SAMPLE_RATE: i32 = 16000;
 const FEATURE_DIM: i32 = 80;
+/// Measured trade-off, kept at 4: 8 paths spot 98% of 84 synthetic "hey
+/// ronin" takes across decode-chunk offsets (4: 88%), but also accept
+/// sound-alikes ("hey ronnie", "play ronin") in 22% of trials (4: 13%).
+/// No paths/threshold pair tried beat 4 / 0.15 on both; CPU is the same.
 const MAX_ACTIVE_PATHS: i32 = 4;
 const NUM_TRAILING_BLANKS: i32 = 1;
 const NUM_THREADS: i32 = 1;
