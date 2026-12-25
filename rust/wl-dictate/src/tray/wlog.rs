@@ -1,6 +1,7 @@
-//! `worker.log` in the state dir: worker stdout/stderr, rotated at 512 KB
-//! (`_open_log_file` / `_write_worker_log`). Shared by the relay thread and
-//! the app thread.
+//! `worker.log` in the state dir: worker stdout/stderr, rotated past 512 KB
+//! at open and while the tray runs (`_open_log_file` / `_write_worker_log`;
+//! Python rotated at open only). Shared by the relay thread and the app
+//! thread.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -13,10 +14,16 @@ pub const ROTATE_BYTES: u64 = 512 * 1024;
 /// Rotated copies kept: `worker.log.1` .. `worker.log.3`.
 const KEEP: u32 = 3;
 
+/// The open log and its size, so it can rotate while the tray runs.
+struct Open {
+    file: File,
+    len: u64,
+}
+
 #[derive(Clone)]
 pub struct WorkerLog {
     dir: PathBuf,
-    file: Arc<Mutex<Option<File>>>,
+    file: Arc<Mutex<Option<Open>>>,
 }
 
 fn numbered(path: &Path, n: u32) -> PathBuf {
@@ -56,26 +63,36 @@ impl WorkerLog {
         self.dir.join("worker.log")
     }
 
-    fn open(&self) -> std::io::Result<File> {
+    fn open(&self) -> std::io::Result<Open> {
         fs::create_dir_all(&self.dir)?;
         rotate(&self.path());
-        OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path())
+            .open(self.path())?;
+        let len = file.metadata().map_or(0, |m| m.len());
+        Ok(Open { file, len })
     }
 
     /// Append `text`; best effort (a full disk must not kill the tray).
+    /// Past [`ROTATE_BYTES`] the file is reopened, which rotates it: the
+    /// tray runs for days, and a check at open alone let the log grow
+    /// without a bound.
     pub fn write(&self, text: &str) {
         if text.is_empty() {
             return;
         }
         let mut slot = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|o| o.len > ROTATE_BYTES) {
+            *slot = None;
+        }
         if slot.is_none() {
             *slot = self.open().ok();
         }
-        if let Some(f) = slot.as_mut() {
-            let _ = f.write_all(text.as_bytes()).and_then(|()| f.flush());
+        if let Some(o) = slot.as_mut()
+            && o.file.write_all(text.as_bytes()).is_ok()
+        {
+            o.len += text.len() as u64;
         }
     }
 
@@ -121,6 +138,21 @@ mod tests {
             ROTATE_BYTES + 1
         );
         assert_eq!(fs::read_to_string(d.join("worker.log.2")).unwrap(), "old1");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn rotates_once_the_open_log_passes_the_limit() {
+        let d = scratch("c");
+        let log = WorkerLog::in_dir(d.clone());
+        log.write("first\n");
+        log.write(&"x".repeat(ROTATE_BYTES as usize));
+        log.write("next\n");
+        assert_eq!(fs::read_to_string(d.join("worker.log")).unwrap(), "next\n");
+        assert_eq!(
+            fs::metadata(d.join("worker.log.1")).unwrap().len(),
+            ROTATE_BYTES + 6
+        );
         let _ = fs::remove_dir_all(d);
     }
 }

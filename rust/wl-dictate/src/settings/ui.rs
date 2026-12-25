@@ -183,8 +183,15 @@ fn open_path(path: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-    if let Err(e) = spawned {
-        eprintln!("wl-dictate: could not open {path}: {e}");
+    match spawned {
+        // Reap it, like the tray's `spawn::detached`: unwaited, it stays a
+        // zombie while the window is open. [RM]
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("wl-dictate: could not open {path}: {e}"),
     }
 }
 
