@@ -1,7 +1,7 @@
 //! Applying decode results: agreement, commit, live render.
 
 use super::host::{Executor, Handle, Host};
-use super::text::{aligned_end, late_punct, normalize};
+use super::text::{aligned_end, late_punct, normalize, single_stop};
 use super::{FINAL_DECODE_TIMEOUT_S, Session, join};
 use crate::pycompat::strip;
 use crate::word::Word;
@@ -68,6 +68,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
                 self.u.committed = words[..agree].to_vec();
             }
         }
+        self.unstop_last_word();
         self.u.prev_norm = norm_new;
         if self.correcting {
             let shown = self.gate_tail(&words, agree);
@@ -81,6 +82,9 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     /// word, so it shows (settled mode) and is returned once, for the
     /// caller to type (commit mode).
     pub(super) fn take_late_punct(&mut self, words: &[Word]) -> String {
+        if self.u.stop_held && self.u.committed.is_empty() {
+            return ".".into(); // its word was trimmed: no decode shows it again
+        }
         let done = self.committed_end(words).min(words.len());
         let committed: Vec<&str> = texts(&self.u.committed).collect();
         let now: Vec<&str> = texts(&words[..done]).collect();
@@ -89,6 +93,17 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             w.text.push_str(&late);
         }
         late
+    }
+
+    /// Take a held full stop off the last committed word, so that
+    /// [`Self::take_late_punct`] finds it again only if a newer decode still
+    /// puts it there.
+    fn unstop_last_word(&mut self) {
+        if let Some(w) = self.u.committed.last_mut().filter(|_| self.u.stop_held)
+            && let Some(i) = single_stop(&w.text)
+        {
+            w.text.truncate(i);
+        }
     }
 
     /// Index in `words` just past the committed words. Usually their
@@ -158,14 +173,25 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
     }
 
     /// Commit mode: type `lead` (late punctuation, see
-    /// [`Self::take_late_punct`]) and `words`.
+    /// [`Self::take_late_punct`]) and `words`. A full stop at the end is
+    /// held: typed text cannot be taken back, and a decoder also puts one
+    /// at a pause in the middle of a sentence.
     pub(super) fn commit_words(&mut self, lead: &str, words: &[Word]) -> Result<(), H::Err> {
-        let raw = format!("{lead}{}", join(words));
+        let mut raw = format!("{lead}{}", join(words));
+        let stop = single_stop(&raw).filter(|_| self.hold_period_s > 0.0);
+        self.u.stop_held = stop.is_some();
+        if let Some(i) = stop {
+            raw.truncate(i);
+        }
         self.u.committed_text.push_str(&raw);
+        if strip(&raw).is_empty() {
+            return Ok(());
+        }
         let text = self.host.fmt_format_delta(&raw)?;
         if text.is_empty() {
             return Ok(());
         }
+        self.pending_period = false; // typed (or dropped) in front of `text`
         if !self.host.emit(&text)? {
             self.error("emitter failed to type committed text")?;
         }

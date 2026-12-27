@@ -304,7 +304,12 @@ fn options(s: &Value) -> Options {
         tail_confidence_min: f("tail_confidence_min"),
         verify_trims: b("verify_trims"),
         audio_context_s: f("audio_context_s"),
-        hold_period_s: f("hold_period_s"),
+        // The recorded version held full stops in correcting mode only.
+        hold_period_s: if b("correcting") {
+            f("hold_period_s")
+        } else {
+            0.0
+        },
     }
 }
 

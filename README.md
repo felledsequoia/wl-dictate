@@ -330,6 +330,8 @@ not do this. They left a device id and an event queue in
    keystroke batch.
 6. When you pause, a final decode fixes the end of the utterance. After that
    it is never touched again.
+   A full stop at the pause is held back until your next words show if the
+   sentence really ended (`streaming.hold_period_s`, in every typing mode).
 7. In long, non-stop speech the oldest audio is trimmed from the decode
    window. Each cut point is checked first, so no word is lost or doubled at
    the cut.

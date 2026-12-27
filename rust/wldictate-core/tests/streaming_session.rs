@@ -584,3 +584,80 @@ fn context_prefix_drops_context_words_and_keeps_first_new_word() {
     h.finalize();
     assert_eq!(h.text(), "alpha beta gamma");
 }
+
+// ── commit mode: the same, for text that cannot be taken back ────────────
+
+fn commit_context_harness(joined: Vec<Word>) -> Harness {
+    let mut h = Harness::with(vec![], |o| {
+        o.audio_context_s = 6.0;
+        o.hold_period_s = 3.0;
+    });
+    h.swap(Fake::new(
+        Kind::Context(vec![w(" alpha", 0.0, 0.4), w(" beta.", 0.4, 0.8)], joined),
+        vec![],
+    ));
+    h.start();
+    h.speak(1.0);
+    h.finalize();
+    assert_eq!(h.text(), "alpha beta");
+    h
+}
+
+#[test]
+fn commit_mode_drops_a_stop_when_the_sentence_continues() {
+    let mut h = commit_context_harness(vec![
+        w(" alpha", 0.0, 0.4),
+        w(" beta", 0.4, 0.8),
+        w(" gamma", 1.4, 1.7),
+    ]);
+    h.start();
+    h.speak(0.5);
+    h.finalize();
+    h.s.stop().unwrap();
+    assert_eq!(h.text(), "alpha beta gamma");
+}
+
+#[test]
+fn commit_mode_types_a_confirmed_stop_once() {
+    let mut h = commit_context_harness(vec![
+        w(" alpha", 0.0, 0.4),
+        w(" beta.", 0.4, 0.8),
+        w(" gamma", 1.4, 1.7),
+    ]);
+    h.start();
+    h.speak(0.5);
+    h.finalize();
+    h.s.stop().unwrap();
+    assert_eq!(h.text(), "alpha beta. gamma");
+}
+
+#[test]
+fn commit_mode_types_a_held_stop_after_the_hold_or_at_the_end() {
+    let mut h = commit_context_harness(vec![]);
+    h.s.host.now += 3.5;
+    h.s.tick().unwrap();
+    assert_eq!(h.text(), "alpha beta. ");
+    let mut h = commit_context_harness(vec![]);
+    h.s.stop().unwrap();
+    assert_eq!(h.text(), "alpha beta. ");
+}
+
+/// A short pause inside one utterance: "b." agreed, then speech goes on.
+fn typed_after_short_pause(later: &str) -> String {
+    let paused = vec![w(" a", 0.0, 0.2), w(" b.", 0.2, 0.4)];
+    let on = vec![w(" a", 0.0, 0.2), w(later, 0.2, 0.4), w(" c", 0.9, 1.1)];
+    let script = vec![paused.clone(), paused, on.clone(), on.clone(), on];
+    let mut h = Harness::with(script, |o| o.hold_period_s = 3.0);
+    h.start();
+    h.speak(3.0);
+    h.finalize();
+    h.s.stop().unwrap();
+    h.text()
+}
+
+#[test]
+fn commit_mode_rechecks_a_stop_inside_an_utterance() {
+    assert_eq!(typed_after_short_pause(" b"), "a b c");
+    assert_eq!(typed_after_short_pause(" b."), "a b. c");
+    assert_eq!(typed_after_short_pause(" b,"), "a b, c");
+}

@@ -275,6 +275,12 @@ fn options(cfg: &Map, live: bool, correcting: bool, contextual: bool) -> Options
         // stop typed later would land outside the rewritten region.
         hold_period_s: if contextual {
             0.0
+        } else if s("hold_period_s", 3.0) > 0.0
+            && !bool_at(cfg, &["typing", "final_full_stop"], true)
+        {
+            // Never typed at the end, so it can wait for the next words
+            // however long the pause is; they decide if it was real.
+            f64::INFINITY
         } else {
             s("hold_period_s", 3.0)
         },

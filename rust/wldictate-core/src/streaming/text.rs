@@ -37,6 +37,12 @@ pub fn held_stop_start(raw: &str) -> Option<usize> {
     (run.len() < body.len()).then_some(run.len())
 }
 
+/// Byte index of the one full stop that ends `raw`; None for an ellipsis or
+/// any other ending.
+pub fn single_stop(raw: &str) -> Option<usize> {
+    held_stop_start(raw).filter(|&i| raw[i..].trim_end_matches(is_space) == ".")
+}
+
 /// Python `s[-n:]` (code points).
 pub fn tail_chars(s: &str, n: usize) -> &str {
     if n == 0 {
@@ -196,6 +202,15 @@ mod tests {
         assert_eq!(held_stop_start("hi?"), None);
         assert_eq!(held_stop_start("..."), Some(0));
         assert_eq!(held_stop_start(""), None);
+    }
+
+    #[test]
+    fn one_stop() {
+        assert_eq!(single_stop("hi. "), Some(2));
+        assert_eq!(single_stop("."), Some(0));
+        assert_eq!(single_stop("hi..."), None);
+        assert_eq!(single_stop("hi…"), None);
+        assert_eq!(single_stop("hi?"), None);
     }
 
     #[test]

@@ -83,6 +83,13 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
         let tail = words.get(self.committed_end(words)..).unwrap_or_default();
         if !late.is_empty() || !tail.is_empty() {
             self.commit_words(&late, tail)?;
+        } else {
+            self.u.stop_held = false; // the final decode has no stop there
+        }
+        if self.u.stop_held {
+            self.pending_period = true;
+            self.pending_since = self.host.clock()?;
+            self.host.fmt_set_lead("")?;
         }
         let committed = self.u.committed_text.clone();
         self.remember(&committed);

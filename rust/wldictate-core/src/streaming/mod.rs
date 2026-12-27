@@ -115,6 +115,9 @@ struct Utterance {
     /// previous utterance): it must not decide a held full stop.
     prefix_is_trim: bool,
     trim_dup: Option<String>, // see Shared::split_context
+    /// Commit mode: the last committed word's full stop is held back (and
+    /// taken off that word) until a decode with words after it confirms it.
+    stop_held: bool,
 }
 
 /// One engine instance per audio session; handles many utterances.
@@ -124,7 +127,7 @@ pub struct Session<H: Host, E: Executor<Err = H::Err>> {
     shared: Arc<Shared>,
     // Pause continuity: `audio_context` samples of the previous utterance
     // are prepended to each decode; `hold_period_s` holds a trailing full
-    // stop until an in-context decode confirms it. Correcting mode only.
+    // stop until an in-context decode confirms it.
     audio_context: i64,
     hold_period_s: f64,
     ctx_audio: Option<Vec<f32>>,
@@ -171,7 +174,7 @@ impl<H: Host, E: Executor<Err = H::Err>> Session<H, E> {
             pool,
             shared: Arc::new(Shared::new(decoder, timer)),
             audio_context: samples(o.audio_context_s),
-            hold_period_s: if o.correcting { o.hold_period_s } else { 0.0 },
+            hold_period_s: o.hold_period_s,
             ctx_audio: None,
             ctx_end_t: 0.0,
             prev_context: String::new(),
