@@ -24,9 +24,19 @@ const DECODER_JOINT: &str = "decoder_joint-model";
 const VOCAB: &str = "vocab.txt";
 /// `parakeet_precision` values and the file-name tag of each export
 /// (`encoder-model.fp16.onnx`); fp32 is the untagged file. The repos'
-/// int8 export is left out: it decodes to empty text on CUDA and CPU
-/// (LibriSpeech 320 clips, 100 % WER, measured 2026-12-19).
-pub const PRECISIONS: [(&str, &str); 2] = [("fp32", ""), ("fp16", ".fp16")];
+/// int8 export is left out: its MatMulInteger nodes have no CUDA kernel, so
+/// a 2 s decode takes 175 ms against 16 ms for q8 (docs/q8.md).
+pub const PRECISIONS: [(&str, &str); 3] = [("fp32", ""), ("fp16", ".fp16"), (Q8, ".q8")];
+const Q8: &str = "q8";
+/// What a named model without a q8 export loads instead.
+const Q8_FALLBACK: &str = "fp16";
+/// q8 exports: (original repo, q8 repo, commit). Made by
+/// `utils/parakeet_nbits.py`; pinned, so only measured files are loaded.
+const Q8_REPOS: [(&str, &str, &str); 1] = [(
+    "istupakov/parakeet-tdt-0.6b-v2-onnx",
+    "felledsequoia/parakeet-tdt-0.6b-v2-onnx-q8",
+    "e9a690d6b2f0d8bcbe7754d985c1898a35338a68",
+)];
 const CONFIG: &str = "config.json";
 
 /// The resolved files (onnx-asr's dict without the preprocessor).
@@ -96,6 +106,25 @@ fn names(precision: &str) -> [String; 3] {
     ]
 }
 
+/// The Hub repo and revision that hold `repo`'s export at `precision`.
+fn hosted<'a>(repo: &'a str, precision: &str) -> (&'a str, &'static str) {
+    if precision == Q8
+        && let Some((_, q8, commit)) = Q8_REPOS.iter().find(|(r, _, _)| *r == repo)
+    {
+        return (q8, commit);
+    }
+    (repo, hf::DEFAULT_REVISION)
+}
+
+/// `precision`, or [`Q8_FALLBACK`] for a named model that has no q8 export.
+pub fn available<'a>(model: &str, precision: &'a str) -> &'a str {
+    let no_q8 = |repo: &str| !Q8_REPOS.iter().any(|(r, _, _)| *r == repo);
+    match NAMED.iter().find(|(n, r)| *n == model || *r == model) {
+        Some((_, repo)) if precision == Q8 && no_q8(repo) => Q8_FALLBACK,
+        _ => precision,
+    }
+}
+
 fn files_in(dir: &Path, precision: &str) -> Result<Files, String> {
     let [encoder, decoder_joint, vocab] = names(precision).map(|n| find(dir, &n));
     let config = dir.join(CONFIG);
@@ -132,8 +161,7 @@ fn patterns(precision: &str) -> Vec<String> {
     p
 }
 
-/// Resolve `model` at `precision` (`fp32`, `fp16`, `int8`: the exports
-/// onnx-asr publishes), downloading missing files unless offline.
+/// Resolve `model` at `precision` (one of [`PRECISIONS`]), downloading missing files unless offline.
 pub fn resolve(model: &str, precision: &str) -> Result<Files, String> {
     let repo = match source(model)? {
         Source::Local(dir) => return files_in(&dir, precision),
@@ -141,14 +169,15 @@ pub fn resolve(model: &str, precision: &str) -> Result<Files, String> {
     };
     let named = NAMED.iter().any(|(n, _)| *n == model);
     let cache = hf::cache_dir();
-    let cached = hf::cached_snapshot(&cache, &repo, hf::DEFAULT_REVISION);
+    let (repo, revision) = hosted(&repo, precision);
+    let cached = hf::cached_snapshot(&cache, repo, revision);
     if let Some(Ok(files)) = cached.as_deref().map(|d| files_in(d, precision)) {
         if !named {
             check_type(files.encoder.parent().unwrap_or(Path::new(".")))?;
         }
         return Ok(files);
     }
-    let snap = hf::download(&cache, &repo, hf::DEFAULT_REVISION, &patterns(precision))?;
+    let snap = hf::download(&cache, repo, revision, &patterns(precision))?;
     if !named {
         check_type(&snap)?;
     }
@@ -178,6 +207,22 @@ mod tests {
         let p = patterns("fp16");
         assert!(p.contains(&"encoder-model.fp16.onnx?data".to_owned()));
         assert!(!p.contains(&"encoder-model.onnx".to_owned()));
+    }
+
+    #[test]
+    fn q8_comes_from_its_own_pinned_repo() {
+        let (v2, v3) = (NAMED[0], NAMED[1]);
+        assert_eq!(names("q8")[0], "encoder-model.q8.onnx");
+        let (repo, rev) = hosted(v2.1, "q8");
+        assert_eq!(repo, "felledsequoia/parakeet-tdt-0.6b-v2-onnx-q8");
+        assert_eq!(rev.len(), 40, "a commit, not a branch");
+        assert_eq!(hosted(v2.1, "fp16"), (v2.1, hf::DEFAULT_REVISION));
+        assert_eq!(hosted("a/b", "q8"), ("a/b", hf::DEFAULT_REVISION));
+        assert_eq!(available(v2.0, "q8"), "q8");
+        assert_eq!(available(v3.0, "q8"), "fp16");
+        assert_eq!(available(v3.1, "q8"), "fp16");
+        assert_eq!(available(v3.0, "fp32"), "fp32");
+        assert_eq!(available("./m", "q8"), "q8");
     }
 
     #[test]

@@ -59,10 +59,11 @@ pub static PAGE: Page = Page {
                     path: "parakeet_precision",
                     label: "Parakeet precision (CUDA / CPU)",
                     kind: Kind::Choice,
-                    help: "fp16 holds ~1 GB less GPU memory with the same accuracy (measured). Downloads the model once.",
+                    help: "Lower holds less GPU memory with the same accuracy (measured). q8 is for Parakeet v2 on CUDA: v3 uses fp16 instead, and on the CPU q8 is slower. Downloads the model once.",
                     choices: &[
                         ("fp32", "fp32 (3.6 GB GPU memory)"),
                         ("fp16", "fp16 (2.6 GB, same accuracy)"),
+                        ("q8", "q8 (1.5 GB, same accuracy)"),
                     ],
                     ..DEFAULT
                 },

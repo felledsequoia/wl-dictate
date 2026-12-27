@@ -51,9 +51,10 @@ with a Vulkan driver) or CPU.
 
 - **Vulkan precision** picks the model weights: f16 (default, faster) or
   q8_0 (smaller).
-- **Parakeet precision (CUDA / CPU)**: fp32 (default) or fp16. fp16 holds
-  about 1 GB less GPU memory (2.5 GB instead of 3.6 GB) with the same
-  accuracy on our LibriSpeech test set.
+- **Parakeet precision (CUDA / CPU)**: fp32 (default), fp16 or q8. After
+  loading they hold about 3.6, 2.5 and 1.5 GB of GPU memory, with the same
+  accuracy on our LibriSpeech test set ([docs/q8.md](docs/q8.md)). q8 is for
+  Parakeet v2 on CUDA: v3 uses fp16 instead, and on the CPU q8 is slower.
 - **GPU** picks which graphics card runs the model on machines with more than
   one. The list is numbered like `nvidia-smi`. Automatic uses the first card.
   With a card picked and Compute device on Automatic, the card decides: NVIDIA
@@ -278,7 +279,7 @@ change:
 | `engine` | `parakeet` | see [Engines](#engines) |
 | `device` | `auto` | `auto`, `cuda`, `vulkan` or `cpu` (see [GPU choice](#gpu-choice)) |
 | `vulkan_precision` | `f16` | `f16` or `q8_0` |
-| `parakeet_precision` | `fp32` | `fp32` or `fp16` (CUDA and CPU) |
+| `parakeet_precision` | `fp32` | `fp32`, `fp16` or `q8` (CUDA and CPU) |
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
 | `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
 | `model_idle_unload_s` | `0` | unload the model after this many idle seconds: frees its GPU memory and RAM. The next dictation reloads it (a few seconds). 0 = never. Settings: a list of times, or type minutes (`45`, `2 h`). |

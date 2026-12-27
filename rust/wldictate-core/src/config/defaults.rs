@@ -8,7 +8,7 @@ pub const ENGINES: &[&str] = &["parakeet", "whisper", "parakeet-batch", "cloud"]
 pub const DEVICES: &[&str] = &["auto", "cuda", "vulkan", "cpu"];
 pub const VULKAN_PRECISIONS: &[&str] = &["f16", "q8_0"];
 /// Parakeet ONNX exports (CUDA and CPU): `parakeet_models::PRECISIONS`.
-pub const PARAKEET_PRECISIONS: &[&str] = &["fp32", "fp16"];
+pub const PARAKEET_PRECISIONS: &[&str] = &["fp32", "fp16", "q8"];
 /// New releases: install them, only announce them, or never look.
 pub const AUTO_UPDATE_MODES: &[&str] = &["install", "notify", "off"];
 /// Sections with generic scalar (de)serialization (`Config._NESTED`).
