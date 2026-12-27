@@ -29,6 +29,7 @@ Usage:
     wl-dictate --hold-start / --hold-stop  # push-to-talk
     wl-dictate --settings             # open the settings window
     wl-dictate --devices              # list input devices
+    wl-dictate --version              # print the version
     wl-dictate --help                 # this text";
 
 /// Exit code for a usage error (Python's `sys.exit(2)`).
@@ -73,6 +74,12 @@ fn main() -> ExitCode {
         "--devices" => {
             quiet_sigpipe();
             devices::main()
+        }
+        // The updater of an older version runs this to check a download.
+        "--version" => {
+            quiet_sigpipe();
+            println!("wl-dictate {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
         }
         "-h" | "--help" => {
             quiet_sigpipe();

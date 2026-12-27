@@ -315,6 +315,39 @@
        "placeholder": ""
       }
      ]
+    },
+    {
+     "title": "Updates",
+     "settings": [
+      {
+       "path": "auto_update",
+       "label": "New versions",
+       "kind": "choice",
+       "help": "Looks at the GitHub releases page once a day. A new version is installed and wl-dictate restarts when you have not dictated for a minute.",
+       "choices": [
+        [
+         "install",
+         "Install automatically"
+        ],
+        [
+         "notify",
+         "Only tell me"
+        ],
+        [
+         "off",
+         "Never check"
+        ]
+       ],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": true,
+       "placeholder": ""
+      }
+     ]
     }
    ]
   },
@@ -1494,6 +1527,7 @@
   }
  ],
  "live_paths": [
+  "auto_update",
   "hands_free.wake_word",
   "hotkeys.contextual",
   "hotkeys.contextual_mode",

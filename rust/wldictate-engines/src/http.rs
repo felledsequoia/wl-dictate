@@ -273,6 +273,30 @@ pub fn post_json(
     post(url, body, JSON_TYPE, headers, timeout_s)
 }
 
+/// GET a JSON object (2xx) or an HttpError.
+pub fn get_json(url: &str, timeout_s: f64) -> Result<Map<String, Value>, HttpError> {
+    let mut resp = agent(timeout_s)
+        .get(url)
+        .header("Accept", JSON_TYPE)
+        .call()
+        .map_err(|e| map_error(e, url, timeout_s))?;
+    let status = resp.status().as_u16();
+    // ureq's default limit (10 MB) bounds the reply.
+    let data = resp
+        .body_mut()
+        .read_to_vec()
+        .map_err(|e| map_error(e, url, timeout_s))?;
+    if !(200..300).contains(&status) {
+        let message = format!("HTTP {status}: {}", error_message(&data));
+        return Err(HttpError::new(message, Some(status)));
+    }
+    match serde_json::from_slice::<Value>(&data) {
+        Ok(Value::Object(obj)) => Ok(obj),
+        Ok(_) => Err(HttpError::new("reply is not a JSON object", None)),
+        Err(e) => Err(HttpError::new(format!("reply is not JSON: {e}"), None)),
+    }
+}
+
 /// One file part of a multipart upload.
 pub struct FilePart<'a> {
     pub field: &'a str,

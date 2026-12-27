@@ -144,5 +144,21 @@ pub static PAGE: Page = Page {
                 ..DEFAULT
             }],
         },
+        Group {
+            title: "Updates",
+            settings: &[Setting {
+                path: "auto_update",
+                label: "New versions",
+                kind: Kind::Choice,
+                help: "Looks at the GitHub releases page once a day. A new version is installed and wl-dictate restarts when you have not dictated for a minute.",
+                choices: &[
+                    ("install", "Install automatically"),
+                    ("notify", "Only tell me"),
+                    ("off", "Never check"),
+                ],
+                live: true,
+                ..DEFAULT
+            }],
+        },
     ],
 };

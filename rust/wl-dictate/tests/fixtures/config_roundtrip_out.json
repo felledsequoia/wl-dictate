@@ -12,6 +12,7 @@
   },
   "compute_type": "auto",
   "model_idle_unload_s": 90.0,
+  "auto_update": "install",
   "input_device": 2,
   "input_device_name": "Blue Yeti \u2013 Mono",
   "streaming": {

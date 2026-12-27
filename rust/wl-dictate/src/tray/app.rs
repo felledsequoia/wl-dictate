@@ -16,6 +16,7 @@ use super::item::TrayItem;
 use super::menu::{self, Action, Device};
 use super::msg::{Child, Msg};
 use super::pill::Pill;
+use super::update::Updater;
 use super::wlog::WorkerLog;
 use super::worker::Worker;
 use super::{hyprland, mic, socket, view};
@@ -44,6 +45,9 @@ pub struct App {
     pub hotkeys: Box<dyn HotkeyBackend>,
     /// The settings window is capturing a key: our binds are lifted.
     pub capturing: bool,
+    pub updater: Updater,
+    /// An update was swapped in: end the loop and start this program.
+    pub relaunch: Option<std::path::PathBuf>,
 }
 
 impl App {
@@ -71,10 +75,13 @@ impl App {
             socket: None,
             hotkeys,
             capturing: false,
+            updater: Updater::new(Instant::now()),
+            relaunch: None,
         }
     }
 
-    pub fn run(mut self) -> i32 {
+    /// Runs until quit; the program to start next after an update.
+    pub fn run(mut self) -> Option<std::path::PathBuf> {
         match socket::listen(&socket_path(), self.tx.clone()) {
             Ok(p) => self.socket = Some(p),
             Err(e) => eprintln!("Could not start socket listener: {e}"),
@@ -97,7 +104,7 @@ impl App {
         self.prewarm();
         while self.step() {}
         self.cleanup();
-        0
+        self.relaunch
     }
 
     /// Handle one message (or a timeout); false to quit.
@@ -112,7 +119,7 @@ impl App {
             Err(RecvTimeoutError::Disconnected) => return false,
         }
         self.tick();
-        true
+        self.relaunch.is_none()
     }
 
     fn wait(&self) -> Duration {
@@ -140,6 +147,7 @@ impl App {
         self.pill.tick(now, &self.config);
         let acts = self.core.tick(now);
         self.perform(acts);
+        self.tick_update(now);
     }
 
     fn handle(&mut self, msg: Msg) -> bool {
@@ -161,6 +169,7 @@ impl App {
             Msg::ConfigReloaded => self.rebind_after_reload(),
             Msg::HotkeysBound(binds, result) => self.hotkeys_bound(&binds, result),
             Msg::HotkeyCapture(on) => self.set_capturing(on),
+            Msg::Update(news) => self.update_news(news),
             Msg::Signal => return false,
             Msg::Event(..) | Msg::Exit(..) => {} // a worker we already replaced
         }
@@ -193,6 +202,7 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenWordFix => self.open_word_fix(),
             Action::OpenLog => super::spawn::open_path(&self.log.path()),
+            Action::Update => self.update_clicked(),
             Action::Quit => return false,
         }
         true
@@ -200,7 +210,8 @@ impl App {
 
     /// Icon, tooltip, menu and pill follow the core state.
     pub fn redraw(&mut self) {
-        let state = view::menu_state(&self.config, &self.core, &self.devices);
+        let mut state = view::menu_state(&self.config, &self.core, &self.devices);
+        state.update = self.updater.menu_label();
         let (tip, active) = (
             view::tooltip(&self.config, &self.core),
             self.core.is_dictating(),

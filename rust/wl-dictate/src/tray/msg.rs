@@ -28,6 +28,8 @@ pub enum Msg {
     ),
     /// The settings window started / finished capturing a hotkey.
     HotkeyCapture(bool),
+    /// The update thread finished.
+    Update(super::update::News),
     /// SIGINT / SIGTERM.
     Signal,
 }

@@ -25,6 +25,7 @@ mod pill;
 mod schema;
 mod socket;
 mod spawn;
+mod update;
 mod view;
 mod wlog;
 mod worker;
@@ -85,7 +86,27 @@ fn forward_signals(tx: Sender<Msg>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Become the program an update just put in place: same process, so systemd
+/// (or whoever started the tray) notices nothing. Returns only on failure.
+fn relaunch(exe: &std::path::Path) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let e = std::process::Command::new(exe)
+        .env(update::UPDATED_FROM_ENV, update::VERSION)
+        .exec();
+    eprintln!("wl-dictate: restart after the update: {e}");
+    ExitCode::FAILURE
+}
+
+/// The version an update replaced, once: helpers must not inherit it.
+fn take_updated_from() -> Option<String> {
+    let from = std::env::var(update::UPDATED_FROM_ENV).ok()?;
+    // SAFETY: start of the tray's `main`; no other thread exists yet.
+    unsafe { std::env::remove_var(update::UPDATED_FROM_ENV) };
+    Some(from)
+}
+
 pub fn main() -> ExitCode {
+    let updated_from = take_updated_from();
     let lock = runtime_dir().join(format!("{APP_NAME}.lock"));
     match already_running(&lock.to_string_lossy()) {
         Ok(true) => {
@@ -103,6 +124,9 @@ pub fn main() -> ExitCode {
         eprintln!("wl-dictate: signal thread: {e}");
         return ExitCode::FAILURE;
     }
+    if let Some(from) = updated_from {
+        toast(&format!("Updated from {from} to {}", update::VERSION));
+    }
     // slint's platform must be created on this (main) thread.
     let ui_ok = slint::BackendSelector::new()
         .backend_name("winit".into())
@@ -110,9 +134,9 @@ pub fn main() -> ExitCode {
         .select()
         .is_ok();
     let app = thread::Builder::new().name("app".into()).spawn(move || {
-        let code = app::App::new(tx, rx, ui_ok).run();
+        let relaunch = app::App::new(tx, rx, ui_ok).run();
         osd::quit();
-        code
+        relaunch
     });
     let Ok(app) = app else {
         return ExitCode::FAILURE;
@@ -120,7 +144,11 @@ pub fn main() -> ExitCode {
     if ui_ok && osd::run_loop().is_err() {
         eprintln!("wl-dictate: pill window system failed; running without it");
     }
-    let code = app.join().unwrap_or(1);
+    let ended = app.join();
     flush(std::time::Duration::from_secs(1));
-    ExitCode::from(u8::try_from(code).unwrap_or(1))
+    match ended {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(exe)) => relaunch(&exe),
+        Err(_) => ExitCode::FAILURE,
+    }
 }

@@ -18,7 +18,8 @@ pub const ENGINE_CHOICES: [(&str, &str); 4] = [
 
 /// Paths only the tray uses, or forwards to the worker without a restart
 /// (`LIVE_PATHS`: every `live=True` setting plus the device and OSD spot).
-pub const LIVE_PATHS: [&str; 17] = [
+pub const LIVE_PATHS: [&str; 18] = [
+    "auto_update",
     "hands_free.wake_word",
     "hotkeys.contextual",
     "hotkeys.contextual_mode",

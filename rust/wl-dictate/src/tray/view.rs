@@ -55,6 +55,7 @@ pub fn menu_state(c: &Map, core: &Core, devices: &[Device]) -> MenuState {
         toggles,
         devices: devices.to_vec(),
         input_device: device(c),
+        update: Default::default(), // the app fills it in
     }
 }
 

@@ -9,6 +9,8 @@ pub const DEVICES: &[&str] = &["auto", "cuda", "vulkan", "cpu"];
 pub const VULKAN_PRECISIONS: &[&str] = &["f16", "q8_0"];
 /// Parakeet ONNX exports (CUDA and CPU): `parakeet_models::PRECISIONS`.
 pub const PARAKEET_PRECISIONS: &[&str] = &["fp32", "fp16"];
+/// New releases: install them, only announce them, or never look.
+pub const AUTO_UPDATE_MODES: &[&str] = &["install", "notify", "off"];
 /// Sections with generic scalar (de)serialization (`Config._NESTED`).
 pub const NESTED: &[&str] = &[
     "streaming",
@@ -210,6 +212,7 @@ pub fn config() -> Map {
         ("word_fixes", Raw::Map(vec![])),
         ("compute_type", s("auto")),
         ("model_idle_unload_s", f(0.0)),
+        ("auto_update", s("install")),
         ("input_device", Raw::None),
         ("input_device_name", Raw::None),
         ("streaming", Raw::Map(streaming())),

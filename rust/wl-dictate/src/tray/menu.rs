@@ -40,6 +40,8 @@ pub enum Action {
     OpenWordFix,
     OpenLog,
     RestartService,
+    /// Check for a new release, or install the one found.
+    Update,
     Quit,
 }
 
@@ -88,6 +90,8 @@ pub struct MenuState {
     pub toggles: [bool; 4],
     pub devices: Vec<Device>,
     pub input_device: Option<i32>,
+    /// Update entry: label, clickable.
+    pub update: (String, bool),
 }
 
 fn item(label: &str, icon: &'static str, action: Action) -> Entry {
@@ -229,6 +233,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         item("Add word fix…", "edit-find-replace", Action::OpenWordFix),
         item("Open Log", "text-x-generic", Action::OpenLog),
         item("Restart wl-dictate", "view-refresh", Action::RestartService),
+        Entry::Item {
+            label: s.update.0.clone(),
+            icon: "system-software-update",
+            enabled: s.update.1,
+            action: Some(Action::Update),
+        },
         Entry::Sep,
         item("Quit", "application-exit", Action::Quit),
     ]);

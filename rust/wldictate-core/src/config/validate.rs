@@ -3,8 +3,8 @@
 
 use super::contextual;
 use super::defaults::{
-    DEFAULT_CONTEXTUAL, DEFAULT_DICTATION, DEVICES, ENGINES, HOTKEY_MODES, PARAKEET_PRECISIONS,
-    VULKAN_PRECISIONS,
+    AUTO_UPDATE_MODES, DEFAULT_CONTEXTUAL, DEFAULT_DICTATION, DEVICES, ENGINES, HOTKEY_MODES,
+    PARAKEET_PRECISIONS, VULKAN_PRECISIONS,
 };
 use super::raw::{self, Map, Raw, num, set, text};
 use crate::hotkey;
@@ -91,6 +91,9 @@ pub fn all(cfg: &mut Map, w: &mut Vec<String>) {
         msg,
         w,
     );
+    // A typo must not turn installs on: fall back to asking.
+    let msg = "invalid auto_update '{}'; using 'notify'";
+    check_choice(cfg, "auto_update", AUTO_UPDATE_MODES, "notify", msg, w);
     gpu(cfg, w);
     let msg = "invalid compute_type '{}'; using 'auto'";
     check_choice(cfg, "compute_type", COMPUTE_TYPES, "auto", msg, w);

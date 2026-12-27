@@ -13,6 +13,7 @@ fn state() -> MenuState {
         toggles: [true, false, true, false],
         devices: vec![(2, "Mic".into(), 48000), (5, "Pad".into(), 0)],
         input_device: Some(5),
+        update: ("Check for Updates".into(), true),
     }
 }
 
@@ -45,6 +46,7 @@ fn top_level_layout_matches_the_python_menu() {
         "Add word fix…",
         "Open Log",
         "Restart wl-dictate",
+        "Check for Updates",
         "---",
         "Quit",
     ];

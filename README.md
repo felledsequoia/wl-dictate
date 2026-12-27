@@ -170,7 +170,7 @@ Right-click the tray icon:
 - **Quick Settings**: engine, typing mode, unload model when idle, pill,
   sounds, keep microphone open, type while I talk
 - Input Device, **Settings…**, **Add word fix…**, Open Log, Restart
-  wl-dictate, Quit
+  wl-dictate, Check for Updates, Quit
 
 **Settings…** opens a window with every option, split into pages: General,
 Hands-free, Typing, Speech detection, Streaming, Cloud and
@@ -282,6 +282,7 @@ change:
 | `gpu` | `""` | PCI address of the card to use. Empty = automatic. |
 | `model` | `large-v3-turbo` | Whisper model (Whisper engine only). `auto` picks one for your hardware. |
 | `model_idle_unload_s` | `0` | unload the model after this many idle seconds: frees its GPU memory and RAM. The next dictation reloads it (a few seconds). 0 = never. Settings: a list of times, or type minutes (`45`, `2 h`). |
+| `auto_update` | `install` | new releases: `install` them, `notify` only, or `off`. See [Updates](#updates). |
 | `word_fixes` | `{}` | `{"heard": "wanted"}`, see [Word fixes](#word-fixes) |
 | `lexicon.enabled` | `false` | see [Personal lexicon](#personal-lexicon) |
 | `lexicon.use_mined` | `true` | also use the words file below |
@@ -380,6 +381,34 @@ Only one tray runs at a time. Starting a second one prints
 Tests and lints (in `rust/`): `cargo fmt --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`,
 `cargo test --workspace`.
+
+## Updates
+
+About a minute after it starts, and then once a day, the tray asks GitHub for
+the latest release. If there is a newer one it downloads `wl-dictate` (and
+`wl-dictate-toggle`, if it sits in the same folder) next to the installed
+program and checks the size, the sha256 GitHub lists for the file, and that
+the new program starts on your system. It then swaps the files and restarts
+itself once you have not dictated for a minute and no wl-dictate window is
+open. A failed check changes nothing.
+
+Settings > General > Updates picks between **Install automatically** (the
+default), **Only tell me** and **Never check**. **Check for Updates** in the
+tray menu works with all three.
+
+The replaced program stays as `wl-dictate.previous`. To go back, set updates
+to **Only tell me** first, then:
+
+```sh
+mv ~/.local/bin/wl-dictate.previous ~/.local/bin/wl-dictate
+systemctl --user restart wl-dictate.service
+```
+
+The sha256 comes from the same GitHub account as the file: it catches broken
+downloads, not a hijacked account. A folder you cannot write to (such as
+`/usr/bin`) and builds run from cargo's `target/` are never updated.
+The systemd unit is not touched. The check sends GitHub nothing but a normal
+web request with the wl-dictate version in its user agent.
 
 ## Run as a service
 

@@ -14,6 +14,7 @@ pub mod parakeet;
 pub mod parakeet_cpp;
 pub mod parakeet_models;
 pub mod sse;
+pub mod update;
 pub mod whisper_addon;
 pub mod whisper_align;
 pub mod whisper_cpp;
