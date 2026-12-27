@@ -319,6 +319,7 @@ impl LiveRun {
             bool_at(cfg, &["typing", "sentence_trailing_space"], true),
             bool_at(cfg, &["typing", "capitalize_sentences"], true),
         )
+        .with_full_stops(bool_at(cfg, &["typing", "full_stops"], true))
         .with_final_stop(bool_at(cfg, &["typing", "final_full_stop"], true));
         let vad = Vad::new(str_at(cfg, &["vad", "backend"]))?;
         let live = s.model.live_decodes();

@@ -373,6 +373,31 @@ pub fn clean_text(text: &str, utterance_start: bool) -> String {
     crate::pycompat::strip(&sub(&RE_WHITESPACE, &text, " ")).to_owned()
 }
 
+/// Stands in for a dot inside a word while [`clean_text`] runs.
+const INNER_DOT: char = '\u{e000}';
+
+/// `raw` without the full stops that end sentences (`typing.full_stops`
+/// off). Dots inside a word ("3.5", "notes.md") become [`INNER_DOT`];
+/// ellipses and dotted abbreviations ("U.S.") are kept.
+fn drop_full_stops(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let at = |i: Option<usize>| i.and_then(|i| chars.get(i)).copied().unwrap_or(' ');
+    let mut out = String::with_capacity(raw.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let (prev, next) = (at(i.checked_sub(1)), at(Some(i + 1)));
+        if c != '.' || prev == '.' || next == '.' {
+            out.push(c);
+        } else if is_alnum(next) && !(prev.is_lowercase() && next.is_uppercase()) {
+            out.push(INNER_DOT);
+        } else if is_alpha(prev) && at(i.checked_sub(2)) == '.' {
+            out.push(INNER_DOT); // the last dot of "U.S."
+        } else if is_alnum(next) {
+            out.push(' '); // two sentences glued together: "talk.And"
+        }
+    }
+    out
+}
+
 /// Stateful formatter turning commit deltas into typeable text.
 ///
 /// Guarantees: never a leading space on the first output of a session;
@@ -396,6 +421,8 @@ pub struct TextFormatter {
     /// `typing.final_full_stop`: false holds every trailing `.` until more
     /// text follows, so a dictation never ends with a full stop.
     final_stop: bool,
+    /// `typing.full_stops`: false types no sentence-ending full stop at all.
+    full_stops: bool,
     /// A trailing full stop held back (only when `final_stop` is false).
     held_stop: bool,
 }
@@ -409,6 +436,7 @@ impl TextFormatter {
             utterance_has_output: false,
             lead: String::new(),
             final_stop: true,
+            full_stops: true,
             held_stop: false,
         }
     }
@@ -419,6 +447,14 @@ impl TextFormatter {
     #[must_use]
     pub fn with_final_stop(mut self, on: bool) -> Self {
         self.final_stop = on;
+        self
+    }
+
+    /// `false`: type no full stops at sentence ends; `?`, `!`, `...` and
+    /// dots inside words are kept.
+    #[must_use]
+    pub fn with_full_stops(mut self, on: bool) -> Self {
+        self.full_stops = on;
         self
     }
 
@@ -456,13 +492,14 @@ impl TextFormatter {
 
     /// Set punctuation to prepend to the utterance's first output.
     pub fn set_lead(&mut self, lead: &str) {
-        self.lead = lead.to_owned();
+        let drop = !self.full_stops && lead == ".";
+        self.lead = if drop { "" } else { lead }.to_owned();
     }
 
     /// Typeable text that appends held sentence punctuation (plus the
     /// trailing space) to the emitted output; "" if nothing was emitted.
     pub fn terminal(&mut self, punct: &str) -> String {
-        if self.tail_ends_in_space() {
+        if self.tail_ends_in_space() || (!self.full_stops && punct == ".") {
             return String::new();
         }
         if !self.final_stop && punct == "." {
@@ -486,11 +523,17 @@ impl TextFormatter {
         raw: &str,
         fix: impl FnOnce(String) -> Result<String, E>,
     ) -> Result<String, E> {
+        let stopless = (!self.full_stops).then(|| drop_full_stops(raw));
+        let raw = stopless.as_deref().unwrap_or(raw);
         // A token starting a new word carries leading whitespace; a
         // continuation token does not. Capture before cleanup.
         let starts_new_word = raw.chars().next().is_some_and(is_space);
         let first_of_utterance = !self.utterance_has_output;
-        let text = fix(clean_text(raw, first_of_utterance))?;
+        let mut text = clean_text(raw, first_of_utterance);
+        if !self.full_stops {
+            text = text.replace(INNER_DOT, ".");
+        }
+        let text = fix(text)?;
         let held_before = std::mem::take(&mut self.held_stop);
         let text = self.hold_trailing_stop(text);
         let Some(first) = text.chars().next() else {
@@ -646,6 +689,37 @@ mod tests {
         f.on_utterance_start();
         assert_eq!(fmt(&mut f, " wait..."), "Wait...");
         assert_eq!(f.terminal("."), "");
+    }
+
+    #[test]
+    fn full_stops_off_types_none() {
+        let mut f = TextFormatter::new(true, true).with_full_stops(false);
+        f.on_utterance_start();
+        assert_eq!(
+            fmt(&mut f, " Hello there. And then."),
+            "Hello there and then"
+        );
+        assert_eq!(fmt(&mut f, ". The end."), " the end");
+        assert_eq!(fmt(&mut f, "."), "");
+        assert_eq!(f.end_utterance(), "");
+        assert_eq!(f.terminal("."), "");
+        f.on_utterance_start();
+        f.set_lead(".");
+        assert_eq!(fmt(&mut f, " really?"), " really?");
+        assert_eq!(fmt(&mut f, " Yes! Wait..."), " Yes! Wait...");
+    }
+
+    #[test]
+    fn full_stops_off_keeps_dots_inside_words() {
+        let one = |raw: &str| {
+            let mut f = TextFormatter::new(true, false).with_full_stops(false);
+            fmt(&mut f, raw)
+        };
+        assert_eq!(one(" costs $3.50."), "costs $3.50");
+        assert_eq!(one(" edit notes.md. now"), "edit notes.md now");
+        assert_eq!(one(" the U.S. army"), "the U.S. army");
+        assert_eq!(one(" we talk.And go"), "we talk And go");
+        assert_eq!(one(" he said \"go.\" twice"), "he said \"go\" twice");
     }
 
     #[test]

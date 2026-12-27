@@ -604,6 +604,21 @@
        "placeholder": ""
       },
       {
+       "path": "typing.full_stops",
+       "label": "Automatic full stops",
+       "kind": "bool",
+       "help": "Off: no full stops are typed at the end of sentences, anywhere. Question marks, exclamation marks, commas and dots inside words (3.5, notes.md) are kept.",
+       "choices": [],
+       "minimum": 0,
+       "maximum": 0,
+       "step": 1,
+       "decimals": 2,
+       "suffix": "",
+       "special_zero": "",
+       "live": false,
+       "placeholder": ""
+      },
+      {
        "path": "typing.final_full_stop",
        "label": "End with a full stop",
        "kind": "bool",

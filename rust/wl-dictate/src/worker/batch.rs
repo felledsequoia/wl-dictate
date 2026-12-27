@@ -51,6 +51,7 @@ pub fn format_transcript(raw: &str, cfg: &Map) -> String {
         bool_at(cfg, &["typing", "sentence_trailing_space"], true),
         bool_at(cfg, &["typing", "capitalize_sentences"], true),
     )
+    .with_full_stops(bool_at(cfg, &["typing", "full_stops"], true))
     .with_final_stop(bool_at(cfg, &["typing", "final_full_stop"], true));
     f.on_utterance_start();
     let text = match f.format_delta(raw, |t| Ok::<_, std::convert::Infallible>(fixes(&t))) {

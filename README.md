@@ -180,6 +180,8 @@ centred.
 
 - Typing > **End with a full stop**: turn off to drop the full stop at the
   very end of a dictation (stops between sentences, `?` and `!` stay).
+- Typing > **Automatic full stops**: turn off to type no full stops at all
+  (`?`, `!`, commas and dots inside words like `3.5` stay).
 - Ctrl+S saves, Esc closes, "Reset page" restores that page's defaults.
 - Bad values are refused and the window says why.
 - These apply at once: pill, sounds, auto-stop, wake word on/off,

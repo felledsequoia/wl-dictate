@@ -92,6 +92,7 @@ fn typing() -> Map {
             Raw::List(ELECTRON_APPS.iter().map(|a| s(a)).collect()),
         ),
         ("sentence_trailing_space", b(true)),
+        ("full_stops", b(true)),
         ("final_full_stop", b(true)),
         ("capitalize_sentences", b(true)),
     ])

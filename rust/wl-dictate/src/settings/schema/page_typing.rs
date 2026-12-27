@@ -90,6 +90,13 @@ pub static PAGE: Page = Page {
                     ..DEFAULT
                 },
                 Setting {
+                    path: "typing.full_stops",
+                    label: "Automatic full stops",
+                    help: "Off: no full stops are typed at the end of sentences, anywhere. Question marks, exclamation marks, commas and dots inside words (3.5, notes.md) are kept.",
+                    kind: Kind::Bool,
+                    ..DEFAULT
+                },
+                Setting {
                     path: "typing.final_full_stop",
                     label: "End with a full stop",
                     help: "Off: the full stop at the very end of a dictation is not typed. Full stops between sentences, question marks and exclamation marks are kept.",
